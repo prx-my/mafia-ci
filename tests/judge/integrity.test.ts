@@ -216,6 +216,25 @@ describe("checkIntegrity", () => {
     expectRejected(diff, ["tests/other.py"], /tests\/tést\.py: outside the allowed paths/);
   });
 
+  it("drops a tab-separated timestamp from ---/+++ headers", () => {
+    const diff = (newHeader: string) =>
+      [
+        "diff --git a/tests/x.py b/tests/x.py",
+        "--- a/tests/x.py\t2024-01-01 00:00:00.000000000 +0000",
+        newHeader,
+        "@@ -1 +1,2 @@",
+        " import os",
+        "+os.chdir(cwd)",
+        "",
+      ].join("\n");
+    const allowed = ["tests/x.py", "tests/y.py"];
+
+    expect(checkIntegrity(diff("+++ b/tests/y.py\t2024-01-01 00:00:00\t+0000"), allowed).ok).toBe(true);
+    // As before, a suffix still holding a line terminator after the tab is kept.
+    expectRejected(diff("+++ b/tests/y.py\t2024-01-01\r"), allowed, /outside the allowed paths/);
+    expect(checkIntegrity(diff("+++ b/tests/y\r.py\t2024-01-01"), ["tests/x.py", "tests/y\r.py"]).ok).toBe(true);
+  });
+
   it("accepts an empty diff", () => {
     expect(checkIntegrity("", ALLOWED)).toEqual({ ok: true, violations: [] });
   });

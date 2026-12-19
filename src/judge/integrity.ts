@@ -13,7 +13,7 @@ interface FileDiff {
 }
 
 const TEST_DEF = /^\s*(?:async\s+)?def\s+(test\w*)\s*\(/;
-const ASSERTION = /^\s*assert\b|\bself\.assert\w*\s*\(/;
+const ASSERTION = /(?:^\s*assert\b)|(?:\bself\.assert\w*\s*\()/;
 const SKIP =
   /\bpytest\.mark\.(?:skip|skipif|xfail)\b|\bpytest\.(?:skip|xfail|importorskip)\s*\(|\bunittest\.(?:skip|skipIf|skipUnless|expectedFailure)\b|@(?:skip|skipIf|skipUnless|expectedFailure)\b|\.skipTest\s*\(/;
 const ORDERING = /\bpytest[-_]order(?:ing)?\b|\bpytest\.mark\.(?:order|run)\b|\bno:random(?:ly|_order)?\b/;
@@ -148,8 +148,18 @@ function gitHeaderPaths(rest: string): { oldPath?: string; newPath?: string } {
 }
 
 function headerPath(raw: string, prefix: string): string | undefined {
-  const path = unquote(raw.replace(/\t.*$/, ""));
+  const path = unquote(stripTabSuffix(raw));
   return path === "/dev/null" ? undefined : stripPrefix(path, prefix);
+}
+
+/**
+ * Drops a header's tab-separated suffix (a timestamp in non-git diffs): everything from
+ * the first tab after the last line terminator, as `/\t.*$/` would, without backtracking.
+ */
+function stripTabSuffix(raw: string): string {
+  const lastBreak = Math.max(...["\n", "\r", "\u2028", "\u2029"].map((c) => raw.lastIndexOf(c)));
+  const tab = raw.indexOf("\t", lastBreak + 1);
+  return tab === -1 ? raw : raw.slice(0, tab);
 }
 
 function stripPrefix(path: string, prefix: string): string {
@@ -171,7 +181,7 @@ function unquote(path: string): string {
     const next = body[i + 1] ?? "";
     const octal = /^[0-7]{3}/.exec(body.slice(i + 1));
     if (octal) {
-      bytes.push(parseInt(octal[0], 8));
+      bytes.push(Number.parseInt(octal[0], 8));
       i += 3;
     } else {
       bytes.push(escapes[next] ?? next.charCodeAt(0));
