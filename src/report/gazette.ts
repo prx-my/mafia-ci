@@ -1,0 +1,360 @@
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { agent, createOmega, type JsonObject } from "@future-agi/omega-core";
+import { RUN_SPEND_BUDGET, SKIPPED_NO_KEY, clip, costMeter, resolveProvider, type ModelDeps } from "../agents/crew.js";
+import type { EvidenceRow } from "../detective/investigate.js";
+import type { GateStatus } from "../judge/sonar.js";
+import { ExperimentStore } from "../store/experiments.js";
+import { readRecords } from "../store/records.js";
+import { NightBudget } from "../workflow/budget.js";
+import { readRunsLog, type CaseRecord, type NightPaths } from "../workflow/night.js";
+import { caseRecordPath } from "../workflow/steps.js";
+
+/** Everything recorded about one night, as `loadNight` reads it from disk. */
+export interface NightData {
+  night: string;
+  /** The lines of `runs/<night>.jsonl`. */
+  log: Record<string, unknown>[];
+  /** The case records of the cases in the log (a record whose case did not finish this night is ignored). */
+  cases: CaseRecord[];
+  /** Experiments run (not served) this night. */
+  experiments: number;
+  /** Executions of an already recorded experiment key; must be 0. */
+  repeated: number;
+  /** The night's recorded model and Tirion spend. */
+  spendUsd: number;
+}
+
+export interface GazetteCounts {
+  experiments: number;
+  cases: number;
+  /** Cases with a proven culprit→victim pair. */
+  proven: number;
+  repaired: number;
+  verifiedLocally: number;
+  rejected: number;
+  inconclusive: number;
+  brittle: number;
+  skippedInstalls: number;
+  /** Cases whose run failed or never reached a verdict. */
+  unfinished: number;
+  crashRecoveries: number;
+  repeated: number;
+  costUsd: number;
+}
+
+export interface GazetteCase {
+  caseId: string;
+  repo: string;
+  commit: string;
+  verdict: string;
+  victim?: string;
+  culprits: string[];
+  accomplices: string[];
+  leak?: string;
+  leakExplanation?: string;
+  evidence: EvidenceRow[];
+  /** Repair attempts made (0 when none). */
+  attempts: number;
+  /** Verification checks of the last judged attempt. */
+  checks?: { passed: number; total: number };
+  pr?: { number: number; url: string };
+  gate?: GateStatus;
+  /** Why the case was rejected or failed. */
+  reasons: string[];
+}
+
+export interface GazetteFacts {
+  night: string;
+  counts: GazetteCounts;
+  cases: GazetteCase[];
+  needsAttention: { caseId: string; reason: string }[];
+}
+
+/** The model's words around the facts; it may not add or change a number. */
+export interface GazetteProse {
+  headline: string;
+  intro: string;
+  signoff: string;
+}
+
+const cents = (usd: number) => Math.round(usd * 100) / 100;
+const str = (value: unknown) => (typeof value === "string" ? value : undefined);
+
+/** Case ids in the order the log first names them. */
+function caseIdsOf(log: readonly Record<string, unknown>[]): string[] {
+  const ids: string[] = [];
+  for (const line of log) {
+    if (line.event === "review") continue;
+    const id = str(line.caseId);
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+function fromRecord(record: CaseRecord): GazetteCase {
+  const last = record.judgement?.attempts.at(-1);
+  const withPr = [...(record.judgement?.attempts ?? [])].reverse().find((attempt) => attempt.pr);
+  const attempts = record.repair?.status === "attempted" ? record.repair.attempts.length : 0;
+  return {
+    caseId: record.caseId,
+    repo: record.repo,
+    commit: record.commit,
+    verdict: record.verdict,
+    ...(record.victim ? { victim: record.victim } : {}),
+    culprits: record.culprits,
+    accomplices: record.accomplices,
+    ...(record.leak ? { leak: record.leak.leak, leakExplanation: record.leak.explanation } : {}),
+    evidence: record.evidence,
+    attempts,
+    ...(last && last.checks.length ? { checks: { passed: last.checks.filter((c) => c.pass).length, total: last.checks.length } } : {}),
+    ...(withPr?.pr ? { pr: { number: withPr.pr.number, url: withPr.pr.url } } : {}),
+    ...(withPr?.gate ? { gate: withPr.gate } : {}),
+    reasons: record.verdict.startsWith("repair-rejected") ? (last?.reasons ?? []) : [],
+  };
+}
+
+/** A case the log names that did not finish this night: its last status and error. */
+function unfinishedCase(caseId: string, log: readonly Record<string, unknown>[]): GazetteCase {
+  const lines = log.filter((line) => line.caseId === caseId);
+  const failed = [...lines].reverse().find((line) => line.event === "case-error" || (line.event === "finished" && line.status !== "succeeded"));
+  const started = lines.find((line) => typeof line.repo === "string");
+  return {
+    caseId,
+    repo: str(started?.repo) ?? "",
+    commit: str(started?.commit) ?? "",
+    verdict: failed ? "failed" : "open",
+    culprits: [],
+    accomplices: [],
+    evidence: [],
+    attempts: 0,
+    reasons: failed ? [str(failed.error) ?? `run ${str(failed.status) ?? "failed"}`] : ["the run did not reach a verdict"],
+  };
+}
+
+/**
+ * The Gazette's facts for one night: pure counts and case summaries, taken only from the
+ * recorded log, case records, experiment and spend ledgers. Nothing here is written by a model.
+ */
+export function buildGazette(night: NightData): GazetteFacts {
+  const finished = new Set(night.log.filter((line) => line.event === "case").map((line) => str(line.caseId)));
+  const records = new Map(night.cases.map((record) => [record.caseId, record]));
+  const cases = caseIdsOf(night.log).map((caseId) => {
+    const record = records.get(caseId);
+    return record && finished.has(caseId) ? fromRecord(record) : unfinishedCase(caseId, night.log);
+  });
+  const count = (test: (c: GazetteCase) => boolean) => cases.filter(test).length;
+  const counts: GazetteCounts = {
+    experiments: night.experiments,
+    cases: cases.length,
+    proven: count((c) => Boolean(c.victim) && c.culprits.length > 0),
+    repaired: count((c) => c.verdict === "repaired"),
+    verifiedLocally: count((c) => c.verdict === "verified-locally:no-gate"),
+    rejected: count((c) => c.verdict.startsWith("repair-rejected")),
+    inconclusive: count((c) => c.verdict.startsWith("inconclusive")),
+    brittle: count((c) => c.verdict === "brittle"),
+    skippedInstalls: count((c) => c.verdict.startsWith("skipped: won't install")),
+    unfinished: count((c) => c.verdict === "failed" || c.verdict === "open"),
+    crashRecoveries: night.log.filter((line) => line.event === "resumed").length,
+    repeated: night.repeated,
+    costUsd: cents(night.spendUsd),
+  };
+  const needsAttention = cases
+    .filter((c) => c.verdict.startsWith("repair-rejected") || c.verdict === "failed" || c.verdict === "open")
+    .map((c) => ({ caseId: c.caseId, reason: c.reasons[0] ?? c.verdict }));
+  return { night: night.night, counts, cases, needsAttention };
+}
+
+/** Every number in `text`: integers and decimals, as written. */
+export function numbersIn(text: string): string[] {
+  return text.match(/\d+(?:\.\d+)?/g) ?? [];
+}
+
+/** The numbers of `text` that the facts do not contain (compared by value; each listed once). */
+export function unknownNumbers(text: string, facts: GazetteFacts): string[] {
+  const known = new Set(numbersIn(JSON.stringify(facts)).map(Number));
+  return [...new Set(numbersIn(text).filter((n) => !known.has(Number(n))))];
+}
+
+/** Why the prose may not be used (it adds or changes a number), or undefined when it may. */
+export function checkProse(prose: GazetteProse, facts: GazetteFacts): string | undefined {
+  const unknown = unknownNumbers(`${prose.headline}\n${prose.intro}\n${prose.signoff}`, facts);
+  return unknown.length ? `the prose has numbers that are not in the facts: ${unknown.join(", ")}` : undefined;
+}
+
+const code = (text: string) => `\`${text.replace(/`/g, "'")}\``;
+const money = (usd: number) => `$${usd.toFixed(2)}`;
+
+/** One line per count, in the order the Gazette prints them. */
+export function totalsLines(counts: GazetteCounts): string[] {
+  return [
+    `Experiments: ${counts.experiments} (repeated after a restart: ${counts.repeated})`,
+    `Cases: ${counts.cases}; culprits proven: ${counts.proven}`,
+    `Repaired (gate OK): ${counts.repaired}; verified locally, no gate: ${counts.verifiedLocally}`,
+    `Repairs rejected: ${counts.rejected}; inconclusive: ${counts.inconclusive}; brittle (out of scope): ${counts.brittle}`,
+    `Skipped (won't install): ${counts.skippedInstalls}; unfinished: ${counts.unfinished}`,
+    `Crash recoveries: ${counts.crashRecoveries}; spent: ${money(counts.costUsd)}`,
+  ];
+}
+
+/** The lines describing one case (Markdown), shared by the Gazette and the bots. */
+export function caseLines(c: GazetteCase): string[] {
+  const lines: string[] = c.repo ? [`Repo: ${c.repo} @ ${c.commit}`] : [];
+  if (c.victim) lines.push(`Victim: ${code(c.victim)}`);
+  if (c.culprits.length) lines.push(`Culprit: ${c.culprits.map(code).join(", ")}`);
+  if (c.accomplices.length) lines.push(`Accomplices: ${c.accomplices.map(code).join(", ")}`);
+  if (c.leak) lines.push(`Leak: ${c.leak}${c.leakExplanation ? `: ${c.leakExplanation}` : ""}`);
+  if (c.attempts) lines.push(`Repair attempts: ${c.attempts}`);
+  if (c.checks) lines.push(`Verification: ${c.checks.passed}/${c.checks.total} checks passed`);
+  if (c.pr) lines.push(`PR: #${c.pr.number} ${c.pr.url}`);
+  if (c.gate) lines.push(`SonarQube gate: ${c.gate}`);
+  for (const reason of c.reasons) lines.push(`Reason: ${reason}`);
+  return lines;
+}
+
+/** The evidence rows as a plain table (alone / culprit→victim / reverse). */
+export function evidenceTable(rows: readonly EvidenceRow[]): string[] {
+  return rows.map((row) => `${row.label.padEnd(15)} ${row.result.padEnd(11)} ${row.order.map((t) => t.split("::").at(-1) ?? t).join(" → ")}`);
+}
+
+/** The Gazette as Markdown: the prose (if any) around the facts, which are printed unchanged. */
+export function renderGazette(facts: GazetteFacts, prose?: GazetteProse): string {
+  const out: string[] = [`# The Night Shift Gazette: ${facts.night}`, ""];
+  if (prose) out.push(`**${prose.headline}**`, "", prose.intro, "");
+  out.push("## Night totals", "", ...totalsLines(facts.counts).map((line) => `- ${line}`), "");
+  if (facts.needsAttention.length) {
+    out.push("## Needs your attention", "");
+    for (const item of facts.needsAttention) out.push(`- **${item.caseId}**: ${item.reason}`);
+    out.push("");
+  }
+  out.push("## Cases", "");
+  for (const c of facts.cases) {
+    out.push(`### ${c.caseId}: ${c.verdict}`, "", ...caseLines(c).map((line) => `- ${line}`));
+    if (c.evidence.length) out.push("", "```", ...evidenceTable(c.evidence), "```");
+    out.push("");
+  }
+  if (prose) out.push(prose.signoff, "");
+  return out.join("\n");
+}
+
+const PROSE_SCHEMA: JsonObject = {
+  type: "object",
+  properties: {
+    headline: { type: "string", minLength: 1, maxLength: 120 },
+    intro: { type: "string", minLength: 1, maxLength: 600 },
+    signoff: { type: "string", minLength: 1, maxLength: 200 },
+  },
+  required: ["headline", "intro", "signoff"],
+  additionalProperties: false,
+};
+
+export const GAZETTE_ID = "gazette";
+
+const GAZETTE_INSTRUCTIONS = [
+  "You write the Night Shift Gazette of Mafia CI, a morning report on order-dependent test cases.",
+  "You only write words around facts that are printed separately. Never state a number that is not in",
+  "the facts, never change one, and never claim a repair, a proof or a merge the facts do not show.",
+  "Be honest about misses, rejections and failures. Keep the noir tone light.",
+].join("\n");
+
+/**
+ * The night's one model call: a headline, an intro and a sign-off around the facts. Without a key
+ * no model is called. Prose that adds or changes a number is dropped (the facts still print).
+ */
+export async function writeProse(
+  facts: GazetteFacts,
+  deps: ModelDeps = {},
+): Promise<{ prose?: GazetteProse; costUsd: number; note?: string }> {
+  const provider = resolveProvider(deps);
+  if (!provider) return { costUsd: 0, note: SKIPPED_NO_KEY };
+  const app = createOmega({
+    providers: [provider],
+    agents: [agent({ id: GAZETTE_ID, name: "Gazette", instructions: GAZETTE_INSTRUCTIONS, model: provider.id, tools: [] })],
+    askAgents: false,
+    spendBudget: RUN_SPEND_BUDGET,
+  });
+  const prompt = ["Write the headline, intro and sign-off for these facts.", "", "```json", clip(JSON.stringify(facts, null, 2)), "```"].join("\n");
+  const meter = costMeter();
+  try {
+    const { value } = await app.runJson<GazetteProse>(GAZETTE_ID, prompt, {
+      output: PROSE_SCHEMA,
+      maxHandoffs: 0,
+      onModelResponse: meter.onModelResponse,
+    });
+    const prose = { headline: value.headline, intro: value.intro, signoff: value.signoff };
+    const refused = checkProse(prose, facts);
+    return refused ? { costUsd: meter.usd, note: refused } : { prose, costUsd: meter.usd };
+  } catch (error) {
+    return { costUsd: meter.usd, note: `model run failed: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+/** Experiments started this night (per `inflight.jsonl`) that have a recorded result. */
+function experimentsRun(stateDir: string, store: ExperimentStore, from: string, to: string): number {
+  const keys = new Set<string>();
+  for (const line of readRecords(join(stateDir, "inflight.jsonl")) as { key: string; at: string }[]) {
+    if (line.at >= from && line.at <= to && store.get(line.key)) keys.add(line.key);
+  }
+  return keys.size;
+}
+
+/** Reads one night from `runs/<night>.jsonl` and the state directory. */
+export function loadNight(paths: NightPaths, night: string): NightData {
+  const log = readRunsLog(paths.runsDir, night);
+  const cases: CaseRecord[] = [];
+  for (const caseId of caseIdsOf(log)) {
+    const file = caseRecordPath(paths.stateDir, caseId);
+    if (existsSync(file)) cases.push(JSON.parse(readFileSync(file, "utf8")) as CaseRecord);
+  }
+  const store = new ExperimentStore(join(paths.stateDir, "experiments.jsonl"));
+  const stamps = log.map((line) => str(line.at)).filter((at): at is string => Boolean(at));
+  const experiments = stamps.length ? experimentsRun(paths.stateDir, store, stamps[0] as string, stamps.at(-1) as string) : 0;
+  return {
+    night,
+    log,
+    cases,
+    experiments,
+    repeated: store.counters().repeated,
+    spendUsd: new NightBudget(join(paths.stateDir, "spend.jsonl"), night).spent(),
+  };
+}
+
+/** What `runs/<night>/gazette.json` keeps: the facts, and the prose once a model wrote it (never twice). */
+export interface SavedGazette {
+  facts: GazetteFacts;
+  prose?: GazetteProse;
+  note?: string;
+}
+
+export function gazettePaths(runsDir: string, night: string): { json: string; markdown: string } {
+  return { json: join(runsDir, night, "gazette.json"), markdown: join(runsDir, night, "gazette.md") };
+}
+
+export function readSavedGazette(runsDir: string, night: string): SavedGazette | undefined {
+  const { json } = gazettePaths(runsDir, night);
+  return existsSync(json) ? (JSON.parse(readFileSync(json, "utf8")) as SavedGazette) : undefined;
+}
+
+function replaceFile(file: string, text: string): void {
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(`${file}.tmp`, text);
+  renameSync(`${file}.tmp`, file);
+}
+
+/** Writes `runs/<night>/gazette.json` and the human-readable `gazette.md`; returns the Markdown path. */
+export function saveGazette(runsDir: string, saved: SavedGazette): string {
+  const { json, markdown } = gazettePaths(runsDir, saved.facts.night);
+  replaceFile(json, `${JSON.stringify(saved, null, 2)}\n`);
+  replaceFile(markdown, renderGazette(saved.facts, saved.prose));
+  return markdown;
+}
+
+/** The latest night with a runs log (`runs/YYYY-MM-DD.jsonl`), if any. */
+export function latestNight(runsDir: string): string | undefined {
+  if (!existsSync(runsDir)) return undefined;
+  return readdirSync(runsDir)
+    .map((name) => /^(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(name)?.[1])
+    .filter((night): night is string => Boolean(night))
+    .sort()
+    .at(-1);
+}
