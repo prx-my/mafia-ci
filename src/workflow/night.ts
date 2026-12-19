@@ -166,7 +166,8 @@ function lastState(output: AgentWorkflowRunOutput, fallback: CaseState): CaseSta
   return fallback;
 }
 
-async function dockerRemoveContainers(workdir: string): Promise<void> {
+/** Removes the containers labelled with `workdir` (none left, or no Docker, is fine). */
+export async function dockerRemoveContainers(workdir: string): Promise<void> {
   try {
     const { stdout } = await execFileAsync("docker", ["ps", "-q", "--filter", `label=mafia-ci.workdir=${workdir}`]);
     const ids = stdout.split("\n").map((id) => id.trim()).filter(Boolean);
