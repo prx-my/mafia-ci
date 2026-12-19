@@ -1,0 +1,194 @@
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { appendRecord, readRecords } from "../store/records.js";
+
+/** Python for an item that names none (install triage reports it if the repo won't install). */
+export const DEFAULT_PYTHON = "3.12";
+
+/** Queue tiers in pull order (spec §13.7). */
+export type QueueSource = "benchmark" | "backlog" | "extra";
+
+/** One line of `benchmark/cases.json`, `benchmark/backlog.json` or `benchmark/extra-repos.json`. */
+export interface QueueEntry {
+  id: string;
+  repo: string;
+  commit: string;
+  python?: string;
+}
+
+export interface WorkItem {
+  id: string;
+  repo: string;
+  commit: string;
+  python: string;
+  source: QueueSource;
+}
+
+/** The files of each tier, under the benchmark directory; only cases.json is required. */
+export const QUEUE_FILES: Readonly<Record<QueueSource, string>> = {
+  benchmark: "cases.json",
+  backlog: "backlog.json",
+  extra: "extra-repos.json",
+};
+
+const CASE_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+function readEntries(file: string): QueueEntry[] {
+  const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
+  if (!Array.isArray(parsed)) throw new Error(`${file}: expected a JSON array of {id, repo, commit, python?}`);
+  return parsed.map((raw: Partial<QueueEntry>, i) => {
+    for (const key of ["id", "repo", "commit"] as const) {
+      if (typeof raw[key] !== "string") throw new Error(`${file} [${i}]: "${key}" must be a string`);
+    }
+    if (!CASE_ID.test(raw.id as string)) throw new Error(`${file} [${i}]: invalid case id ${JSON.stringify(raw.id)}`);
+    if (raw.python !== undefined && typeof raw.python !== "string") throw new Error(`${file} [${i}]: "python" must be a string`);
+    return { id: raw.id as string, repo: raw.repo as string, commit: raw.commit as string, ...(raw.python ? { python: raw.python } : {}) };
+  });
+}
+
+/**
+ * The night's pull-based work queue (spec §13.7): the blind benchmark, then the IDoFT backlog at
+ * the latest commits, then the extra repos. Every item is served once: a taken item is recorded in
+ * `takenFile` before it is returned, so a restarted night never starts it again (its open run is
+ * resumed instead). A later item that repeats an id, or a repo, commit and Python already queued,
+ * adds no information and is skipped.
+ */
+export class WorkQueue {
+  private readonly items: WorkItem[] = [];
+  private readonly takenIds: Set<string>;
+
+  constructor(
+    tiers: Partial<Record<QueueSource, readonly QueueEntry[]>>,
+    private readonly takenFile: string,
+  ) {
+    const ids = new Set<string>();
+    const targets = new Set<string>();
+    for (const source of Object.keys(QUEUE_FILES) as QueueSource[]) {
+      for (const entry of tiers[source] ?? []) {
+        const python = entry.python ?? DEFAULT_PYTHON;
+        const target = JSON.stringify([entry.repo, entry.commit, python]);
+        if (ids.has(entry.id) || targets.has(target)) continue;
+        ids.add(entry.id);
+        targets.add(target);
+        this.items.push({ id: entry.id, repo: entry.repo, commit: entry.commit, python, source });
+      }
+    }
+    this.takenIds = new Set((readRecords(takenFile) as { id: string }[]).map((record) => record.id));
+  }
+
+  /** Loads the tiers from `benchmarkDir`; backlog.json and extra-repos.json are optional. */
+  static load(benchmarkDir: string, takenFile: string): WorkQueue {
+    const tiers: Partial<Record<QueueSource, QueueEntry[]>> = {};
+    for (const [source, name] of Object.entries(QUEUE_FILES) as [QueueSource, string][]) {
+      const file = join(benchmarkDir, name);
+      if (source === "benchmark" || existsSync(file)) tiers[source] = readEntries(file);
+    }
+    return new WorkQueue(tiers, takenFile);
+  }
+
+  /** The next item not yet taken (now marked taken), or null when the queue is exhausted. */
+  nextItem(): WorkItem | null {
+    const next = this.items.find((item) => !this.takenIds.has(item.id));
+    if (!next) return null;
+    appendRecord(this.takenFile, { id: next.id, source: next.source, at: new Date().toISOString() });
+    this.takenIds.add(next.id);
+    return next;
+  }
+
+  /** Ids taken so far (this night, across restarts), in queue order. */
+  taken(): string[] {
+    return this.items.filter((item) => this.takenIds.has(item.id)).map((item) => item.id);
+  }
+}
+
+/** RFC 4180 CSV: quoted fields may hold commas, doubled quotes and newlines. */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] as string;
+    if (quoted) {
+      if (ch !== '"') field += ch;
+      else if (text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else quoted = false;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") {
+      row.push(field);
+      field = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = "";
+    } else field += ch;
+  }
+  if (field !== "" || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** A case id from the repo name (lowercase), with `suffix` when given; unique among `used`. */
+function caseIdFor(repo: string, used: Set<string>, suffix?: string): string {
+  const name = basename(repo.replace(/\/+$/, "")).replace(/\.git$/, "").toLowerCase().replace(/[^a-z0-9_.-]/g, "-").replace(/^[^a-z0-9]+/, "") || "repo";
+  const base = suffix ? `${name}-${suffix}` : name;
+  let id = base;
+  for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
+  used.add(id);
+  return id;
+}
+
+export interface BuiltQueue {
+  /** IDoFT OD tests whose fix was accepted upstream, one item per repo and detected commit. */
+  cases: QueueEntry[];
+  /** The other IDoFT OD repos, at their latest commit. */
+  backlog: QueueEntry[];
+  skipped: { repo: string; reason: string }[];
+}
+
+/**
+ * Builds the benchmark and backlog tiers from IDoFT's `py-data.csv`. Only OD categories count
+ * (`OD`, `OD-Vic`, `OD-Brit`). No test names, categories or fix links are written: the agents get
+ * the repo and commit only. `resolveHead` returns a repo's latest commit (undefined if it fails).
+ */
+export async function buildQueueFiles(csv: string, resolveHead: (repo: string) => Promise<string | undefined>): Promise<BuiltQueue> {
+  const [header = [], ...rows] = parseCsv(csv).filter((row) => row.some((cell) => cell.trim() !== ""));
+  const column = (name: string) => {
+    const index = header.findIndex((cell) => cell.trim().startsWith(name));
+    if (index < 0) throw new Error(`py-data.csv: no "${name}" column (header: ${header.join(", ")})`);
+    return index;
+  };
+  const [url, sha, category, status] = [column("Project URL"), column("SHA Detected"), column("Category"), column("Status")];
+  const isOd = (cell: string) => cell.split(/[;,\s]+/).some((c) => /^OD(-Vic|-Brit)?$/.test(c));
+
+  const accepted: { repo: string; commit: string }[] = [];
+  const open: string[] = [];
+  for (const row of rows) {
+    const repo = (row[url] ?? "").trim();
+    const commit = (row[sha] ?? "").trim();
+    if (!repo || !isOd(row[category] ?? "")) continue;
+    if ((row[status] ?? "").trim() === "Accepted") {
+      if (commit && !accepted.some((a) => a.repo === repo && a.commit === commit)) accepted.push({ repo, commit });
+    } else if (!open.includes(repo)) open.push(repo);
+  }
+
+  const used = new Set<string>();
+  const cases = accepted.map(({ repo, commit }) => {
+    const plain = !accepted.some((other) => other.repo === repo && other.commit !== commit);
+    return { id: caseIdFor(repo, used, plain ? undefined : commit.slice(0, 7)), repo, commit };
+  });
+  const backlog: QueueEntry[] = [];
+  const skipped: BuiltQueue["skipped"] = [];
+  for (const repo of open) {
+    const head = await resolveHead(repo);
+    if (!head) skipped.push({ repo, reason: "no latest commit (git ls-remote failed)" });
+    else backlog.push({ id: caseIdFor(repo, used, head.slice(0, 7)), repo, commit: head });
+  }
+  return { cases, backlog, skipped };
+}

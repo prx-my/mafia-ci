@@ -1,0 +1,125 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DEFAULT_PYTHON, WorkQueue, buildQueueFiles, parseCsv, type QueueEntry } from "../../src/queue/queue.js";
+
+let dir: string;
+let benchmarkDir: string;
+let takenFile: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "mafia-queue-"));
+  benchmarkDir = join(dir, "benchmark");
+  mkdirSync(benchmarkDir, { recursive: true });
+  takenFile = join(dir, "state", "queue.jsonl");
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const entry = (id: string, commit = "c0ffee", python?: string): QueueEntry => ({
+  id,
+  repo: `https://github.com/o/${id}`,
+  commit,
+  ...(python ? { python } : {}),
+});
+
+function write(name: string, entries: QueueEntry[]): void {
+  writeFileSync(join(benchmarkDir, name), JSON.stringify(entries));
+}
+
+describe("WorkQueue order", () => {
+  it("serves benchmark cases, then the backlog, then extra-repos.json", () => {
+    write("cases.json", [entry("mdutils"), entry("clashogram", "abc", "3.8")]);
+    write("backlog.json", [entry("pyro5-1234567")]);
+    write("extra-repos.json", [entry("attrs-89abcde")]);
+    const queue = WorkQueue.load(benchmarkDir, takenFile);
+
+    const items = [queue.nextItem(), queue.nextItem(), queue.nextItem(), queue.nextItem(), queue.nextItem()];
+
+    expect(items.map((item) => item && [item.id, item.source])).toEqual([
+      ["mdutils", "benchmark"],
+      ["clashogram", "benchmark"],
+      ["pyro5-1234567", "backlog"],
+      ["attrs-89abcde", "extra"],
+      null,
+    ]);
+    expect(items[0]?.python).toBe(DEFAULT_PYTHON);
+    expect(items[1]?.python).toBe("3.8");
+  });
+
+  it("works without a backlog or extra-repos.json", () => {
+    write("cases.json", [entry("mdutils")]);
+    const queue = WorkQueue.load(benchmarkDir, takenFile);
+    expect(queue.nextItem()?.id).toBe("mdutils");
+    expect(queue.nextItem()).toBeNull();
+  });
+
+  it("never serves an item twice, also after a restart", () => {
+    write("cases.json", [entry("a"), entry("b")]);
+    expect(WorkQueue.load(benchmarkDir, takenFile).nextItem()?.id).toBe("a");
+
+    const restarted = WorkQueue.load(benchmarkDir, takenFile);
+    expect(restarted.nextItem()?.id).toBe("b");
+    expect(restarted.nextItem()).toBeNull();
+    expect(restarted.taken()).toEqual(["a", "b"]);
+  });
+
+  it("skips a later item that repeats an id or the same repo, commit and Python", () => {
+    write("cases.json", [entry("a")]);
+    write("backlog.json", [entry("a", "other"), { ...entry("a"), id: "a-again" }, entry("b")]);
+    const queue = WorkQueue.load(benchmarkDir, takenFile);
+    expect([queue.nextItem()?.id, queue.nextItem()?.id, queue.nextItem()]).toEqual(["a", "b", null]);
+  });
+
+  it("rejects an entry with an unsafe id or a missing commit", () => {
+    write("cases.json", [{ id: "../x", repo: "r", commit: "c" }]);
+    expect(() => WorkQueue.load(benchmarkDir, takenFile)).toThrow(/invalid case id/);
+    write("cases.json", [{ id: "x", repo: "r" } as QueueEntry]);
+    expect(() => WorkQueue.load(benchmarkDir, takenFile)).toThrow(/"commit" must be a string/);
+  });
+});
+
+describe("parseCsv", () => {
+  it("reads quoted fields with commas, quotes and newlines", () => {
+    expect(parseCsv('a,b,c\n1,"x, y","say ""hi""\nthere"\r\n2,,\n')).toEqual([
+      ["a", "b", "c"],
+      ["1", "x, y", 'say "hi"\nthere'],
+      ["2", "", ""],
+    ]);
+  });
+});
+
+const CSV = [
+  "Project URL,SHA Detected,Pytest Test Name (PathToFile::TestClass::TestMethod or PathToFile::TestMethod),Category,Status,PR Link,Notes",
+  "https://github.com/didix21/mdutils,2ef859ecc1e4f1a3e24f4150c96f61180bc57ceb,tests/test_mdutils.py::TestMdUtils::test_new_header,OD-Vic,Accepted,https://github.com/didix21/mdutils/pull/76,",
+  "https://github.com/didix21/mdutils,2ef859ecc1e4f1a3e24f4150c96f61180bc57ceb,tests/test_mdutils.py::TestMdUtils::test_other,OD-Vic,Accepted,https://github.com/didix21/mdutils/pull/76,",
+  'https://github.com/o/Pyro5,1111111111111111111111111111111111111111,tests/test_x.py::test_y,OD,Opened,,"notes, with a comma"',
+  "https://github.com/o/brittle,2222222222222222222222222222222222222222,tests/test_b.py::test_b,OD-Brit,,,",
+  "https://github.com/o/nod,3333333333333333333333333333333333333333,tests/test_n.py::test_n,NOD,,,",
+  "https://github.com/o/gone,4444444444444444444444444444444444444444,tests/test_g.py::test_g,OD-Vic,,,",
+].join("\n");
+
+describe("buildQueueFiles", () => {
+  it("puts accepted OD fixes in the benchmark at their IDoFT commit and other OD repos in the backlog at their latest commit", async () => {
+    const heads: Record<string, string> = {
+      "https://github.com/o/Pyro5": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "https://github.com/o/brittle": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    };
+    const built = await buildQueueFiles(CSV, async (url) => heads[url]);
+
+    expect(built.cases).toEqual([
+      { id: "mdutils", repo: "https://github.com/didix21/mdutils", commit: "2ef859ecc1e4f1a3e24f4150c96f61180bc57ceb" },
+    ]);
+    expect(built.backlog).toEqual([
+      { id: "pyro5-aaaaaaa", repo: "https://github.com/o/Pyro5", commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+      { id: "brittle-bbbbbbb", repo: "https://github.com/o/brittle", commit: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+    ]);
+    expect(built.skipped).toEqual([{ repo: "https://github.com/o/gone", reason: "no latest commit (git ls-remote failed)" }]);
+    // The benchmark carries no test names or labels: the agents must find them by experiment.
+    expect(JSON.stringify(built.cases)).not.toContain("test_new_header");
+  });
+
+  it("refuses a CSV without the IDoFT columns", async () => {
+    await expect(buildQueueFiles("a,b\n1,2\n", async () => undefined)).rejects.toThrow(/Project URL/);
+  });
+});
