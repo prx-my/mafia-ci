@@ -1,0 +1,206 @@
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { EffectJournal } from "../../src/store/effects.js";
+import {
+  execTirion,
+  runTirion,
+  tirionPaths,
+  writeCostCap,
+  type TirionExec,
+  type TirionTask,
+} from "../../src/tirion/worker.js";
+
+let dir: string;
+let root: string;
+let worktree: string;
+let journal: EffectJournal;
+
+function git(...args: string[]): string {
+  return execFileSync("git", args, { cwd: worktree, encoding: "utf8" });
+}
+
+function task(overrides: Partial<TirionTask> = {}): TirionTask {
+  return {
+    caseId: "mdutils",
+    attempt: 1,
+    worktree,
+    brief: "make test_leak restore the environment",
+    allowedPaths: ["tests/test_leak.py"],
+    costCapUsd: 1.5,
+    timeoutSec: 600,
+    ...overrides,
+  };
+}
+
+/** A fake exec that counts calls, edits the worktree and writes a result file. */
+function fakeExec(exitCode: number, edit = true) {
+  const calls: TirionTask[] = [];
+  const exec: TirionExec = async (t, resultFile) => {
+    calls.push(t);
+    if (edit) {
+      writeFileSync(join(t.worktree, "test_leak.py"), "def test_leak(monkeypatch):\n    monkeypatch.setenv('X', '1')\n");
+      writeFileSync(join(t.worktree, "conftest.py"), "# new file\n");
+    }
+    writeFileSync(resultFile, JSON.stringify({ outcome: "completed", session_id: "sess_abc", usage: { cost_usd: 0.42 } }));
+    return exitCode;
+  };
+  return { exec, calls };
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "mafia-tirion-"));
+  root = join(dir, "root");
+  worktree = join(dir, "wt");
+  mkdirSync(root);
+  mkdirSync(worktree);
+  git("init", "-q");
+  writeFileSync(join(worktree, "test_leak.py"), "import os\n\ndef test_leak():\n    os.environ['X'] = '1'\n");
+  git("add", "-A");
+  journal = new EffectJournal(join(root, "state", "effects.jsonl"));
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("runTirion", () => {
+  it("returns reused: true and calls exec 0 times when the effect is complete", async () => {
+    const id = "tirion:mdutils:1";
+    journal.begin(id, "tirion", {});
+    journal.complete(id, { outcome: "succeeded", sessionId: "sess_old", patchPath: "p.diff", patchHash: "h" });
+    const { exec, calls } = fakeExec(0);
+
+    const result = await runTirion(task(), journal, exec, root);
+
+    expect(calls).toHaveLength(0);
+    expect(result).toEqual({ outcome: "succeeded", sessionId: "sess_old", patchPath: "p.diff", patchHash: "h", reused: true });
+  });
+
+  it("reconciles a begun effect with an existing patch file as complete, 0 calls", async () => {
+    const id = "tirion:mdutils:1";
+    journal.begin(id, "tirion", {});
+    const paths = tirionPaths(task(), root);
+    mkdirSync(join(root, "patches"), { recursive: true });
+    writeFileSync(paths.patchPath, "diff --git a/x b/x\n");
+    const { exec, calls } = fakeExec(0);
+
+    const result = await runTirion(task(), journal, exec, root);
+
+    expect(calls).toHaveLength(0);
+    expect(result.reused).toBe(true);
+    expect(result.outcome).toBe("succeeded");
+    expect(result.patchPath).toBe(paths.patchPath);
+    expect(result.patchHash).toBe(createHash("sha256").update("diff --git a/x b/x\n").digest("hex"));
+    expect(journal.state(id)).toBe("complete");
+    expect(new EffectJournal(join(root, "state", "effects.jsonl")).state(id)).toBe("complete");
+  });
+
+  it("maps exit 75 to retryable and leaves the effect begun so a retry runs again", async () => {
+    const { exec, calls } = fakeExec(75, false);
+
+    const result = await runTirion(task(), journal, exec, root);
+
+    expect(result).toMatchObject({ outcome: "retryable", reused: false });
+    expect(calls).toHaveLength(1);
+    expect(journal.state("tirion:mdutils:1")).toBe("begun");
+    expect(existsSync(tirionPaths(task(), root).patchPath)).toBe(false);
+
+    const again = await runTirion(task(), journal, fakeExec(0).exec, root);
+    expect(again.outcome).toBe("succeeded");
+  });
+
+  it("runs once, writes the patch with new files, completes, and serves the second call", async () => {
+    const { exec, calls } = fakeExec(0);
+
+    const result = await runTirion(task(), journal, exec, root);
+
+    const paths = tirionPaths(task(), root);
+    const patch = readFileSync(paths.patchPath, "utf8");
+    expect(patch).toContain("monkeypatch");
+    expect(patch).toContain("conftest.py");
+    expect(patch).not.toContain("tirion-settings.toml");
+    expect(result).toEqual({
+      outcome: "succeeded",
+      sessionId: "sess_abc",
+      costUsd: 0.42,
+      patchPath: paths.patchPath,
+      patchHash: createHash("sha256").update(patch).digest("hex"),
+      reused: false,
+    });
+    expect(journal.state("tirion:mdutils:1")).toBe("complete");
+
+    const second = await runTirion(task(), new EffectJournal(join(root, "state", "effects.jsonl")), exec, root);
+    expect(calls).toHaveLength(1);
+    expect(second).toEqual({ ...result, reused: true });
+  });
+
+  it("maps another non-zero exit to failed and completes the effect without a patch", async () => {
+    const { exec } = fakeExec(143, false);
+
+    const result = await runTirion(task({ attempt: 2 }), journal, exec, root);
+
+    expect(result).toEqual({ outcome: "failed", sessionId: "sess_abc", costUsd: 0.42, reused: false });
+    expect(journal.state("tirion:mdutils:2")).toBe("complete");
+  });
+
+  it("falls back to the chosen session id when the result file is missing or unreadable", async () => {
+    const exec: TirionExec = async () => 1;
+    const result = await runTirion(task(), journal, exec, root);
+    expect(result).toEqual({ outcome: "failed", sessionId: "tirion-mdutils-1", reused: false });
+  });
+
+  it("refuses a case id that cannot form a Tirion session id", async () => {
+    await expect(runTirion(task({ caseId: "bad id" }), journal, fakeExec(0).exec, root)).rejects.toThrow(/case id/);
+    expect(journal.state("tirion:bad id:1")).toBe("none");
+  });
+});
+
+describe("writeCostCap", () => {
+  it("writes the [limits] session cost cap and accepts its own file again", () => {
+    writeCostCap(worktree, 1.5);
+    const file = join(worktree, "tirion-settings.toml");
+    expect(readFileSync(file, "utf8")).toBe("[limits]\nsession_cost_cap_usd = 1.5\n");
+    expect(() => writeCostCap(worktree, 1.5)).not.toThrow();
+  });
+
+  it("refuses to overwrite a different tirion-settings.toml", () => {
+    writeFileSync(join(worktree, "tirion-settings.toml"), "[limits]\nmax_tool_calls_per_turn = 5\n");
+    expect(() => writeCostCap(worktree, 1.5)).toThrow(/tirion-settings.toml/);
+  });
+});
+
+describe("execTirion", () => {
+  it("runs tirion with the verified headless flags and returns its exit code", async () => {
+    const argsFile = join(dir, "args.txt");
+    const bin = join(dir, "fake-tirion");
+    writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\nexit 75\n`);
+    chmodSync(bin, 0o755);
+    const resultFile = join(dir, "case", "tirion-1.json");
+
+    const code = await execTirion(task(), resultFile, bin);
+
+    expect(code).toBe(75);
+    const args = readFileSync(argsFile, "utf8").trimEnd().split("\n");
+    expect(args).toEqual([
+      "-C", worktree,
+      "--prompt", "make test_leak restore the environment\n\nEdit only these paths: tests/test_leak.py",
+      "--format", "result-json",
+      "--result-file", resultFile,
+      "--timeout", "600",
+      "--prompt-permission-mode", "fail-on-ask",
+      "--access", "workspace",
+      "--max-model-requests", "60",
+      "--session-id", "tirion-mdutils-1",
+      "--resume-existing",
+    ].flatMap((a) => a.split("\n")));
+    expect(readFileSync(join(worktree, "tirion-settings.toml"), "utf8")).toContain("session_cost_cap_usd = 1.5");
+  });
+
+  it("rejects when the binary cannot be started", async () => {
+    await expect(execTirion(task(), join(dir, "r.json"), join(dir, "missing-bin"))).rejects.toThrow();
+  });
+});

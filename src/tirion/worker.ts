@@ -1,0 +1,188 @@
+import { createHash } from "node:crypto";
+import { execFileSync, spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { constants } from "node:os";
+import { dirname, join } from "node:path";
+import type { EffectJournal } from "../store/effects.js";
+
+export interface TirionTask {
+  caseId: string;
+  attempt: number;
+  worktree: string;
+  brief: string;
+  allowedPaths: string[];
+  costCapUsd: number;
+  timeoutSec: number;
+}
+
+export interface TirionResult {
+  outcome: "succeeded" | "failed" | "retryable";
+  sessionId?: string;
+  costUsd?: number;
+  patchPath?: string;
+  patchHash?: string;
+  reused: boolean;
+}
+
+/** Runs Tirion for the task, writing its result-json to `resultFile`; resolves to the exit code. */
+export type TirionExec = (task: TirionTask, resultFile: string) => Promise<number>;
+
+/** Tirion's documented "connection lost; the same command is safe to run again" exit code. */
+const EXIT_RETRYABLE = 75;
+const SETTINGS_FILE = "tirion-settings.toml";
+/** Pathspec that keeps the cost-cap settings file we write out of the patch. */
+const PATCH_PATHSPEC = ["--", ".", `:(exclude)${SETTINGS_FILE}`];
+/** Grace on top of Tirion's own --timeout before we kill the process ourselves. */
+const KILL_GRACE_SEC = 30;
+const SESSION_SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+export function effectId(task: TirionTask): string {
+  return `tirion:${task.caseId}:${task.attempt}`;
+}
+
+export function sessionIdFor(task: TirionTask): string {
+  return `tirion-${task.caseId}-${task.attempt}`;
+}
+
+/** Where a task's artifacts live under the state root (default: the process cwd). */
+export function tirionPaths(task: TirionTask, root = process.cwd()): { patchPath: string; resultFile: string } {
+  return {
+    patchPath: join(root, "patches", `${effectId(task)}.diff`),
+    resultFile: join(root, "state", "cases", task.caseId, `tirion-${task.attempt}.json`),
+  };
+}
+
+/**
+ * Runs one Tirion repair attempt at most once per (case, attempt), keyed by the
+ * effect `tirion:<caseId>:<attempt>`:
+ * - complete → the stored result, `reused: true`, no call;
+ * - begun with `patches/<id>.diff` on disk (crash after the patch, before
+ *   `complete`) → reconciled as complete, `reused: true`, no call;
+ * - otherwise begin, run, write the patch with `git diff`, complete.
+ * A retryable exit (75) leaves the effect begun with no patch, so the next call
+ * runs again and `--resume-existing` reopens the same session.
+ */
+export async function runTirion(
+  task: TirionTask,
+  journal: EffectJournal,
+  exec: TirionExec = execTirion,
+  root = process.cwd(),
+): Promise<TirionResult> {
+  if (!SESSION_SLUG.test(task.caseId) || task.caseId.length > 100) {
+    throw new Error(`case id ${JSON.stringify(task.caseId)} cannot form a Tirion session id`);
+  }
+  const id = effectId(task);
+  const { patchPath, resultFile } = tirionPaths(task, root);
+
+  const state = journal.state(id);
+  if (state === "complete") return { ...(journal.result(id) as Omit<TirionResult, "reused">), reused: true };
+  if (state === "begun" && existsSync(patchPath)) {
+    const stored = { outcome: "succeeded" as const, ...readSession(task, resultFile), ...patchFacts(patchPath) };
+    journal.complete(id, stored);
+    return { ...stored, reused: true };
+  }
+
+  journal.begin(id, "tirion", { worktree: task.worktree, sessionId: sessionIdFor(task), resultFile });
+  mkdirSync(dirname(resultFile), { recursive: true });
+  const exitCode = await exec(task, resultFile);
+  const session = readSession(task, resultFile);
+  if (exitCode === EXIT_RETRYABLE) return { outcome: "retryable", ...session, reused: false };
+
+  const stored: Omit<TirionResult, "reused"> =
+    exitCode === 0
+      ? { outcome: "succeeded", ...session, ...writePatch(task.worktree, patchPath) }
+      : { outcome: "failed", ...session };
+  journal.complete(id, stored);
+  return { ...stored, reused: false };
+}
+
+/** Session id and cost from Tirion's result-json, tolerating a missing or partial file. */
+function readSession(task: TirionTask, resultFile: string): { sessionId: string; costUsd?: number } {
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = JSON.parse(readFileSync(resultFile, "utf8")) as Record<string, unknown>;
+  } catch {
+    // no result: the run died before writing it
+  }
+  const usage = (parsed.usage ?? {}) as Record<string, unknown>;
+  const sessionId = typeof parsed.session_id === "string" ? parsed.session_id : sessionIdFor(task);
+  const cost = [usage.cost_usd, usage.estimated_cost_usd, parsed.cost_usd].find(
+    (v): v is number => typeof v === "number" && Number.isFinite(v),
+  );
+  return cost === undefined ? { sessionId } : { sessionId, costUsd: cost };
+}
+
+function patchFacts(patchPath: string): { patchPath: string; patchHash: string } {
+  return { patchPath, patchHash: createHash("sha256").update(readFileSync(patchPath)).digest("hex") };
+}
+
+/**
+ * Writes the worktree's changes, new files included, as a binary-safe diff.
+ * Written to a temp file and renamed, so an existing patch file is always whole.
+ */
+function writePatch(worktree: string, patchPath: string): { patchPath: string; patchHash: string } {
+  const git = (args: string[]) => execFileSync("git", args, { cwd: worktree, maxBuffer: 64 * 1024 * 1024 });
+  git(["add", "--intent-to-add", "--all", ...PATCH_PATHSPEC]);
+  const diff = git(["diff", "--binary", ...PATCH_PATHSPEC]);
+  mkdirSync(dirname(patchPath), { recursive: true });
+  const tmp = `${patchPath}.tmp`;
+  writeFileSync(tmp, diff);
+  renameSync(tmp, patchPath);
+  return patchFacts(patchPath);
+}
+
+/**
+ * Puts the per-session cost cap in the worktree's `tirion-settings.toml`
+ * (`[limits] session_cost_cap_usd`, the `/limits cap` equivalent). Refuses to
+ * overwrite a different settings file rather than clobber a target repo's own.
+ */
+export function writeCostCap(worktree: string, usd: number): void {
+  const file = join(worktree, SETTINGS_FILE);
+  const content = `[limits]\nsession_cost_cap_usd = ${usd}\n`;
+  if (existsSync(file)) {
+    if (readFileSync(file, "utf8") === content) return;
+    throw new Error(`${file} already exists with other settings; refusing to overwrite it`);
+  }
+  writeFileSync(file, content);
+}
+
+/** Runs headless Tirion with the flags verified in `tirion --help` (0.5.0.983). */
+export function execTirion(task: TirionTask, resultFile: string, bin = "tirion"): Promise<number> {
+  writeCostCap(task.worktree, task.costCapUsd);
+  mkdirSync(dirname(resultFile), { recursive: true });
+  const prompt =
+    task.allowedPaths.length > 0 ? `${task.brief}\n\nEdit only these paths: ${task.allowedPaths.join(", ")}` : task.brief;
+  const args = [
+    "-C", task.worktree,
+    "--prompt", prompt,
+    "--format", "result-json",
+    "--result-file", resultFile,
+    "--timeout", String(task.timeoutSec),
+    "--prompt-permission-mode", "fail-on-ask",
+    "--access", "workspace",
+    "--max-model-requests", "60",
+    "--session-id", sessionIdFor(task),
+    "--resume-existing",
+  ];
+  const log = openSync(resultFile.replace(/\.json$/, "") + ".log", "a");
+  return new Promise<number>((resolve, reject) => {
+    const child = spawn(bin, args, { stdio: ["ignore", log, log] });
+    const backstop = setTimeout(() => child.kill("SIGKILL"), (task.timeoutSec + KILL_GRACE_SEC) * 1000);
+    let closed = false;
+    // A spawn failure emits both "error" and "close"; release the log once.
+    const done = () => {
+      clearTimeout(backstop);
+      if (closed) return;
+      closed = true;
+      closeSync(log);
+    };
+    child.on("error", (err) => {
+      done();
+      reject(err);
+    });
+    child.on("close", (code, signal) => {
+      done();
+      resolve(code ?? 128 + (signal ? constants.signals[signal] : 0));
+    });
+  });
+}
