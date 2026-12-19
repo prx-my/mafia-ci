@@ -76,6 +76,20 @@ describe("main", () => {
     await expect(run("plug-test", "--after", "0", "--state", join(dir, "state"))).rejects.toThrow(/--after/);
   });
 
+  it("runs the night loop over the benchmark queue until it is empty", async () => {
+    const benchmark = join(dir, "benchmark");
+    mkdirSync(benchmark, { recursive: true });
+    writeFileSync(join(benchmark, "cases.json"), "[]");
+    const args = ["--hours", "6.5", "--benchmark", benchmark, "--state", join(dir, "state"), "--runs", join(dir, "runs")];
+
+    const { code, text } = await run("night", ...args);
+
+    expect(code).toBe(0);
+    expect(text).toMatch(/Night \d{4}-\d{2}-\d{2}: window until .*\(6\.5 h\)/);
+    expect(text).toContain("Stopped: queue empty. Started 0, resumed 0, finished 0.");
+    await expect(run("night", "--hours", "-1", "--state", join(dir, "other"))).rejects.toThrow(/--hours/);
+  });
+
   it("has nothing to resume in an empty state directory", async () => {
     await expect(run("resume", "--state", join(dir, "state"), "--runs", join(dir, "runs"))).rejects.toThrow(/nothing to resume/);
   });

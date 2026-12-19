@@ -3,6 +3,8 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Night, type CaseRecord, type CaseRunResult, type NightPaths, type WorkflowMode } from "./workflow/night.js";
+import { WorkQueue } from "./queue/queue.js";
+import { openWindow, runNightly } from "./workflow/nightly.js";
 import { caseRecordPath } from "./workflow/steps.js";
 
 /** Kill the worker once this many experiments are recorded (plan, Task 6). */
@@ -177,7 +179,10 @@ const HELP = `Mafia CI
   npm run plug-test [-- --case <id> --after <n>]
                                        kill the investigation mid-way, resume, print the recovery table
   npm run evidence -- --case <id>      print the case's evidence rows
-Options: --state <dir> (default state), --runs <dir> (default runs), --cases <dir> (default cases)`;
+  npm run night -- --hours <h>         work the queue (benchmark, backlog, extras) for h hours (default 6.5),
+                                       2 cases at a time; a restart resumes the same window
+Options: --state <dir> (default state), --runs <dir> (default runs), --cases <dir> (default cases),
+         --benchmark <dir> (default benchmark)`;
 
 function printResult(result: CaseRunResult, paths: NightPaths, out: (line: string) => void): void {
   out(`Case ${result.state.input.caseId}: ${result.state.verdict ?? "open"} (run ${result.runId}, ${result.status})`);
@@ -229,6 +234,23 @@ export async function main(argv: readonly string[], out: (line: string) => void 
       out,
     });
     return exitCode;
+  }
+  if (command === "night") {
+    const window = openWindow(paths.stateDir, Number(stringFlag(flags, "hours") ?? 6.5));
+    const hours = (window.deadline - window.startedAt) / 3_600_000;
+    const benchmarkDir = resolve(stringFlag(flags, "benchmark") ?? join(projectRoot(), "benchmark"));
+    const queue = WorkQueue.load(benchmarkDir, join(paths.stateDir, "queue", `${window.night}.jsonl`));
+    out(
+      `Night ${window.night}: window until ${new Date(window.deadline).toISOString()} (${hours} h)${window.resumed ? ", resumed after a restart" : ""}`,
+    );
+    const result = await runNightly({ night: window.night, ...paths, queue, runner: new Night(paths), deadline: window.deadline });
+    for (const done of result.finished) {
+      out(`  ${done.caseId}: ${done.verdict ?? done.status}${done.error ? ` (${done.error})` : ""}`);
+    }
+    out(
+      `Stopped: ${result.stopReason}. Started ${result.started.length}, resumed ${result.resumed.length}, finished ${result.finished.length}.`,
+    );
+    return 0;
   }
   if (command === "evidence") {
     const caseId = requireCase(flags);

@@ -15,7 +15,9 @@
     "investigate": "tsc -p tsconfig.json && node dist/src/cli.js investigate",
     "resume": "tsc -p tsconfig.json && node dist/src/cli.js resume",
     "plug-test": "tsc -p tsconfig.json && node dist/src/cli.js plug-test",
-    "evidence": "tsc -p tsconfig.json && node dist/src/cli.js evidence"
+    "evidence": "tsc -p tsconfig.json && node dist/src/cli.js evidence",
+    "night": "tsc -p tsconfig.json && node dist/src/cli.js night",
+    "build-backlog": "tsc -p tsconfig.json && node dist/scripts/build-backlog.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
