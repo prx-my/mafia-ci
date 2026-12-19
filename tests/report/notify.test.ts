@@ -1,0 +1,368 @@
+import { describe, expect, it } from "vitest";
+import {
+  caseMessage,
+  connectDiscord,
+  discordConfig,
+  importModule,
+  startDiscordBot,
+  handleInteraction,
+  parseCustomId,
+  postGazetteToDiscord,
+  totalsMessage,
+  type DiscordInteraction,
+} from "../../src/notify/discord.js";
+import type { Reviewer, ReviewOutcome } from "../../src/notify/review.js";
+import {
+  caseBlocks,
+  connectSlack,
+  postGazetteToSlack,
+  registerSlackHandlers,
+  slackConfig,
+  startSlackBot,
+  totalsBlocks,
+  type SlackApp,
+} from "../../src/notify/slack.js";
+import { buildGazette, unknownNumbers, type GazetteFacts } from "../../src/report/gazette.js";
+import { NIGHT, VICTIM, nightLog, nightRecords } from "./fixtures.js";
+
+const facts = (): GazetteFacts =>
+  buildGazette({ night: NIGHT, log: nightLog(), cases: nightRecords(), experiments: 412, repeated: 0, spendUsd: 3.25 });
+const byId = (id: string) => facts().cases.find((c) => c.caseId === id) as GazetteFacts["cases"][number];
+
+/** A reviewer that records its calls; `open` makes the run guard refuse. */
+function fakeReviewer(open = false) {
+  const calls: unknown[][] = [];
+  const reviewer: Reviewer = {
+    refusal: async () => (open ? "The night run is still open; the buttons work once it ends." : undefined),
+    review: async (action, night, caseId, opts): Promise<ReviewOutcome> => {
+      calls.push([action, night, caseId, opts]);
+      if (open) return { ok: false, message: "The night run is still open; the buttons work once it ends." };
+      return { ok: true, message: `${action} done`, ...(action === "evidence" ? { evidencePath: "/tmp/mdutils.html" } : {}) };
+    },
+  };
+  return { reviewer, calls };
+}
+
+describe("config from the environment", () => {
+  it("names every missing variable and reads only the env it is given", () => {
+    expect(() => discordConfig({})).toThrow(/DISCORD_BOT_TOKEN, DISCORD_CHANNEL_ID/);
+    expect(() => slackConfig({ SLACK_BOT_TOKEN: "xoxb-1" })).toThrow(/SLACK_APP_TOKEN, SLACK_CHANNEL_ID/);
+    expect(discordConfig({ DISCORD_BOT_TOKEN: "t", DISCORD_CHANNEL_ID: "c" })).toEqual({ token: "t", channelId: "c" });
+    expect(slackConfig({ SLACK_BOT_TOKEN: "b", SLACK_APP_TOKEN: "a", SLACK_CHANNEL_ID: "c" })).toEqual({ botToken: "b", appToken: "a", channelId: "c" });
+  });
+});
+
+describe("Discord messages", () => {
+  it("gives a repaired case an embed with the evidence and all three buttons", () => {
+    const message = caseMessage(byId("mdutils"), NIGHT);
+    const embed = message.embeds[0];
+    expect(embed?.title).toBe("Case mdutils: repaired");
+    const text = JSON.stringify(embed);
+    expect(text).toContain("test_new_header");
+    expect(text).toContain("5/5 failed");
+    expect(text).toContain("pull/42");
+    const ids = message.components[0]?.components.map((button) => button.custom_id);
+    expect(ids).toEqual([`mafia:approve:${NIGHT}:mdutils`, `mafia:reject:${NIGHT}:mdutils`, `mafia:evidence:${NIGHT}:mdutils`]);
+  });
+
+  it("offers only Evidence for a case without a PR", () => {
+    const ids = caseMessage(byId("flaky"), NIGHT).components[0]?.components.map((button) => button.custom_id);
+    expect(ids).toEqual([`mafia:evidence:${NIGHT}:flaky`]);
+  });
+
+  it("keeps embed fields within Discord's limits", () => {
+    const big = { ...byId("mdutils"), victim: `${VICTIM}${"x".repeat(3000)}` };
+    for (const field of caseMessage(big, NIGHT).embeds[0]?.fields ?? []) expect(field.value.length).toBeLessThanOrEqual(1024);
+  });
+
+  it("prints the totals and the attention list, with only the facts' numbers", () => {
+    const embed = totalsMessage(facts()).embeds[0];
+    const text = [embed?.title, embed?.description, ...(embed?.fields ?? []).flatMap((f) => [f.name, f.value])].join("\n");
+    expect(text).toContain("Needs your attention");
+    expect(unknownNumbers(text, facts())).toEqual([]);
+  });
+
+  it("parses its own button ids and nothing else", () => {
+    expect(parseCustomId(`mafia:reject:${NIGHT}:my.case-1`)).toEqual({ action: "reject", night: NIGHT, caseId: "my.case-1" });
+    expect(parseCustomId("mafia:merge:x:y")).toBeUndefined();
+    expect(parseCustomId("other")).toBeUndefined();
+  });
+
+  it("posts the totals, then one message per case", async () => {
+    const sent: unknown[] = [];
+    const ids = await postGazetteToDiscord(facts(), { send: async (payload) => (sent.push(payload), { id: String(sent.length) }) });
+    expect(sent).toHaveLength(1 + facts().cases.length);
+    expect(ids).toHaveLength(sent.length);
+  });
+});
+
+/** A fake discord.js interaction that records what the bot answered. */
+function interaction(customId: string, kind: "button" | "modal" = "button", reason = "") {
+  const said: { how: string; payload: unknown }[] = [];
+  const record = (how: string) => async (payload: unknown) => {
+    said.push({ how, payload });
+  };
+  const fake: DiscordInteraction = {
+    customId,
+    user: { id: "1", username: "prakhar" },
+    isButton: () => kind === "button",
+    isModalSubmit: () => kind === "modal",
+    reply: record("reply"),
+    deferReply: record("deferReply"),
+    editReply: record("editReply"),
+    showModal: record("showModal"),
+    fields: { getTextInputValue: () => reason },
+  };
+  return { fake, said };
+}
+
+describe("Discord buttons", () => {
+  it("approves through the reviewer after deferring", async () => {
+    const { reviewer, calls } = fakeReviewer();
+    const { fake, said } = interaction(`mafia:approve:${NIGHT}:mdutils`);
+    await handleInteraction(fake, reviewer);
+    expect(calls).toEqual([["approve", NIGHT, "mdutils", { by: "prakhar" }]]);
+    expect(said.map((s) => s.how)).toEqual(["deferReply", "editReply"]);
+    expect(JSON.stringify(said[1]?.payload)).toContain("approve done");
+  });
+
+  it("asks for a reason before rejecting, then rejects with it", async () => {
+    const { reviewer, calls } = fakeReviewer();
+    const button = interaction(`mafia:reject:${NIGHT}:odrepo`);
+    await handleInteraction(button.fake, reviewer);
+    expect(button.said.map((s) => s.how)).toEqual(["showModal"]);
+    expect(calls).toEqual([]);
+
+    const modal = interaction(`mafia:reject:${NIGHT}:odrepo`, "modal", "wrong fix");
+    await handleInteraction(modal.fake, reviewer);
+    expect(calls).toEqual([["reject", NIGHT, "odrepo", { by: "prakhar", reason: "wrong fix" }]]);
+  });
+
+  it("refuses Reject without a modal while the run is open", async () => {
+    const { reviewer, calls } = fakeReviewer(true);
+    const { fake, said } = interaction(`mafia:reject:${NIGHT}:odrepo`);
+    await handleInteraction(fake, reviewer);
+    expect(said.map((s) => s.how)).toEqual(["reply"]);
+    expect(JSON.stringify(said[0]?.payload)).toContain("still open");
+    expect(calls).toEqual([]);
+  });
+
+  it("attaches the evidence page", async () => {
+    const { reviewer } = fakeReviewer();
+    const { fake, said } = interaction(`mafia:evidence:${NIGHT}:mdutils`);
+    await handleInteraction(fake, reviewer);
+    expect(JSON.stringify(said.at(-1)?.payload)).toContain("/tmp/mdutils.html");
+  });
+
+  it("ignores interactions that are not its own", async () => {
+    const { reviewer, calls } = fakeReviewer();
+    const { fake, said } = interaction("someone-else");
+    await handleInteraction(fake, reviewer);
+    expect(said).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("Slack messages", () => {
+  it("builds the same case report with buttons carrying the case", () => {
+    const { text, blocks } = caseBlocks(byId("mdutils"), NIGHT);
+    expect(text).toContain("mdutils");
+    const json = JSON.stringify(blocks);
+    expect(json).toContain("5/5 failed");
+    expect(json).toContain("pull/42");
+    const actions = blocks.find((block) => block.type === "actions") as unknown as { elements: { action_id: string; value: string }[] };
+    expect(actions.elements.map((e) => e.action_id)).toEqual(["mafia_approve", "mafia_reject", "mafia_evidence"]);
+    expect(JSON.parse(actions.elements[0]?.value ?? "{}")).toEqual({ night: NIGHT, caseId: "mdutils" });
+  });
+
+  it("keeps every section within Slack's 3000 characters and uses only the facts' numbers", () => {
+    const { blocks } = totalsBlocks(facts());
+    for (const block of blocks) {
+      const text = (block as { text?: { text: string } }).text?.text ?? "";
+      expect(text.length).toBeLessThanOrEqual(3000);
+    }
+    expect(JSON.stringify(blocks)).toContain("Needs your attention");
+    expect(unknownNumbers(JSON.stringify(blocks), facts())).toEqual([]);
+  });
+
+  it("posts the totals and every case to the channel", async () => {
+    const posted: { channel: string }[] = [];
+    const stamps = await postGazetteToSlack(facts(), { postMessage: async (args) => (posted.push(args), { ts: String(posted.length) }) }, "C1");
+    expect(posted).toHaveLength(1 + facts().cases.length);
+    expect(posted.every((p) => p.channel === "C1")).toBe(true);
+    expect(stamps).toHaveLength(posted.length);
+  });
+});
+
+/** A fake Bolt app: keeps the registered handlers so the test can call them. */
+function fakeApp() {
+  const actions = new Map<string, (args: never) => Promise<void>>();
+  const views = new Map<string, (args: never) => Promise<void>>();
+  const app: SlackApp = {
+    action: (id, handler) => void actions.set(id, handler as never),
+    view: (id, handler) => void views.set(id, handler as never),
+  };
+  return { app, actions, views };
+}
+
+function slackClient() {
+  const ephemeral: { text: string }[] = [];
+  const opened: unknown[] = [];
+  return {
+    ephemeral,
+    opened,
+    client: {
+      chat: { postEphemeral: async (args: { text: string }) => void ephemeral.push(args) },
+      views: { open: async (args: unknown) => void opened.push(args) },
+    },
+  };
+}
+
+describe("Slack buttons", () => {
+  const body = { user: { id: "U1", name: "prakhar" }, channel: { id: "C1" }, trigger_id: "T1" };
+  const value = JSON.stringify({ night: NIGHT, caseId: "mdutils" });
+
+  it("acks, approves and answers privately", async () => {
+    const { reviewer, calls } = fakeReviewer();
+    const { app, actions } = fakeApp();
+    registerSlackHandlers(app, reviewer);
+    const { client, ephemeral } = slackClient();
+    let acked = 0;
+    await actions.get("mafia_approve")?.({ ack: async () => void acked++, body, action: { value }, client } as never);
+    expect(acked).toBe(1);
+    expect(calls).toEqual([["approve", NIGHT, "mdutils", { by: "prakhar" }]]);
+    expect(ephemeral[0]?.text).toContain("approve done");
+  });
+
+  it("opens a reason modal for Reject and rejects on submit", async () => {
+    const { reviewer, calls } = fakeReviewer();
+    const { app, actions, views } = fakeApp();
+    registerSlackHandlers(app, reviewer);
+    const { client, opened, ephemeral } = slackClient();
+    await actions.get("mafia_reject")?.({ ack: async () => {}, body, action: { value }, client } as never);
+    expect(opened).toHaveLength(1);
+    const view = (opened[0] as { view: { private_metadata: string } }).view;
+    await views.get("mafia_reject")?.({
+      ack: async () => {},
+      body: { user: { id: "U1", name: "prakhar" } },
+      view: { private_metadata: view.private_metadata, state: { values: { reason: { value: { value: "wrong fix" } } } } },
+      client,
+    } as never);
+    expect(calls).toEqual([["reject", NIGHT, "mdutils", { by: "prakhar", reason: "wrong fix" }]]);
+    expect(ephemeral[0]?.text).toContain("reject done");
+  });
+
+  it("ignores a button whose value is not a case", async () => {
+    const { reviewer, calls } = fakeReviewer();
+    const { app, actions } = fakeApp();
+    registerSlackHandlers(app, reviewer);
+    const { client, ephemeral } = slackClient();
+    await actions.get("mafia_evidence")?.({ ack: async () => {}, body, action: { value: "not json" }, client } as never);
+    expect(calls).toEqual([]);
+    expect(ephemeral).toEqual([]);
+  });
+
+  it("refuses Reject without a modal while the run is open", async () => {
+    const { reviewer, calls } = fakeReviewer(true);
+    const { app, actions } = fakeApp();
+    registerSlackHandlers(app, reviewer);
+    const { client, opened, ephemeral } = slackClient();
+    await actions.get("mafia_reject")?.({ ack: async () => {}, body, action: { value }, client } as never);
+    expect(opened).toEqual([]);
+    expect(ephemeral[0]?.text).toContain("still open");
+    expect(calls).toEqual([]);
+  });
+});
+
+/** A fake discord.js module: a client that is ready on login and has one channel. */
+function fakeDiscord(channel: unknown) {
+  const seen = { token: "", intents: [] as number[], listeners: new Map<string, (...args: never[]) => void>(), destroyed: 0 };
+  class Client {
+    private ready?: () => void;
+    channels = { fetch: async () => channel };
+    constructor(options: { intents: number[] }) {
+      seen.intents = options.intents;
+    }
+    once(_event: string, listener: () => void) {
+      this.ready = listener;
+    }
+    on(event: string, listener: (...args: never[]) => void) {
+      seen.listeners.set(event, listener);
+    }
+    async login(token: string) {
+      seen.token = token;
+      this.ready?.();
+    }
+    destroy() {
+      seen.destroyed++;
+    }
+  }
+  const mod = { Client, GatewayIntentBits: { Guilds: 1 }, Events: { ClientReady: "ready", InteractionCreate: "interactionCreate" } };
+  return { load: async (name: string) => (name === "discord.js" ? mod : Promise.reject(new Error(name))), seen };
+}
+
+describe("connecting with a fake library", () => {
+  const discord = { token: "t", channelId: "c" };
+
+  it("posts through the fetched Discord channel and disconnects", async () => {
+    const sent: unknown[] = [];
+    const { load, seen } = fakeDiscord({ send: async (message: unknown) => (sent.push(message), { id: "m1" }) });
+    const { channel, close } = await connectDiscord(discord, load);
+    expect(await channel.send(totalsMessage(facts()))).toEqual({ id: "m1" });
+    await close();
+    expect(seen).toMatchObject({ token: "t", intents: [1], destroyed: 1 });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("refuses a channel it cannot post in", async () => {
+    const { load, seen } = fakeDiscord(null);
+    await expect(connectDiscord(discord, load)).rejects.toThrow(/channel c/);
+    expect(seen.destroyed).toBe(1);
+  });
+
+  it("runs the Discord bot on interactions", async () => {
+    const { load, seen } = fakeDiscord(null);
+    const { reviewer, calls } = fakeReviewer();
+    const bot = await startDiscordBot(discord, reviewer, load);
+    const { fake } = interaction(`mafia:approve:${NIGHT}:mdutils`);
+    seen.listeners.get("interactionCreate")?.(fake as never);
+    await new Promise((wake) => setTimeout(wake, 0));
+    expect(calls).toHaveLength(1);
+    await bot.stop();
+    expect(seen.destroyed).toBe(1);
+  });
+
+  it("starts the Slack app in Socket Mode and posts through its client", async () => {
+    const made: unknown[] = [];
+    const posted: unknown[] = [];
+    let started = 0;
+    class App {
+      client = { chat: { postMessage: async (args: unknown) => (posted.push(args), { ts: "1" }) } };
+      constructor(options: unknown) {
+        made.push(options);
+      }
+      action() {}
+      view() {}
+      async start() {
+        started++;
+      }
+      async stop() {
+        started--;
+      }
+    }
+    const load = async () => ({ App });
+    const config = { botToken: "b", appToken: "a", channelId: "C1" };
+    const poster = await connectSlack(config, load);
+    await poster.postMessage({ channel: "C1", text: "x", blocks: [] });
+    const bot = await startSlackBot(config, fakeReviewer().reviewer, load);
+    expect(started).toBe(1);
+    await bot.stop();
+    expect(started).toBe(0);
+    expect(made[0]).toEqual({ token: "b", appToken: "a", socketMode: true });
+    expect(posted).toHaveLength(1);
+  });
+
+  it("explains a library that is not installed", async () => {
+    await expect(importModule("mafia-ci-no-such-package")).rejects.toThrow(/not installed \(run npm install\)/);
+  });
+});
