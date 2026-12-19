@@ -10,7 +10,7 @@ import {
 } from "@future-agi/omega-core";
 
 /** The Claude model behind the Scout and the Detective. */
-export const CLAUDE_MODEL = "claude-sonnet-4-6";
+export const CLAUDE_MODEL = "claude-sonnet-5-5";
 /** Its provider id, which is also its key in Omega's built-in price table. */
 export const MODEL_PROVIDER_ID = `anthropic:${CLAUDE_MODEL}`;
 
