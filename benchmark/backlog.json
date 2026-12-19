@@ -145,6 +145,11 @@
     "commit": "1e9db0852d10056dc14735c07f155bb21dce1399"
   },
   {
+    "id": "pycronofy-371adf2",
+    "repo": "https://github.com/cronofy/pycronofy",
+    "commit": "371adf2ed50adc90620d399a770e4d2ac487a056"
+  },
+  {
     "id": "utter-more-840b637",
     "repo": "https://github.com/crumpstrr33/Utter-More",
     "commit": "840b637ac4da0533be22ca43bdb81e6fc98c80bc"
@@ -183,6 +188,11 @@
     "id": "laminar-2e96d9b",
     "repo": "https://github.com/dgellerup/laminar",
     "commit": "2e96d9b83bdbaa1d033ffe8266d41568fd22a0ee"
+  },
+  {
+    "id": "pydash-1d9fc7e",
+    "repo": "https://github.com/dgilland/pydash",
+    "commit": "1d9fc7e480803cd7e57a130f1b591ebc3d6e45b9"
   },
   {
     "id": "logx-c53fabb",
@@ -665,6 +675,11 @@
     "commit": "77da967a4577ca4cf100cfe34e87b39ad88bf21c"
   },
   {
+    "id": "pygsheets-7de8d48",
+    "repo": "https://github.com/nithinmurali/pygsheets",
+    "commit": "7de8d486b5d3fd6523fb9baf6589c2e263e11432"
+  },
+  {
     "id": "debinterface-bf42d19",
     "repo": "https://github.com/nMustaki/debinterface",
     "commit": "bf42d195e91853d11168511dfc14fd2f5e695093"
@@ -700,6 +715,11 @@
     "commit": "a218ea9cf03d25c96fd3c2053f412472696861c4"
   },
   {
+    "id": "prettyconf-a8225ef",
+    "repo": "https://github.com/osantana/prettyconf",
+    "commit": "a8225efe76ad9334407bb95217c037722d551dbc"
+  },
+  {
     "id": "vcdriver-2af612f",
     "repo": "https://github.com/Osirium/vcdriver",
     "commit": "2af612fd7dfef4fb691bc1c3cbe612269c27f3de"
@@ -717,11 +737,6 @@
   {
     "id": "serpextract-28e30ca",
     "repo": "https://github.com/Parsely/serpextract",
-    "commit": "28e30caa111a1a2af6fc5e50b78c1b87ca1f34f0"
-  },
-  {
-    "id": "serpextract-28e30ca-2",
-    "repo": "https://github.com/Parsely/serpextract/",
     "commit": "28e30caa111a1a2af6fc5e50b78c1b87ca1f34f0"
   },
   {
@@ -753,6 +768,11 @@
     "id": "pydu-3001831",
     "repo": "https://github.com/Prodesire/pydu",
     "commit": "300183184eb3c907353ac4897e6097418218b5ea"
+  },
+  {
+    "id": "pybuildkite-dc5d8cd",
+    "repo": "https://github.com/pyasi/pybuildkite",
+    "commit": "dc5d8cdee27cde6f56d6410301e9ee052bc5b4ce"
   },
   {
     "id": "mccabe-7f9921b",
@@ -841,7 +861,7 @@
   },
   {
     "id": "scikit-hep-702ffc0",
-    "repo": "https://github.com/scikit-hep/scikit-hep/",
+    "repo": "https://github.com/scikit-hep/scikit-hep",
     "commit": "702ffc09caef74fc0f0027473f5d308591fe10dd"
   },
   {
@@ -918,6 +938,11 @@
     "id": "multiindex-b631e60",
     "repo": "https://github.com/sushobhit27/multiindex",
     "commit": "b631e60bd47558eca9067a0dc87f0e713cddc6f2"
+  },
+  {
+    "id": "py2jdbc-515d06a",
+    "repo": "https://github.com/swstephe/py2jdbc",
+    "commit": "515d06a48e54ca9f690f94fd795e49ba7758fcd4"
   },
   {
     "id": "promise-4627315",
@@ -1028,6 +1053,11 @@
     "id": "myr-base-9dc6bf2",
     "repo": "https://github.com/Vnet-as/myr-base",
     "commit": "9dc6bf2ed42177b01b85fa5d48459b3ae063a612"
+  },
+  {
+    "id": "puppetboard-8fa1c75",
+    "repo": "https://github.com/voxpupuli/puppetboard",
+    "commit": "8fa1c756b7fc66271177e3aabd41faafe93ff810"
   },
   {
     "id": "fooof-d2cdf02",
