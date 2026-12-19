@@ -17,6 +17,19 @@ npm run build  # tsc
 
 Copy `.env.example` to `.env` for secrets. `.env` is git-ignored.
 
+## Commands (Docker, no keys)
+
+```sh
+npm run investigate -- --case mdutils   # prepare, discover (8 shuffled orders), investigate
+npm run plug-test                       # SIGKILL the worker after 20 experiments, resume, print the recovery table
+npm run resume                          # continue the latest open run from its last checkpoint
+npm run evidence -- --case mdutils      # print the case's evidence rows
+```
+
+Runs are Omega workflows (`defineWorkflow` + `AgentWorkflowRunner`), checkpointed after every step to `state/runs.json` (`FileWorkflowRunStore`, encrypted with the key in `~/.omega`; set `OMEGA_HOME` to move it). A restart resumes from the latest checkpoint under a new run id and logs `resumed_from` in `runs/<date>.jsonl`. Every experiment is a keyed record in `state/experiments.jsonl`, so a re-run step serves what was recorded and `Repeated` stays 0.
+
+Docker tests live in `tests/sandbox/` and `tests/**/*.docker.test.ts`; without Docker run `npx vitest run --exclude "tests/sandbox/**" --exclude "**/*.docker.test.ts"`.
+
 ## Tirion headless spike
 
 `scripts/spike-tirion.sh` (run from a normal shell) builds a two-file pytest fixture in a temp dir, runs Tirion headless on it with the brief "make test_leak restore the environment" and prints the result JSON and `git diff --stat`.
