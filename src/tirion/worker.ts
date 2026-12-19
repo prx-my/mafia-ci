@@ -96,7 +96,10 @@ export async function runTirion(
   return { ...stored, reused: false };
 }
 
-/** Session id and cost from Tirion's result-json, tolerating a missing or partial file. */
+/**
+ * Session id and cost from Tirion's result-json, tolerating a missing or partial file.
+ * Cost is `usage.session.estimated_usd_micros` (integer micro-USD, a local estimate).
+ */
 function readSession(task: TirionTask, resultFile: string): { sessionId: string; costUsd?: number } {
   let parsed: Record<string, unknown> = {};
   try {
@@ -104,12 +107,13 @@ function readSession(task: TirionTask, resultFile: string): { sessionId: string;
   } catch {
     // no result: the run died before writing it
   }
-  const usage = (parsed.usage ?? {}) as Record<string, unknown>;
   const sessionId = typeof parsed.session_id === "string" ? parsed.session_id : sessionIdFor(task);
-  const cost = [usage.cost_usd, usage.estimated_cost_usd, parsed.cost_usd].find(
-    (v): v is number => typeof v === "number" && Number.isFinite(v),
-  );
-  return cost === undefined ? { sessionId } : { sessionId, costUsd: cost };
+  const value = field(field(field(parsed, "usage"), "session"), "estimated_usd_micros");
+  return typeof value === "number" && Number.isFinite(value) ? { sessionId, costUsd: value / 1e6 } : { sessionId };
+}
+
+function field(obj: unknown, key: string): unknown {
+  return typeof obj === "object" && obj !== null ? (obj as Record<string, unknown>)[key] : undefined;
 }
 
 function patchFacts(patchPath: string): { patchPath: string; patchHash: string } {
@@ -121,8 +125,14 @@ function patchFacts(patchPath: string): { patchPath: string; patchHash: string }
  * Written to a temp file and renamed, so an existing patch file is always whole.
  */
 function writePatch(worktree: string, patchPath: string): { patchPath: string; patchHash: string } {
-  const git = (args: string[]) => execFileSync("git", args, { cwd: worktree, maxBuffer: 64 * 1024 * 1024 });
-  git(["add", "--intent-to-add", "--all", ...PATCH_PATHSPEC]);
+  const git = (args: string[], input?: Buffer) =>
+    execFileSync("git", args, { cwd: worktree, input, maxBuffer: 64 * 1024 * 1024 });
+  // `git add --all` with an exclude pathspec still fails ("paths are ignored") when the
+  // settings file is git-ignored, so mark only the untracked, non-ignored files.
+  const untracked = git(["ls-files", "-z", "--others", "--exclude-standard", ...PATCH_PATHSPEC]);
+  if (untracked.length > 0) {
+    git(["--literal-pathspecs", "add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul"], untracked);
+  }
   const diff = git(["diff", "--binary", ...PATCH_PATHSPEC]);
   mkdirSync(dirname(patchPath), { recursive: true });
   const tmp = `${patchPath}.tmp`;

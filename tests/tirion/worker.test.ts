@@ -45,7 +45,15 @@ function fakeExec(exitCode: number, edit = true) {
       writeFileSync(join(t.worktree, "test_leak.py"), "def test_leak(monkeypatch):\n    monkeypatch.setenv('X', '1')\n");
       writeFileSync(join(t.worktree, "conftest.py"), "# new file\n");
     }
-    writeFileSync(resultFile, JSON.stringify({ outcome: "completed", session_id: "sess_abc", usage: { cost_usd: 0.42 } }));
+    // The shape headless Tirion 0.5.0.983 writes: cost in integer micro-USD under usage.session.
+    writeFileSync(
+      resultFile,
+      JSON.stringify({
+        outcome: { status: "completed" },
+        session_id: "sess_abc",
+        usage: { turn: { estimated_usd_micros: 1 }, session: { estimated_usd_micros: 420000, usd_origin: "local_estimate" } },
+      }),
+    );
     return exitCode;
   };
   return { exec, calls };
@@ -151,6 +159,54 @@ describe("runTirion", () => {
     const exec: TirionExec = async () => 1;
     const result = await runTirion(task(), journal, exec, root);
     expect(result).toEqual({ outcome: "failed", sessionId: "tirion-mdutils-1", reused: false });
+  });
+
+  it("reads costUsd from usage.session.estimated_usd_micros only, tolerating partial usage", async () => {
+    const write = (body: unknown): TirionExec => async (_t, resultFile) => {
+      writeFileSync(resultFile, JSON.stringify(body));
+      return 1;
+    };
+    const real = await runTirion(
+      task({ attempt: 1 }),
+      journal,
+      write({ session_id: "s1", usage: { session: { estimated_usd_micros: 142028 } } }),
+      root,
+    );
+    expect(real.costUsd).toBeCloseTo(0.142028, 9);
+
+    const partials: unknown[] = [
+      { session_id: "s2" },
+      { session_id: "s2", usage: {} },
+      { session_id: "s2", usage: { session: {} } },
+      { session_id: "s2", usage: { session: { estimated_usd_micros: "142028" } } },
+      { session_id: "s2", usage: { session: null } },
+      { session_id: "s2", usage: { cost_usd: 0.42, turn: { estimated_usd_micros: 5 } } },
+    ];
+    for (const [i, body] of partials.entries()) {
+      const result = await runTirion(task({ attempt: i + 2 }), journal, write(body), root);
+      expect(result).toEqual({ outcome: "failed", sessionId: "s2", reused: false });
+    }
+  });
+
+  it.each([
+    ["ignored", true],
+    ["not ignored", false],
+  ])("writes the patch without tirion-settings.toml when it is %s", async (_label, ignored) => {
+    if (ignored) writeFileSync(join(worktree, ".git", "info", "exclude"), "tirion-settings.toml\n");
+    const { exec } = fakeExec(0);
+    const withSettings: TirionExec = async (t, resultFile) => {
+      writeCostCap(t.worktree, t.costCapUsd);
+      return exec(t, resultFile);
+    };
+
+    const result = await runTirion(task(), journal, withSettings, root);
+
+    expect(result.outcome).toBe("succeeded");
+    const patch = readFileSync(tirionPaths(task(), root).patchPath, "utf8");
+    expect(patch).toContain("monkeypatch");
+    expect(patch).toContain("conftest.py");
+    expect(patch).not.toContain("tirion-settings.toml");
+    expect(patch).not.toContain("session_cost_cap_usd");
   });
 
   it("refuses a case id that cannot form a Tirion session id", async () => {

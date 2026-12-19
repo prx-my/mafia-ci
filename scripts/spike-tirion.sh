@@ -64,6 +64,12 @@ echo "--- result JSON ($result)"
 if [ -s "$result" ]; then cat "$result"; else echo "(missing or empty; stderr follows)"; cat "$work/stderr.log"; fi
 echo
 echo "--- git diff --stat"
-git add --intent-to-add --all -- . ':(exclude)tirion-settings.toml'
+# Mark only untracked, non-ignored files: `git add --all` with the exclude pathspec still
+# exits 1 ("paths are ignored") when tirion-settings.toml is git-ignored.
+untracked="$(git ls-files --others --exclude-standard -- . ':(exclude)tirion-settings.toml')"
+if [ -n "$untracked" ]; then
+  git ls-files -z --others --exclude-standard -- . ':(exclude)tirion-settings.toml' |
+    git --literal-pathspecs add --intent-to-add --pathspec-from-file=- --pathspec-file-nul
+fi
 git diff --stat -- . ':(exclude)tirion-settings.toml'
 echo "--- kept: $work"
