@@ -1,0 +1,22 @@
+{
+  "id": "breathe",
+  "repo": "https://github.com/mrob95/Breathe",
+  "commit": "3ebcdfc9c011f1b64f00ae320f4704b78783f751",
+  "fix_pr": "https://github.com/mrob95/Breathe/pull/10",
+  "leak": "global",
+  "victims": [
+    {
+      "victim": "tests/test_loading.py::test_loading_failure",
+      "culprits": [
+        "tests/test_loading.py::test_loading_failure",
+        "tests/test_merger.py::test_core_commands",
+        "tests/test_merger.py::test_kaldi_weight_passthrough",
+        "tests/test_top_level.py::test_top_level_command"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "victim"
+    }
+  ],
+  "notes": "Victim asserts len(Breathe.modules) == 1 and len(Breathe.core_commands) == 0 on the process-wide Breathe singleton; the fix adds test_clear() (Breathe.clear(); Breathe.modules = []) at its start. Executed pairwise over all 24 tests (py3.11, dragonfly2 text engine): fails after test_merger.py::test_core_commands, test_merger.py::test_kaldi_weight_passthrough and test_top_level.py::test_top_level_command (each calls Breathe.add_commands(None, ...), i.e. adds context-free core commands), and after itself (rerun: 'assert 2 == 1' on Breathe.modules, matching the PR's flake-finder log '50 == 1'). Only the Accepted row (PR #10) is labeled; tests from PR #11 (test_global_extras, test_grammar_numbers, test_recognition, test_top_level_command_failure) are DevelopersDoNotWantFix and left out."
+}

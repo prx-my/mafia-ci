@@ -1,0 +1,21 @@
+{
+  "id": "clashogram",
+  "repo": "https://github.com/mehdisadeghi/clashogram",
+  "commit": "6ea9eef543201f117749fa290df800c32eb18f54",
+  "fix_pr": "https://github.com/mehdisadeghi/clashogram/pull/32",
+  "leak": "env",
+  "victims": [
+    {
+      "victim": "test_everything.py::MessageFactoryTestCase::test_format_time_default",
+      "culprits": [
+        "test_everything.py::MessageFactoryTestCase::test_format_time_fa"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "victim"
+    }
+  ],
+  "notes": "test_format_time_fa sets os.environ['LANG'] = 'fa' and never restores it; formatters.py format_time looks at {locale.getlocale()[0], LANG, LANGUAGE}, and setUp only resets LANGUAGE. The PR adds `os.environ['LANG'] = 'en'` to the victim. CAVEAT: the case commit 6ea9eef IS the PR's fix commit (git log: '6ea9eef Fix flaky ...::test_format_time_default', PR head = 6ea9eef, merged as e731a4e), so at the case commit the victim is already fixed: executed pairwise there, it has NO culprit. At the parent a72123e (pre-fix) pairwise execution gives exactly one culprit, test_format_time_fa (test_format_time_fa_IR / _fa_IR_locale only touch LANGUAGE, which the victim resets). The culprit label is for the pre-fix code; the benchmark commit should probably be a72123e.",
+  "commit_note": "case commit already contains the fix; labels apply to parent a72123e (pre-fix). At 6ea9eef the expected answer is 'no culprit'.",
+  "prefix_commit": "a72123e"
+}

@@ -1,0 +1,19 @@
+{
+  "id": "pyro5",
+  "repo": "https://github.com/irmen/Pyro5",
+  "commit": "55bec91891bb9007441024186f3c62b06a3a6870",
+  "fix_pr": "https://github.com/irmen/Pyro5/pull/57",
+  "leak": "global",
+  "victims": [
+    {
+      "victim": "tests/test_pyro4compat.py::test_compat_config",
+      "culprits": [
+        "tests/test_pyro4compat.py::test_compat_config"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "self-polluting"
+    }
+  ],
+  "notes": "IDoFT lists it as 'test_pyro4compat.py::test_compat_config'; real node id is under tests/. The test asserts Pyro4.config.NS_PORT == 9090 then sets it to 12345 on the module-level singleton `config = CompatConfiguration()` (Pyro5/compatibility/Pyro4.py:77) without restoring; the fix adds `Pyro4.config.NS_PORT = 9090` at the end. Only this test touches the compat config (Pyro5 tests use a separate Pyro5 `config`). Executed: passes alone, second run in the same process fails `assert 12345 == 9090` (pytest-repeat --count 2); running the whole tests/ suite (414 tests) before it leaves it PASSING, so no other test is a polluter. Culprit is the test itself (only shows under reruns / flake-finder)."
+}

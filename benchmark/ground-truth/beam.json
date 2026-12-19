@@ -1,0 +1,17 @@
+{
+  "id": "beam",
+  "repo": "https://github.com/apache/beam",
+  "commit": "faae168fa34e97475df70b707f4df91c4946c6ca",
+  "fix_pr": "https://github.com/apache/beam/pull/36485",
+  "leak": "other",
+  "victims": [
+    {
+      "victim": "sdks/python/apache_beam/runners/portability/portable_runner_test.py::PortableRunnerTest::test_assert_that",
+      "culprits": [],
+      "confidence": "low",
+      "how": "diff-reading",
+      "kind": "async/thread-timing"
+    }
+  ],
+  "notes": "Not executed (repo too large). The fix (local_job_service.py: drop the `raise` in _run_job; portable_runner.py wait_until_finish: remember the last JOB_MESSAGE_ERROR text and `raise RuntimeError(...)` when state is FAILED) is about where the pipeline failure surfaces: before it, the BeamAssertException was re-raised on the job-service worker thread and reported by pytest as PytestUnhandledThreadExceptionWarning (issue #35211), so the outcome of test_assert_that (inherited from fn_runner_test.FnApiRunnerTest: assertRaisesRegex(Exception, 'Failed assert')) depends on thread timing, not on which test ran before it. Nothing in the diff writes test-visible shared state, so no polluter can be named. If anything the direction is reversed: the leaked thread exception can be attributed to whichever test is running when the worker thread dies. IDoFT row is tagged 'Repo recommend by GPT'; treat this case as NOD/async rather than OD."
+}

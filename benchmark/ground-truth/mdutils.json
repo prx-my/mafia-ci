@@ -1,0 +1,130 @@
+{
+  "id": "mdutils",
+  "repo": "https://github.com/didix21/mdutils",
+  "commit": "2ef859ecc1e4f1a3e24f4150c96f61180bc57ceb",
+  "fix_pr": "https://github.com/didix21/mdutils/pull/76",
+  "leak": "cwd",
+  "victims": [
+    {
+      "victim": "tests/test_mdutils.py::TestMdUtils::test_create_md_file",
+      "culprits": [
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_end",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_second_line",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_0",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_1",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_read",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_rewrite_all_file"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "victim"
+    },
+    {
+      "victim": "tests/test_mdutils.py::TestMdUtils::test_new_checkbox_checked_list",
+      "culprits": [
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_end",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_second_line",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_0",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_1",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_read",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_rewrite_all_file"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "victim"
+    },
+    {
+      "victim": "tests/test_mdutils.py::TestMdUtils::test_new_checkbox_list",
+      "culprits": [
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_end",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_second_line",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_0",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_1",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_read",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_rewrite_all_file"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "victim"
+    },
+    {
+      "victim": "tests/test_mdutils.py::TestMdUtils::test_new_header",
+      "culprits": [
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_end",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_second_line",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_0",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_1",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_read",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_rewrite_all_file"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "victim"
+    },
+    {
+      "victim": "tests/test_mdutils.py::TestMdUtils::test_new_list",
+      "culprits": [
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_end",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_second_line",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_0",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_1",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_read",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_rewrite_all_file"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "victim"
+    },
+    {
+      "victim": "tests/test_mdutils.py::TestMdUtils::test_new_reference_image_markdown_data",
+      "culprits": [
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_end",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_second_line",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_0",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_1",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_read",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_rewrite_all_file"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "victim"
+    },
+    {
+      "victim": "tests/test_mdutils.py::TestMdUtils::test_new_table_of_contents",
+      "culprits": [
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_end",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_second_line",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_0",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_1",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_read",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_rewrite_all_file"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "victim"
+    },
+    {
+      "victim": "tests/test_mdutils.py::TestMdUtils::test_references_placed_in_markdown_file",
+      "culprits": [
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_end",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_second_line",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_0",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_1",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_read",
+        "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_rewrite_all_file"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "victim"
+    }
+  ],
+  "notes": "All 7 tests in tests/test_fileutils/test_fileutils.py::TestMarkdownFile do `with tempfile.TemporaryDirectory() as tmp: os.chdir(tmp)` and never chdir back, so cwd is left pointing at a deleted dir; the PR removes every `os.chdir(tmp)` (7 '-' lines) and passes tmp to MarkDownFile instead. Victims write/read the relative 'Test_file.md' and fail with FileNotFoundError. Executed pairwise (py3.11, -p no:randomly) over all 102 tests: each of the 8 IDoFT victims passes alone and fails after each of the 7 chdir tests, and after no other test. This extends the Dec 19 anchor (4 culprits) with test_rewrite_all_file, test_append_end, test_append_second_line, which use the same chdir pattern."
+}

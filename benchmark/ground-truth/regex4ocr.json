@@ -1,0 +1,17 @@
+{
+  "id": "regex4ocr",
+  "repo": "https://github.com/juntossomosmais/regex4ocr",
+  "commit": "a140c62e01b378ef9fc334e66eaf3450da70feed",
+  "fix_pr": "https://github.com/juntossomosmais/regex4ocr/pull/2",
+  "leak": "other",
+  "victims": [
+    {
+      "victim": "tests/unit/test_drm_scanner.py::test_scan_drms_folder",
+      "culprits": [],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "not-order-dependent"
+    }
+  ],
+  "notes": "IDoFT names it 'test_drm_scanner.py::test_scan_drms_folder' (real path tests/unit/). Not a test-order problem: the fix changes regex4ocr/parser/drm_scanner.py `all_files = os.listdir(drms_path)` -> `sorted(os.listdir(drms_path))`; the test compares against [drm_1, drm_2] and os.listdir order is filesystem-dependent. No test writes into tests/data/drms_scanner. Executed (py3.9, PyYAML 5.3.1): passes alone and after each of the 41 other tests on macOS APFS, i.e. no polluter. The benchmark should expect 'no culprit' here; IDoFT's OD category looks wrong (closer to ID/NOD)."
+}

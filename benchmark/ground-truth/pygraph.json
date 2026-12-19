@@ -1,0 +1,137 @@
+{
+  "id": "pygraph",
+  "repo": "https://github.com/richecr/PyGraph",
+  "commit": "e81c3a0f543f5bfcda1a603c6dcecde13d582c57",
+  "fix_pr": "https://github.com/richecr/PyGraph/pull/96",
+  "leak": "global",
+  "victims": [
+    {
+      "victim": "__tests__/test_simple_graph.py::TestSimpleGraph::test_add_vertex",
+      "culprits": [
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_add_vertex"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "self-polluting"
+    },
+    {
+      "victim": "__tests__/test_simple_graph.py::TestSimpleGraph::test_delete_vertex",
+      "culprits": [],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "brittle",
+      "state_setters": [
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_num_vertex",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_add_vertex"
+      ]
+    },
+    {
+      "victim": "__tests__/test_simple_graph.py::TestSimpleGraph::test_duplicated_edge",
+      "culprits": [],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "brittle",
+      "state_setters": [
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_add_vertex",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_true_cycle_graph"
+      ]
+    },
+    {
+      "victim": "__tests__/test_simple_graph.py::TestSimpleGraph::test_false_cycle_graph",
+      "culprits": [],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "brittle",
+      "state_setters": [
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_add_vertex",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_is_terminal",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_true_cycle_graph"
+      ]
+    },
+    {
+      "victim": "__tests__/test_simple_graph.py::TestSimpleGraph::test_false_regular_graph",
+      "culprits": [],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "brittle",
+      "state_setters": [
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_add_vertex",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_is_terminal",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_vertex_neighbors",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_true_cycle_graph",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_false_cycle_graph",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_true_regular_graph"
+      ]
+    },
+    {
+      "victim": "__tests__/test_simple_graph.py::TestSimpleGraph::test_get_all_vertex",
+      "culprits": [],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "brittle",
+      "state_setters": [
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_add_vertex",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_is_terminal",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_vertex_neighbors"
+      ]
+    },
+    {
+      "victim": "__tests__/test_simple_graph.py::TestSimpleGraph::test_is_terminal",
+      "culprits": [],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "brittle",
+      "state_setters": [
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_add_vertex"
+      ]
+    },
+    {
+      "victim": "__tests__/test_simple_graph.py::TestSimpleGraph::test_num_edges",
+      "culprits": [],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "brittle",
+      "state_setters": [
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_add_vertex",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_is_terminal"
+      ]
+    },
+    {
+      "victim": "__tests__/test_simple_graph.py::TestSimpleGraph::test_num_vertex",
+      "culprits": [
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_add_vertex",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_is_terminal",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_vertex_neighbors",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_true_cycle_graph",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_num_vertex"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "victim"
+    },
+    {
+      "victim": "__tests__/test_simple_graph.py::TestSimpleGraph::test_true_regular_graph",
+      "culprits": [],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "brittle",
+      "state_setters": [
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_add_vertex",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_is_terminal",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_vertex_neighbors",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_true_cycle_graph",
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_false_cycle_graph"
+      ]
+    },
+    {
+      "victim": "__tests__/test_simple_graph.py::TestSimpleGraph::test_vertex_neighbors",
+      "culprits": [
+        "__tests__/test_simple_graph.py::TestSimpleGraph::test_vertex_neighbors"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "self-polluting"
+    }
+  ],
+  "notes": "Shared state is the class attribute `graph = SimpleGraph()` on TestSimpleGraph, mutated by every test; the fix adds setup_method that builds a fresh graph. Executed pairwise (py3.11) over the 20 tests in the file. Only 3 of the 11 IDoFT 'OD' rows pass alone: test_num_vertex (true victim: fails after test_add_vertex, test_is_terminal, test_vertex_neighbors, test_true_cycle_graph, and after itself), and test_add_vertex / test_vertex_neighbors (no other-test polluter; each fails on a second run with VertexDuplicatedException, matching IDoFT's NIO rows from PR #94). The other 8 fail when run alone: they are brittle (need earlier tests to build the graph), so they have no polluters; 'state_setters' lists the 1-minimal set of earlier file-order tests that makes each pass (found by delta-reduction of the file-order prefix). Pairwise culprit search on a brittle test is meaningless (it fails everywhere)."
+}

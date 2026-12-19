@@ -1,0 +1,20 @@
+{
+  "id": "pingouin",
+  "repo": "https://github.com/raphaelvallat/pingouin",
+  "commit": "08560bb978949e97653b203f7374e90b022b88fb",
+  "fix_pr": "https://github.com/raphaelvallat/pingouin/pull/303",
+  "leak": "global",
+  "victims": [
+    {
+      "victim": "pingouin/tests/test_regression.py::TestRegression::test_logistic_regression",
+      "culprits": [
+        "pingouin/tests/test_regression.py::TestRegression::test_mediation_analysis",
+        "pingouin/tests/test_regression.py::TestRegression::test_logistic_regression"
+      ],
+      "confidence": "high",
+      "how": "executed",
+      "kind": "victim"
+    }
+  ],
+  "notes": "Shared state is the module-level `df = read_dataset('mediation')` (test_regression.py:18); the fix re-reads df inside test_logistic_regression and test_mediation_analysis. The PR text blames test_linear_regression, but it never mutates df (no assignment/inplace in lines 36-231) and executing it first leaves the victim passing. Real writers: test_mediation_analysis does `df.rename(columns={'M': 'M1'}, inplace=True)` and adds df['M2'] (lines 378-379), so the victim then dies with KeyError \"['M'] not in index\" (executed); and the victim itself does `y = df['Ybin'].to_numpy(); ... y[3] = 2` (lines 251, 294), which writes through the numpy view into df['Ybin'], so a second run fails 'Dependent variable must be binary' (executed in-process; this is the '2' in Ybin the PR describes). Run on py3.9 with numpy<1.23 / pandas<1.5; test_linear_regression errors in this env (LAPACK 'work array size' ValueError) but its side effects on df are nil by reading."
+}
