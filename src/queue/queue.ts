@@ -144,6 +144,18 @@ function caseIdFor(repo: string, used: Set<string>, suffix?: string): string {
   return id;
 }
 
+/**
+ * An IDoFT "Project URL" as a bare repo URL: a GitHub URL becomes `https://github.com/<owner>/<repo>`
+ * (dropping `/issues/N`, `/pull/N` or any other sub-path, a trailing slash and `.git`); any other URL
+ * only loses a trailing slash and `.git`.
+ */
+export function normalizeProjectUrl(url: string): string {
+  const trimmed = url.trim();
+  const github = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/\s]+)\/([^/\s#?]+)/i.exec(trimmed);
+  if (github) return `https://github.com/${github[1]}/${(github[2] as string).replace(/\.git$/i, "")}`;
+  return trimmed.replace(/\/+$/, "").replace(/\.git$/i, "");
+}
+
 export interface BuiltQueue {
   /** IDoFT OD tests whose fix was accepted upstream, one item per repo and detected commit. */
   cases: QueueEntry[];
@@ -170,7 +182,7 @@ export async function buildQueueFiles(csv: string, resolveHead: (repo: string) =
   const accepted: { repo: string; commit: string }[] = [];
   const open: string[] = [];
   for (const row of rows) {
-    const repo = (row[url] ?? "").trim();
+    const repo = normalizeProjectUrl(row[url] ?? "");
     const commit = (row[sha] ?? "").trim();
     if (!repo || !isOd(row[category] ?? "")) continue;
     if ((row[status] ?? "").trim() === "Accepted") {

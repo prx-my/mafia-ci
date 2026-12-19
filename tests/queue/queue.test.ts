@@ -119,6 +119,32 @@ describe("buildQueueFiles", () => {
     expect(JSON.stringify(built.cases)).not.toContain("test_new_header");
   });
 
+  it("normalises Project URLs to https://github.com/<owner>/<repo> so rows for the same repo merge", async () => {
+    const csv = [
+      CSV.split("\n")[0],
+      "https://github.com/pyasi/pybuildkite/issues/72,5555555555555555555555555555555555555555,tests/test_a.py::test_a,OD,Opened,,",
+      "https://github.com/pyasi/pybuildkite,5555555555555555555555555555555555555555,tests/test_b.py::test_b,OD-Vic,,,",
+      "https://github.com/scikit-hep/scikit-hep/,6666666666666666666666666666666666666666,tests/test_c.py::test_c,OD,,,",
+      "https://github.com/scikit-hep/scikit-hep/pull/9,6666666666666666666666666666666666666666,tests/test_d.py::test_d,OD-Brit,,,",
+      "https://github.com/didix21/mdutils.git,2ef859ecc1e4f1a3e24f4150c96f61180bc57ceb,tests/test_m.py::test_m,OD-Vic,Accepted,,",
+      "https://github.com/didix21/mdutils/,2ef859ecc1e4f1a3e24f4150c96f61180bc57ceb,tests/test_n.py::test_n,OD-Vic,Accepted,,",
+    ].join("\n");
+    const asked: string[] = [];
+    const built = await buildQueueFiles(csv, async (url) => {
+      asked.push(url);
+      return "cccccccccccccccccccccccccccccccccccccccc";
+    });
+
+    expect(asked).toEqual(["https://github.com/pyasi/pybuildkite", "https://github.com/scikit-hep/scikit-hep"]);
+    expect(built.backlog.map((item) => [item.id, item.repo])).toEqual([
+      ["pybuildkite-ccccccc", "https://github.com/pyasi/pybuildkite"],
+      ["scikit-hep-ccccccc", "https://github.com/scikit-hep/scikit-hep"],
+    ]);
+    expect(built.cases).toEqual([
+      { id: "mdutils", repo: "https://github.com/didix21/mdutils", commit: "2ef859ecc1e4f1a3e24f4150c96f61180bc57ceb" },
+    ]);
+  });
+
   it("refuses a CSV without the IDoFT columns", async () => {
     await expect(buildQueueFiles("a,b\n1,2\n", async () => undefined)).rejects.toThrow(/Project URL/);
   });
