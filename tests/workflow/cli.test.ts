@@ -87,6 +87,7 @@ describe("main", () => {
     expect(code).toBe(0);
     expect(text).toMatch(/Night \d{4}-\d{2}-\d{2}: window until .*\(6\.5 h\)/);
     expect(text).toContain("Stopped: queue empty. Started 0, resumed 0, finished 0.");
+    expect(text).toContain(`Gazette: ${join(dir, "runs")}`);
     await expect(run("night", "--hours", "-1", "--state", join(dir, "other"))).rejects.toThrow(/--hours/);
   });
 

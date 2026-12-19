@@ -6,6 +6,8 @@ import { Night, type CaseRecord, type CaseRunResult, type NightPaths, type Workf
 import { WorkQueue } from "./queue/queue.js";
 import { openWindow, runNightly } from "./workflow/nightly.js";
 import { caseRecordPath } from "./workflow/steps.js";
+import { publishGazette, startBots, writeGazetteFiles } from "./notify/publish.js";
+import { latestNight } from "./report/gazette.js";
 
 /** Kill the worker once this many experiments are recorded (plan, Task 6). */
 export const PLUG_TEST_KILL_AFTER = 20;
@@ -181,6 +183,10 @@ const HELP = `Mafia CI
   npm run evidence -- --case <id>      print the case's evidence rows
   npm run night -- --hours <h>         work the queue (benchmark, backlog, extras) for h hours (default 6.5),
                                        2 cases at a time; a restart resumes the same window
+  npm run gazette [-- --night <date> --repost]
+                                       write the latest (or the named) ended night's Gazette and evidence
+                                       pages, then post it to Discord and Slack (where configured), once
+  npm run bots                         answer the Gazette's Approve / Reject / Evidence buttons
 Options: --state <dir> (default state), --runs <dir> (default runs), --cases <dir> (default cases),
          --benchmark <dir> (default benchmark)`;
 
@@ -193,7 +199,11 @@ function printResult(result: CaseRunResult, paths: NightPaths, out: (line: strin
 }
 
 /** Runs one CLI command; returns the exit code. */
-export async function main(argv: readonly string[], out: (line: string) => void = console.log): Promise<number> {
+export async function main(
+  argv: readonly string[],
+  out: (line: string) => void = console.log,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<number> {
   const { command, flags } = parseArgs(argv);
   const paths: NightPaths = {
     stateDir: resolve(stringFlag(flags, "state") ?? "state"),
@@ -250,6 +260,27 @@ export async function main(argv: readonly string[], out: (line: string) => void 
     out(
       `Stopped: ${result.stopReason}. Started ${result.started.length}, resumed ${result.resumed.length}, finished ${result.finished.length}.`,
     );
+    try {
+      const { markdown } = await writeGazetteFiles(paths, window.night);
+      out(`Gazette: ${markdown} (post it with npm run gazette)`);
+    } catch (error) {
+      out(`Gazette: not written (${(error as Error).message})`);
+    }
+    return 0;
+  }
+  if (command === "gazette") {
+    const night = stringFlag(flags, "night") ?? latestNight(paths.runsDir);
+    if (!night) throw new Error(`no night to report: ${paths.runsDir} has no runs log`);
+    return publishGazette(paths, night, { env, out, repost: flags.repost === true });
+  }
+  if (command === "bots") {
+    const stop = await startBots(paths, { env, out });
+    out("Answering the Gazette's buttons; Ctrl-C stops.");
+    await new Promise<void>((done) => {
+      process.once("SIGINT", done);
+      process.once("SIGTERM", done);
+    });
+    await stop();
     return 0;
   }
   if (command === "evidence") {
