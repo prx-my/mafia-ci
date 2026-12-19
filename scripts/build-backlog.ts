@@ -3,6 +3,7 @@
 // writes <out>/backlog.json (OD repos at their latest commit, resolved with `git ls-remote`) and,
 // with --write-cases, <out>/cases.json (repos with an accepted upstream fix, at their IDoFT commit).
 // Neither file names a test or a label: the agents find victims and culprits by experiment.
+// The clean controls live in <out>/controls.json, which this script never writes.
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";

@@ -31,6 +31,12 @@ export const QUEUE_FILES: Readonly<Record<QueueSource, string>> = {
   extra: "extra-repos.json",
 };
 
+/**
+ * Clean controls (a fix commit where the expected verdict is no proven pair), served in the benchmark
+ * tier after cases.json. A separate file, so `build-backlog --write-cases` never drops them.
+ */
+export const CONTROLS_FILE = "controls.json";
+
 const CASE_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
 function readEntries(file: string): QueueEntry[] {
@@ -76,13 +82,18 @@ export class WorkQueue {
     this.takenIds = new Set((readRecords(takenFile) as { id: string }[]).map((record) => record.id));
   }
 
-  /** Loads the tiers from `benchmarkDir`; backlog.json and extra-repos.json are optional. */
+  /**
+   * Loads the tiers from `benchmarkDir`: cases.json then controls.json (the benchmark tier),
+   * backlog.json and extra-repos.json; all but cases.json are optional.
+   */
   static load(benchmarkDir: string, takenFile: string): WorkQueue {
     const tiers: Partial<Record<QueueSource, QueueEntry[]>> = {};
     for (const [source, name] of Object.entries(QUEUE_FILES) as [QueueSource, string][]) {
       const file = join(benchmarkDir, name);
       if (source === "benchmark" || existsSync(file)) tiers[source] = readEntries(file);
     }
+    const controls = join(benchmarkDir, CONTROLS_FILE);
+    if (existsSync(controls)) tiers.benchmark = [...(tiers.benchmark ?? []), ...readEntries(controls)];
     return new WorkQueue(tiers, takenFile);
   }
 

@@ -47,6 +47,23 @@ describe("WorkQueue order", () => {
     expect(items[1]?.python).toBe("3.8");
   });
 
+  it("serves controls.json in the benchmark tier after cases.json, so regenerating cases.json keeps them", () => {
+    write("cases.json", [entry("mdutils")]);
+    write("controls.json", [entry("mdutils-clean", "5a70128")]);
+    write("backlog.json", [entry("pyro5-1234567")]);
+    const queue = WorkQueue.load(benchmarkDir, takenFile);
+    const items = [queue.nextItem(), queue.nextItem(), queue.nextItem()];
+    expect(items.map((item) => item && [item.id, item.source, item.commit])).toEqual([
+      ["mdutils", "benchmark", "c0ffee"],
+      ["mdutils-clean", "benchmark", "5a70128"],
+      ["pyro5-1234567", "backlog", "c0ffee"],
+    ]);
+
+    write("cases.json", [entry("beam")]);
+    const regenerated = WorkQueue.load(benchmarkDir, join(dir, "other-night.jsonl"));
+    expect([regenerated.nextItem()?.id, regenerated.nextItem()?.id]).toEqual(["beam", "mdutils-clean"]);
+  });
+
   it("works without a backlog or extra-repos.json", () => {
     write("cases.json", [entry("mdutils")]);
     const queue = WorkQueue.load(benchmarkDir, takenFile);

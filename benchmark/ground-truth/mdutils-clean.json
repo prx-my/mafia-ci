@@ -1,0 +1,9 @@
+{
+  "id": "mdutils-clean",
+  "repo": "https://github.com/didix21/mdutils",
+  "commit": "5a70128",
+  "fix_pr": "https://github.com/didix21/mdutils/pull/76",
+  "control": true,
+  "victims": [],
+  "notes": "Clean control: 5a70128 is the upstream fix of PR #76, which removes every os.chdir(tmp) from tests/test_fileutils/test_fileutils.py::TestMarkdownFile, so no test leaves the cwd in a deleted temporary directory. Expected verdict: no proven culprit→victim pair; any proven pair here is a false positive. Served from benchmark/controls.json, not cases.json, so build-backlog never drops it. The commit is the abbreviated SHA; the runner checks it out after a full clone."
+}
