@@ -1,0 +1,130 @@
+import { existsSync, readFileSync } from "node:fs";
+import { execGh, MDUTILS_TARGET, type GhRun, type PrTarget } from "../judge/github.js";
+import { waitForGate, type GateStatus, type SonarDeps } from "../judge/sonar.js";
+import { evidencePagePath } from "../report/evidence-page.js";
+import { Night, readRunsLog, type CaseRecord, type NightPaths } from "../workflow/night.js";
+import { appendRunsLog, caseRecordPath } from "../workflow/steps.js";
+
+export type ReviewAction = "approve" | "reject" | "evidence";
+export const REVIEW_ACTIONS: readonly ReviewAction[] = ["approve", "reject", "evidence"];
+
+export interface ReviewOutcome {
+  ok: boolean;
+  message: string;
+  /** The case's static evidence page (for the Evidence button). */
+  evidencePath?: string;
+}
+
+/** What the Discord and Slack bots call when a button is pressed. */
+export interface Reviewer {
+  /** Why no button works for `night` now (the run is still open), or undefined when they do. */
+  refusal(night: string): Promise<string | undefined>;
+  review(action: ReviewAction, night: string, caseId: string, opts: { reason?: string; by?: string }): Promise<ReviewOutcome>;
+}
+
+export interface ReviewerDeps {
+  paths: NightPaths;
+  /** Gate repos by case id (default: the mdutils target). */
+  targets?: Readonly<Record<string, PrTarget>>;
+  /** Whether the night's run is still open (default: `nightIsOpen`). */
+  isRunOpen?: (night: string) => Promise<boolean>;
+  gh?: GhRun;
+  /** The PR's gate status now (default: one SonarQube query). */
+  liveGate?: (projectKey: string, prNumber: number) => Promise<GateStatus>;
+  sonar?: SonarDeps;
+}
+
+export const RUN_OPEN = "The night run is still open; the buttons work once it ends.";
+
+/**
+ * Whether the night's run is still open: no runs log yet, a night loop that started and has not
+ * finished (a restarted loop starts again), or a case run that is still running or would be resumed.
+ */
+export async function nightIsOpen(paths: NightPaths, night: string): Promise<boolean> {
+  const log = readRunsLog(paths.runsDir, night);
+  if (!log.length) return true;
+  const loop = log.filter((line) => line.event === "night-started" || line.event === "night-finished").at(-1);
+  if (loop && loop.event !== "night-finished") return true;
+  return (await new Night(paths).openRuns()).length > 0;
+}
+
+function readCase(paths: NightPaths, caseId: string): CaseRecord | undefined {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(caseId)) return undefined;
+  const file = caseRecordPath(paths.stateDir, caseId);
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as CaseRecord) : undefined;
+}
+
+/** The last judged attempt that opened a PR. */
+const prAttempt = (record: CaseRecord) => [...(record.judgement?.attempts ?? [])].reverse().find((attempt) => attempt.pr);
+
+/**
+ * The morning review behind the ✅ Approve, ❌ Reject and 🔁 Evidence buttons. Every button refuses
+ * while the night's run is open. Approve merges only a `repaired` case's PR whose recorded gate was
+ * OK and whose gate is still OK when pressed; Reject closes the PR with the reviewer's reason. Both
+ * check the PR's state first, so a second press changes nothing. Each outcome is logged to the night.
+ */
+export function createReviewer(deps: ReviewerDeps): Reviewer {
+  const isOpen = deps.isRunOpen ?? ((night: string) => nightIsOpen(deps.paths, night));
+  const gh = deps.gh ?? execGh;
+  const targets = deps.targets ?? { mdutils: MDUTILS_TARGET };
+  const liveGate = deps.liveGate ?? ((projectKey: string, pr: number) => waitForGate(projectKey, pr, 0, deps.sonar));
+
+  const prState = async (target: PrTarget, pr: number) =>
+    (JSON.parse(await gh(["pr", "view", String(pr), "--repo", target.repo, "--json", "state"])) as { state: string }).state;
+
+  async function approve(record: CaseRecord): Promise<ReviewOutcome> {
+    const judged = prAttempt(record);
+    if (!judged?.pr) return { ok: false, message: `Case ${record.caseId} has no pull request to merge (${record.verdict}).` };
+    if (record.verdict !== "repaired" || judged.verdict !== "repaired") {
+      return { ok: false, message: `Case ${record.caseId} is ${record.verdict}, not repaired: PR #${judged.pr.number} is not merged.` };
+    }
+    if (judged.gate !== "OK") return { ok: false, message: `PR #${judged.pr.number}: the recorded gate is ${judged.gate ?? "NONE"}, not OK.` };
+    const target = targets[record.caseId];
+    if (!target) return { ok: false, message: `Case ${record.caseId} has no gate repo configured; nothing is merged.` };
+    const gate = await liveGate(target.sonarProjectKey, judged.pr.number);
+    if (gate !== "OK") return { ok: false, message: `PR #${judged.pr.number}: the SonarQube gate is ${gate} now, not OK; not merged.` };
+    const state = await prState(target, judged.pr.number);
+    if (state === "MERGED") return { ok: true, message: `PR #${judged.pr.number} is already merged.` };
+    if (state !== "OPEN") return { ok: false, message: `PR #${judged.pr.number} is ${state.toLowerCase()}; not merged.` };
+    await gh(["pr", "merge", String(judged.pr.number), "--repo", target.repo, "--squash"]);
+    return { ok: true, message: `Merged PR #${judged.pr.number} (${judged.pr.url}).` };
+  }
+
+  async function reject(record: CaseRecord, reason: string, by: string): Promise<ReviewOutcome> {
+    const judged = prAttempt(record);
+    const target = targets[record.caseId];
+    if (!judged?.pr || !target) return { ok: false, message: `Case ${record.caseId} has no pull request to close (${record.verdict}).` };
+    const state = await prState(target, judged.pr.number);
+    if (state === "CLOSED") return { ok: true, message: `PR #${judged.pr.number} is already closed.` };
+    if (state !== "OPEN") return { ok: false, message: `PR #${judged.pr.number} is ${state.toLowerCase()}; not closed.` };
+    const comment = `Rejected by ${by} in the morning review: ${reason}`;
+    await gh(["pr", "close", String(judged.pr.number), "--repo", target.repo, "--comment", comment]);
+    return { ok: true, message: `Closed PR #${judged.pr.number}: ${reason}` };
+  }
+
+  return {
+    async refusal(night) {
+      return (await isOpen(night)) ? RUN_OPEN : undefined;
+    },
+    async review(action, night, caseId, opts) {
+      if (await isOpen(night)) return { ok: false, message: RUN_OPEN };
+      const by = opts.by ?? "someone";
+      const reason = opts.reason?.trim() ?? "";
+      if (action === "reject" && !reason) return { ok: false, message: "A rejection needs a reason." };
+      const record = readCase(deps.paths, caseId);
+      if (!record) return { ok: false, message: `There is no case record for ${caseId}.` };
+      let outcome: ReviewOutcome;
+      if (action === "evidence") {
+        outcome = { ok: true, message: `Case ${caseId}: ${record.verdict}`, evidencePath: evidencePagePath(deps.paths.runsDir, night, caseId) };
+        return outcome;
+      }
+      try {
+        outcome = action === "approve" ? await approve(record) : await reject(record, reason, by);
+      } catch (error) {
+        outcome = { ok: false, message: `Failed: ${error instanceof Error ? error.message : String(error)}` };
+      }
+      appendRunsLog(deps.paths.runsDir, night, { event: "review", action, caseId, by, ok: outcome.ok, message: outcome.message });
+      return outcome;
+    },
+  };
+}
