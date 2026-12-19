@@ -218,7 +218,7 @@ describe("the committed benchmark", () => {
 
   it("has the mdutils fix commit as the clean control, expecting no proven pair", () => {
     const controls = JSON.parse(readFileSync(join(benchmark, "controls.json"), "utf8")) as { id: string; repo: string; commit: string }[];
-    expect(controls).toContainEqual({ id: "mdutils-clean", repo: "https://github.com/didix21/mdutils", commit: "5a70128" });
+    expect(controls).toContainEqual({ id: "mdutils-clean", repo: "https://github.com/didix21/mdutils", commit: "5a701281b906f794b0317c24f828bc79e20f2796" });
     const clean = readGroundTruth(join(benchmark, "ground-truth")).find((g) => g.id === "mdutils-clean");
     expect(clean).toMatchObject({ control: true, victims: [] });
     expect(clean?.notes).toBeTruthy();

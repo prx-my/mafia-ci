@@ -1,7 +1,7 @@
 {
   "id": "mdutils-clean",
   "repo": "https://github.com/didix21/mdutils",
-  "commit": "5a70128",
+  "commit": "5a701281b906f794b0317c24f828bc79e20f2796",
   "fix_pr": "https://github.com/didix21/mdutils/pull/76",
   "control": true,
   "victims": [],
