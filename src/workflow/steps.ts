@@ -1,0 +1,579 @@
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { promisify } from "node:util";
+import { AgentModelError, SKIPPED_NO_KEY, resolveProvider, type ModelDeps } from "../agents/crew.js";
+import { classifyLeak, decideCase, type LeakClassification } from "../agents/detective-agent.js";
+import { doctor } from "../agents/doctor.js";
+import { MAX_DISCOVERY_ORDERS, scout, type ScoutResult } from "../agents/scout-agent.js";
+import { investigate, type EvidenceRow, type Investigation, type Verdict } from "../detective/investigate.js";
+import type { GhRun, GitRun, PrTarget } from "../judge/github.js";
+import type { SonarDeps } from "../judge/sonar.js";
+import { judgeCase, seededShuffle, type CaseJudgement, type JudgeCase } from "../judge/verify.js";
+import { workRoot, type PreparedRepo } from "../sandbox/runner.js";
+import type { EffectJournal } from "../store/effects.js";
+import {
+  experimentKey,
+  runOrServe,
+  type ExperimentResult,
+  type ExperimentSpec,
+  type ExperimentStore,
+  type Outcome,
+} from "../store/experiments.js";
+import { appendRecord } from "../store/records.js";
+import type { TirionExec, TirionResult } from "../tirion/worker.js";
+import type { NightBudget } from "./budget.js";
+
+const execFileAsync = promisify(execFile);
+
+/** Step ids of the case workflow. Checkpoints name them: never rename one. */
+export const STEP = {
+  prepare: "prepare",
+  discover: "discover",
+  investigate: "investigate",
+  doctor: "doctor",
+  judge: "judge",
+  record: "record",
+} as const;
+export type StepId = (typeof STEP)[keyof typeof STEP];
+/** Every step, in workflow order. */
+export const STEP_IDS: readonly StepId[] = [STEP.prepare, STEP.discover, STEP.investigate, STEP.doctor, STEP.judge, STEP.record];
+/** The steps `npm run investigate` runs: Docker only, no keys. */
+export const INVESTIGATE_STEP_IDS: readonly StepId[] = [STEP.prepare, STEP.discover, STEP.investigate];
+
+const MINUTE = 60_000;
+/** Each step's run limit (Omega `timeoutMs`), sized from the plan's 120 s per experiment and 300 s per install. */
+export const STEP_TIMEOUT_MS: Readonly<Record<StepId, number>> = {
+  prepare: 30 * MINUTE,
+  discover: 30 * MINUTE,
+  investigate: 180 * MINUTE,
+  doctor: 20 * MINUTE,
+  judge: 180 * MINUTE,
+  record: 1 * MINUTE,
+};
+
+/** Shuffle seeds of the S = 8 discovery orders; verification's fresh seeds start above them. */
+export const DISCOVERY_SEEDS: readonly number[] = Array.from({ length: MAX_DISCOVERY_ORDERS }, (_, i) => i + 1);
+
+export type WorkflowMode = "investigate" | "full";
+
+/** One case as the workflow gets it. `night` (YYYY-MM-DD) names the runs log and the spend ledger. */
+export interface CaseSpec {
+  caseId: string;
+  repo: string;
+  commit: string;
+  python: string;
+  mode: WorkflowMode;
+  night: string;
+}
+
+export interface PreparedCase {
+  workdir: string;
+  image: string;
+  envHash: string;
+  /** Every collected test, in default order. */
+  suite: string[];
+}
+
+export interface Discovery {
+  seeds: number[];
+  suspects: string[];
+  /** Per suspect, the discovery order it failed in, cut after the suspect. */
+  failingOrders: Record<string, string[]>;
+  handoffChain: string[];
+}
+
+/** An agent decision as recorded on the case. */
+export interface DecisionLog {
+  step: StepId;
+  agent: "scout" | "detective";
+  decision: unknown;
+  decidedBy: string;
+  handoffChain: string[];
+  costUsd: number;
+  note?: string;
+}
+
+export interface SuspectInvestigation extends Omit<Investigation, "verdict"> {
+  victim: string;
+  /** `inconclusive:detective`: the Detective stopped the case before this suspect. */
+  verdict: Verdict | "inconclusive:detective";
+  reason?: string;
+}
+
+export type Repair = { status: "not attempted"; reason: string } | { status: "attempted"; attempts: TirionResult[] };
+
+/** The case as it moves through the steps; each step returns it, and checkpoints keep it. */
+export interface CaseState {
+  input: CaseSpec;
+  prepared?: PreparedCase;
+  discovery?: Discovery;
+  investigations?: SuspectInvestigation[];
+  /** The case verdict so far; anything but `proven` ends the case early. */
+  verdict?: string;
+  reason?: string;
+  /** Index of the proven investigation the repair is about. */
+  primary?: number;
+  leak?: LeakClassification;
+  repair?: Repair;
+  judgement?: CaseJudgement;
+  decisions: DecisionLog[];
+}
+
+/** What `npm run evidence` reads: `state/cases/<id>/case.json`. */
+export interface CaseRecord {
+  caseId: string;
+  repo: string;
+  commit: string;
+  verdict: string;
+  victim?: string;
+  culprits: string[];
+  accomplices: string[];
+  evidence: EvidenceRow[];
+  investigations: SuspectInvestigation[];
+  leak?: LeakClassification;
+  repair?: Repair;
+  judgement?: CaseJudgement;
+  runId?: string;
+  updatedAt: string;
+}
+
+/** The sandbox runner (Task 3); tests pass a fake. */
+export interface SandboxDeps {
+  prepareRepo(url: string, commit: string, python: string): Promise<PreparedRepo>;
+  listTests(workdir: string, image: string): Promise<string[]>;
+  runOrder(workdir: string, image: string, order: string[]): Promise<ExperimentResult>;
+}
+
+/** Git worktrees for repairs: Tirion's per-attempt worktree, and a patched copy for verification. */
+export interface WorktreeDeps {
+  repairWorktree(workdir: string, caseId: string, attempt: number): Promise<string>;
+  patchedWorkdir(workdir: string, caseId: string, patchPath: string, patchHash: string): Promise<string>;
+}
+
+export interface StepContext {
+  stateDir: string;
+  runsDir: string;
+  store: ExperimentStore;
+  journal: EffectJournal;
+  budget: NightBudget;
+  sandbox: SandboxDeps;
+  model: ModelDeps;
+  worktrees: WorktreeDeps;
+  tirionExec?: TirionExec;
+  gh?: GhRun;
+  git?: GitRun;
+  sonar?: SonarDeps;
+  /** Pre-created gate repos by case id (spec §13.6); other cases verify locally. */
+  targets: Readonly<Record<string, PrTarget>>;
+  /** The workflow run executing the step, for the case record. */
+  runId?: string;
+}
+
+/**
+ * The discovery order for one seed: a seeded shuffle of the suite, the same on every run. The
+ * seed is hashed first because mulberry32 mixes small consecutive seeds poorly (seeds 2 and 3
+ * give the same order of 4 tests, and seeds 1..8 never put odrepo's culprit first).
+ */
+export function discoveryOrder(suite: readonly string[], seed: number): string[] {
+  return seededShuffle(suite, createHash("sha256").update(`mafia-discovery:${seed}`).digest().readUInt32BE(0));
+}
+
+/** The environment part of an experiment key. */
+export function envHashOf(image: string, python: string): string {
+  return createHash("sha256").update(JSON.stringify({ image, python })).digest("hex");
+}
+
+const failedOutcome = (outcome: Outcome | undefined) => outcome === "failed" || outcome === "error";
+
+/**
+ * Suspected victims: tests that passed in one order and failed in another. For each, the
+ * failing order with the most tests before it is kept (cut after the suspect), so the
+ * Detective can also find accomplices among them.
+ */
+export function findSuspects(runs: readonly { order: string[]; outcomes: Record<string, Outcome> }[]): {
+  suspects: string[];
+  failingOrders: Record<string, string[]>;
+} {
+  const passed = new Set<string>();
+  const failingOrders: Record<string, string[]> = {};
+  for (const { order, outcomes } of runs) {
+    order.forEach((test, i) => {
+      const outcome = outcomes[test];
+      if (outcome === "passed") passed.add(test);
+      else if (failedOutcome(outcome) && (failingOrders[test]?.length ?? 0) < i + 1) failingOrders[test] = order.slice(0, i + 1);
+    });
+  }
+  const suspects = Object.keys(failingOrders).filter((test) => passed.has(test)).sort();
+  return { suspects, failingOrders: Object.fromEntries(suspects.map((test) => [test, failingOrders[test] as string[]])) };
+}
+
+/** The case verdict from its suspects: proven if any is, brittle if all are, else the first other verdict. */
+export function caseVerdict(investigations: readonly Pick<SuspectInvestigation, "verdict">[]): { verdict: string; primary?: number } {
+  const proven = investigations.findIndex((inv) => inv.verdict === "proven");
+  if (proven >= 0) return { verdict: "proven", primary: proven };
+  if (investigations.length > 0 && investigations.every((inv) => inv.verdict === "brittle")) return { verdict: "brittle" };
+  return { verdict: investigations.find((inv) => inv.verdict !== "brittle")?.verdict ?? "inconclusive:no-repro" };
+}
+
+/** The files Tirion may edit: those of the culprits, accomplices and victim. */
+export function allowedPathsFor(victim: string, culprits: string[], accomplices: string[]): string[] {
+  return [...new Set([...culprits, ...accomplices, victim].map((test) => test.split("::")[0] ?? test))];
+}
+
+/** Worktrees under `root` (default: `<work root>/worktrees`), made with `git worktree add`. */
+export function gitWorktrees(root = join(workRoot(), "worktrees")): WorktreeDeps {
+  const git = (cwd: string, ...args: string[]) => execFileAsync("git", ["-C", cwd, ...args], { maxBuffer: 16 * 1024 * 1024 });
+  const add = async (workdir: string, path: string) => {
+    if (existsSync(path)) rmSync(path, { recursive: true, force: true });
+    await git(workdir, "worktree", "prune");
+    mkdirSync(dirname(path), { recursive: true });
+    await git(workdir, "worktree", "add", "--detach", "--force", path, "HEAD");
+  };
+  return {
+    async repairWorktree(workdir, caseId, attempt) {
+      const path = join(root, `${caseId}-${attempt}`);
+      // An existing worktree is the same attempt after a restart: Tirion resumes its session there.
+      if (!existsSync(join(path, ".git"))) await add(workdir, path);
+      return path;
+    },
+    async patchedWorkdir(workdir, caseId, patchPath, patchHash) {
+      const path = join(root, "patched", `${caseId}-${patchHash.slice(0, 12)}`);
+      const marker = `${path}.ok`;
+      if (existsSync(marker) && existsSync(path)) return path;
+      await add(workdir, path);
+      await git(path, "apply", "--binary", patchPath);
+      // Same mount point in the container, so the installed venv works unchanged.
+      const venv = join(workdir, ".venv");
+      if (existsSync(venv)) cpSync(venv, join(path, ".venv"), { recursive: true, verbatimSymlinks: true });
+      writeFileSync(marker, patchHash);
+      return path;
+    },
+  };
+}
+
+/** Appends one line to `runs/<night>.jsonl`. */
+export function appendRunsLog(runsDir: string, night: string, line: Record<string, unknown>): void {
+  appendRecord(join(runsDir, `${night}.jsonl`), { at: new Date().toISOString(), ...line });
+}
+
+export function caseRecordPath(stateDir: string, caseId: string): string {
+  return join(stateDir, "cases", caseId, "case.json");
+}
+
+/** Writes the case record that `npm run evidence` prints (whole file, replaced by rename). */
+export function writeCaseRecord(ctx: Pick<StepContext, "stateDir" | "runId">, state: CaseState): CaseRecord {
+  const primary = state.primary === undefined ? undefined : state.investigations?.[state.primary];
+  const record: CaseRecord = {
+    caseId: state.input.caseId,
+    repo: state.input.repo,
+    commit: state.input.commit,
+    verdict: state.verdict ?? "open",
+    victim: primary?.victim,
+    culprits: primary?.culprits ?? [],
+    accomplices: primary?.accomplices ?? [],
+    evidence: primary?.evidence ?? state.investigations?.flatMap((inv) => inv.evidence) ?? [],
+    investigations: state.investigations ?? [],
+    leak: state.leak,
+    repair: state.repair,
+    judgement: state.judgement,
+    runId: ctx.runId,
+    updatedAt: new Date().toISOString(),
+  };
+  const file = caseRecordPath(ctx.stateDir, state.input.caseId);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(`${file}.tmp`, `${JSON.stringify(record, null, 2)}\n`);
+  renameSync(`${file}.tmp`, file);
+  return record;
+}
+
+/** A case that already has a verdict other than `proven` passes through the later steps. */
+const finished = (state: CaseState) => state.verdict !== undefined && state.verdict !== "proven";
+
+/**
+ * Runs one model-backed agent call under the night budget, recording its cost. Past the cap it
+ * runs without a provider (the deterministic default). A failed model run is recorded with the
+ * cost it spent, and the deterministic default stands in.
+ */
+async function underBudget<T extends { costUsd: number }>(
+  ctx: StepContext,
+  label: string,
+  call: (deps: ModelDeps) => Promise<T>,
+): Promise<{ value: T; note?: string }> {
+  const capped = ctx.budget.exhausted() && resolveProvider(ctx.model) !== undefined;
+  try {
+    const value = await call(ctx.budget.modelDeps(ctx.model));
+    ctx.budget.record(`${label}:${randomUUID()}`, value.costUsd, label);
+    return capped ? { value, note: "night budget reached" } : { value };
+  } catch (error) {
+    if (!(error instanceof AgentModelError)) throw error;
+    ctx.budget.record(`${label}:${randomUUID()}`, error.costUsd, `${label} (failed)`);
+    return { value: await call({ env: {} }), note: `model run failed: ${error.message}` };
+  }
+}
+
+function logged(
+  step: StepId,
+  agent: DecisionLog["agent"],
+  result: { decision: unknown; decidedBy: string; handoffChain: string[]; costUsd: number },
+  note?: string,
+): DecisionLog {
+  return { step, agent, decision: result.decision, decidedBy: result.decidedBy, handoffChain: result.handoffChain, costUsd: result.costUsd, ...(note ? { note } : {}) };
+}
+
+/** Every unpatched experiment of the case, through the store (served if recorded, else run once). */
+function experiments(ctx: StepContext, state: CaseState) {
+  const prepared = state.prepared as PreparedCase;
+  const { repo, commit } = state.input;
+  return (order: string[], replicate: number): Promise<ExperimentResult> =>
+    runOrServe(ctx.store, { repo, commit, patchHash: "none", order, envHash: prepared.envHash, replicate }, (spec) => {
+      markInFlight(ctx, spec);
+      return ctx.sandbox.runOrder(prepared.workdir, prepared.image, spec.order);
+    });
+}
+
+/** Records that an experiment started, so a restart can count the one a crash interrupted. */
+function markInFlight(ctx: Pick<StepContext, "stateDir">, spec: ExperimentSpec): void {
+  appendRecord(join(ctx.stateDir, "inflight.jsonl"), { key: experimentKey(spec), at: new Date().toISOString() });
+}
+
+/** `prepare`: clone, image and install (install triage), then collect the suite. */
+export async function prepareStep(state: CaseState, ctx: StepContext): Promise<CaseState> {
+  const { repo, commit, python } = state.input;
+  const prepared = await ctx.sandbox.prepareRepo(repo, commit, python);
+  if (!prepared.installOk) return { ...state, verdict: "skipped: won't install", reason: prepared.reason };
+  const suite = await ctx.sandbox.listTests(prepared.workdir, prepared.image);
+  return {
+    ...state,
+    prepared: { workdir: prepared.workdir, image: prepared.image, envHash: envHashOf(prepared.image, python), suite },
+  };
+}
+
+/**
+ * `discover`: the Scout decides how many shuffled full-suite orders to run (at most S = 8,
+ * seeds 1..8) and when to hand the suspects to the Detective or skip the repo.
+ */
+export async function discoverStep(state: CaseState, ctx: StepContext): Promise<CaseState> {
+  if (finished(state) || !state.prepared) return state;
+  const prepared = state.prepared;
+  const exp = experiments(ctx, state);
+  const decisions = [...state.decisions];
+  const runs: { order: string[]; outcomes: Record<string, Outcome> }[] = [];
+  const seeds: number[] = [];
+  let found = findSuspects(runs);
+  let last: ScoutResult | undefined;
+  for (;;) {
+    const facts = {
+      repo: state.input.repo,
+      commit: state.input.commit,
+      installed: true,
+      testCount: prepared.suite.length,
+      ordersRun: seeds.length,
+      suspects: found.suspects,
+    };
+    const { value, note } = await underBudget(ctx, "scout", (deps) => scout(facts, deps));
+    decisions.push(logged(STEP.discover, "scout", value, note));
+    last = value;
+    if (value.decision.action !== "shuffle") break;
+    const next = DISCOVERY_SEEDS.slice(seeds.length, seeds.length + value.decision.orders);
+    if (next.length === 0) break;
+    for (const seed of next) {
+      const order = discoveryOrder(prepared.suite, seed);
+      runs.push({ order, outcomes: (await exp(order, 0)).outcomes });
+      seeds.push(seed);
+    }
+    found = findSuspects(runs);
+  }
+  const discovery: Discovery = { seeds, ...found, handoffChain: last?.handoffChain ?? [] };
+  const decision = last?.decision;
+  if (decision?.action === "skip" || found.suspects.length === 0) {
+    const verdict = found.suspects.length === 0 && seeds.length > 0 ? "no victims" : `skipped: ${decision?.action === "skip" ? decision.reason : "no suspects"}`;
+    return { ...state, decisions, discovery, verdict, reason: decision?.reason };
+  }
+  if (last?.detective?.action === "inconclusive") {
+    return { ...state, decisions, discovery, verdict: "inconclusive:detective", reason: last.detective.reason };
+  }
+  return { ...state, decisions, discovery };
+}
+
+/**
+ * `investigate`: per suspect, the Detective decides whether to go on (stop rules first, e.g. the
+ * per-case experiment cap), then runs alibi, repro, ddmin, the reverse control and accomplice
+ * pairs. Every experiment goes through the store, so a re-run after a crash costs only what was
+ * not recorded yet. A proven case gets its leak classified.
+ */
+export async function investigateStep(state: CaseState, ctx: StepContext): Promise<CaseState> {
+  if (finished(state) || !state.discovery) return state;
+  const discovery = state.discovery;
+  const exp = experiments(ctx, state);
+  const decisions = [...state.decisions];
+  const investigations: SuspectInvestigation[] = [];
+  let total = 0;
+  for (const victim of discovery.suspects) {
+    const facts = { caseId: state.input.caseId, victim, evidence: [], experiments: total };
+    const { value, note } = await underBudget(ctx, "detective", (deps) => decideCase(facts, deps));
+    decisions.push(logged(STEP.investigate, "detective", value, note));
+    if (value.decision.action === "inconclusive") {
+      investigations.push({ victim, verdict: "inconclusive:detective", reason: value.decision.reason, culprits: [], accomplices: [], evidence: [], experiments: 0 });
+      continue;
+    }
+    const inv = await investigate(victim, discovery.failingOrders[victim] as string[], exp);
+    total += inv.experiments;
+    investigations.push({ victim, ...inv });
+  }
+  const { verdict, primary } = caseVerdict(investigations);
+  let next: CaseState = { ...state, decisions, investigations, verdict, ...(primary === undefined ? {} : { primary }) };
+  if (primary !== undefined) next = { ...next, leak: await classify(ctx, next, investigations[primary] as SuspectInvestigation) };
+  writeCaseRecord(ctx, next);
+  return next;
+}
+
+async function classify(ctx: StepContext, state: CaseState, inv: SuspectInvestigation): Promise<LeakClassification> {
+  const prepared = state.prepared as PreparedCase;
+  const culpritFile = inv.culprits[0]?.split("::")[0] ?? "";
+  const source = readOr(join(prepared.workdir, culpritFile), "(culprit source unavailable)");
+  const key = experimentKey({
+    repo: state.input.repo,
+    commit: state.input.commit,
+    patchHash: "none",
+    order: [...inv.culprits, inv.victim],
+    envHash: prepared.envHash,
+    replicate: 0,
+  });
+  const logPath = ctx.store.get(key)?.logPath;
+  const log = logPath ? readOr(logPath, "(log unavailable)").slice(-8000) : "(log unavailable)";
+  return (await underBudget(ctx, "classifyLeak", (deps) => classifyLeak(source, log, deps))).value;
+}
+
+function readOr(file: string, fallback: string): string {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return fallback;
+  }
+}
+
+/** Repair attempt `attempt` with headless Tirion in its own worktree; its cost counts toward the night. */
+async function repairAttempt(ctx: StepContext, state: CaseState, attempt: number): Promise<TirionResult> {
+  const prepared = state.prepared as PreparedCase;
+  const inv = state.investigations?.[state.primary ?? -1] as SuspectInvestigation;
+  const worktree = await ctx.worktrees.repairWorktree(prepared.workdir, state.input.caseId, attempt);
+  const result = await doctor(
+    {
+      caseId: state.input.caseId,
+      attempt,
+      worktree,
+      victim: inv.victim,
+      culprits: inv.culprits,
+      accomplices: inv.accomplices,
+      evidence: inv.evidence,
+      leak: state.leak?.leak ?? SKIPPED_NO_KEY,
+      leakExplanation: state.leak?.explanation,
+      allowedPaths: allowedPathsFor(inv.victim, inv.culprits, inv.accomplices),
+    },
+    { journal: ctx.journal, exec: ctx.tirionExec, root: dirname(ctx.stateDir) },
+  );
+  ctx.budget.record(`tirion:${state.input.caseId}:${attempt}`, result.costUsd ?? 0, "tirion");
+  return result;
+}
+
+/** Why a repair cannot start now, or undefined when it can. */
+function repairBlocked(ctx: StepContext): string | undefined {
+  if (!resolveProvider(ctx.model)) return SKIPPED_NO_KEY;
+  if (ctx.budget.exhausted()) return "skipped: night budget reached";
+  return undefined;
+}
+
+/** `doctor`: the first Tirion repair attempt for a proven case (needs a key and budget). */
+export async function doctorStep(state: CaseState, ctx: StepContext): Promise<CaseState> {
+  if (state.verdict !== "proven" || state.primary === undefined) return state;
+  const blocked = repairBlocked(ctx);
+  if (blocked) return { ...state, repair: { status: "not attempted", reason: blocked } };
+  return { ...state, repair: { status: "attempted", attempts: [await repairAttempt(ctx, state, 1)] } };
+}
+
+/**
+ * `judge`: verification (spec §7.3), integrity, the PR and the gate for targets, with at most one
+ * more Doctor attempt carrying the rejection reasons' context.
+ */
+export async function judgeStep(state: CaseState, ctx: StepContext): Promise<CaseState> {
+  if (state.repair?.status !== "attempted" || !state.prepared || !state.discovery) return state;
+  const prepared = state.prepared;
+  const inv = state.investigations?.[state.primary ?? -1] as SuspectInvestigation;
+  const attempts = [...state.repair.attempts];
+  const patches = new Map<string, string>();
+  const remember = (result: TirionResult) => {
+    if (result.patchHash && result.patchPath) patches.set(result.patchHash, result.patchPath);
+    return result;
+  };
+  attempts.forEach(remember);
+  const c: JudgeCase = {
+    caseId: state.input.caseId,
+    repo: state.input.repo,
+    commit: state.input.commit,
+    envHash: prepared.envHash,
+    victim: inv.victim,
+    culprits: inv.culprits,
+    accomplices: inv.accomplices,
+    suite: prepared.suite,
+    discoverySeeds: state.discovery.seeds,
+    allowedPaths: allowedPathsFor(inv.victim, inv.culprits, inv.accomplices),
+  };
+  const judgement = await judgeCase(
+    c,
+    async (attempt) => {
+      const known = attempts[attempt - 1];
+      if (known) return known;
+      if (repairBlocked(ctx)) return { outcome: "failed", reused: false };
+      const result = remember(await repairAttempt(ctx, state, attempt));
+      attempts.push(result);
+      return result;
+    },
+    {
+      store: ctx.store,
+      journal: ctx.journal,
+      repoDir: prepared.workdir,
+      target: ctx.targets[state.input.caseId],
+      gh: ctx.gh,
+      git: ctx.git,
+      sonar: ctx.sonar,
+      run: async (spec) => {
+        markInFlight(ctx, spec);
+        const patchPath = patches.get(spec.patchHash);
+        if (spec.patchHash !== "none" && !patchPath) throw new Error(`no patch file for hash ${spec.patchHash}`);
+        const workdir = patchPath
+          ? await ctx.worktrees.patchedWorkdir(prepared.workdir, state.input.caseId, patchPath, spec.patchHash)
+          : prepared.workdir;
+        return ctx.sandbox.runOrder(workdir, prepared.image, spec.order);
+      },
+    },
+  );
+  return { ...state, repair: { status: "attempted", attempts }, judgement, verdict: judgement.verdict };
+}
+
+/** `record`: the final case record and its line in the night's runs log. */
+export async function recordStep(state: CaseState, ctx: StepContext): Promise<CaseState> {
+  const record = writeCaseRecord(ctx, state);
+  appendRunsLog(ctx.runsDir, state.input.night, {
+    event: "case",
+    runId: ctx.runId,
+    caseId: record.caseId,
+    verdict: record.verdict,
+    victim: record.victim,
+    culprits: record.culprits,
+    accomplices: record.accomplices,
+    leak: record.leak?.leak,
+    repair: state.repair?.status === "attempted" ? "attempted" : `not attempted (${state.repair?.reason ?? "not proven"})`,
+  });
+  return state;
+}
+
+export const STEP_FUNCTIONS: Readonly<Record<StepId, (state: CaseState, ctx: StepContext) => Promise<CaseState>>> = {
+  prepare: prepareStep,
+  discover: discoverStep,
+  investigate: investigateStep,
+  doctor: doctorStep,
+  judge: judgeStep,
+  record: recordStep,
+};
