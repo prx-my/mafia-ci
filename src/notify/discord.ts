@@ -99,7 +99,7 @@ export function caseMessage(c: GazetteCase, night: string): DiscordMessage {
 
 /** The Gazette's header: totals, then "Needs your attention" when anything was rejected or failed. */
 export function totalsMessage(facts: GazetteFacts, prose?: GazetteProse): DiscordMessage {
-  const description = [...(prose ? [`**${prose.headline}**`, prose.intro, ""] : []), ...totalsLines(facts.counts)].join("\n");
+  const description = [...(prose ? [`**${prose.headline}**`, prose.intro, ""] : []), ...totalsLines(facts.counts, facts.score)].join("\n");
   const fields: DiscordEmbed["fields"] = [];
   if (facts.needsAttention.length) {
     fields.push({

@@ -68,7 +68,7 @@ export function totalsBlocks(facts: GazetteFacts, prose?: GazetteProse): SlackMe
   const title = `📰 The Night Shift Gazette: ${facts.night}`;
   const blocks: SlackBlock[] = [{ type: "header", text: plain(title) }];
   if (prose) blocks.push(section(`*${prose.headline}*\n${prose.intro}`));
-  blocks.push(section(totalsLines(facts.counts).map((line) => `• ${line}`).join("\n")));
+  blocks.push(section(totalsLines(facts.counts, facts.score).map((line) => `• ${line}`).join("\n")));
   if (facts.needsAttention.length) {
     blocks.push(section(["*Needs your attention*", ...facts.needsAttention.map((item) => `• *${item.caseId}*: ${item.reason}`)].join("\n")));
   }

@@ -67,6 +67,24 @@ describe("buildGazette", () => {
   });
 });
 
+describe("the benchmark score in the Gazette", () => {
+  const score = { cases: 9, notRun: 0, victims: 11, found: 8, wrongCulprit: 1, missed: 2, falsePositive: 0, outOfScope: 13 };
+
+  it("adds the score line from the facts when the night was scored", () => {
+    const facts = buildGazette(night({ score }));
+    expect(facts.score).toEqual(score);
+    const text = renderGazette(facts);
+    expect(text).toContain("- Benchmark score: found 8 of 11 labelled victims; wrong culprit: 1; missed: 2; false positives: 0; out of scope: 13");
+    expect(unknownNumbers(text, facts)).toEqual([]);
+  });
+
+  it("has no score line before the night is scored", () => {
+    const facts = buildGazette(night());
+    expect(facts).not.toHaveProperty("score");
+    expect(renderGazette(facts)).not.toContain("Benchmark score");
+  });
+});
+
 describe("renderGazette", () => {
   it("prints only numbers that appear in the facts", () => {
     const facts = buildGazette(night());
