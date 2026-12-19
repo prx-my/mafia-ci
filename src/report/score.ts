@@ -1,0 +1,290 @@
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { nightIsOpen } from "../notify/review.js";
+import type { CaseRecord, NightPaths } from "../workflow/night.js";
+import { loadNight, scoreLine, scorePaths } from "./gazette.js";
+
+/** How a labelled victim is scored (benchmark/ground-truth/README.md). */
+export type LabelKind = "victim" | "self-polluting" | "brittle" | "not-order-dependent" | "async/thread-timing";
+const KINDS: readonly LabelKind[] = ["victim", "self-polluting", "brittle", "not-order-dependent", "async/thread-timing"];
+const OUT_OF_SCOPE: readonly LabelKind[] = ["self-polluting", "brittle"];
+
+export interface LabelledVictim {
+  victim: string;
+  culprits: string[];
+  kind: LabelKind;
+}
+
+/** One `benchmark/ground-truth/<id>.json`. */
+export interface GroundTruth {
+  id: string;
+  repo: string;
+  commit: string;
+  /** The labels apply to this (pre-fix) commit; at `commit` the expected answer is no proven pair. */
+  prefix_commit?: string;
+  /** A clean control: no victims, any proven pair is a false positive. */
+  control?: boolean;
+  victims: LabelledVictim[];
+  notes?: string;
+}
+
+/** A proven culprit→victim pair as recorded. */
+export interface ProvenPair {
+  victim: string;
+  culprits: string[];
+  accomplices: string[];
+}
+
+export type VictimResult = "found" | "wrong culprit" | "missed" | "out of scope";
+
+export interface CaseScore {
+  caseId: string;
+  /** What the labels expect at the commit that ran. */
+  expected: "victims" | "no proven pair" | "no proven pair (clean control)" | "not scored";
+  /** The recorded verdict, `unfinished`, `not run`, or why the case is not scored. */
+  verdict: string;
+  found: number;
+  wrongCulprit: number;
+  missed: number;
+  falsePositive: number;
+  outOfScope: number;
+  victims: { victim: string; kind: LabelKind; result: VictimResult }[];
+  falsePositives: { victim: string; culprits: string[] }[];
+  /** Proven pairs on a victim the labels do not name, in a case that has victims (not scored). */
+  unlabelled: { victim: string; culprits: string[] }[];
+}
+
+export interface ScoreTotals {
+  /** Cases scored (run at a labelled commit). */
+  cases: number;
+  notRun: number;
+  /** Labelled `victim`-kind victims of the scored cases. */
+  victims: number;
+  found: number;
+  wrongCulprit: number;
+  missed: number;
+  falsePositive: number;
+  outOfScope: number;
+}
+
+export interface NightScore {
+  night: string;
+  totals: ScoreTotals;
+  cases: CaseScore[];
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === "string");
+
+function parseGroundTruth(file: string, raw: unknown): GroundTruth {
+  const fail = (why: string) => new Error(`${file}: ${why}`);
+  if (!isRecord(raw)) throw fail("expected a JSON object");
+  for (const key of ["id", "repo", "commit"] as const) if (typeof raw[key] !== "string") throw fail(`"${key}" must be a string`);
+  if (!Array.isArray(raw.victims)) throw fail(`"victims" must be an array`);
+  const victims = raw.victims.map((v: unknown, i): LabelledVictim => {
+    if (!isRecord(v) || typeof v.victim !== "string") throw fail(`victims[${i}]: "victim" must be a string`);
+    const culprits = v.culprits ?? [];
+    if (!strings(culprits)) throw fail(`victims[${i}]: "culprits" must be an array of strings`);
+    if (!KINDS.includes(v.kind as LabelKind)) throw fail(`victims[${i}]: unknown kind ${JSON.stringify(v.kind)}`);
+    return { victim: v.victim, culprits, kind: v.kind as LabelKind };
+  });
+  return {
+    id: raw.id as string,
+    repo: raw.repo as string,
+    commit: raw.commit as string,
+    ...(typeof raw.prefix_commit === "string" ? { prefix_commit: raw.prefix_commit } : {}),
+    ...(raw.control === true ? { control: true } : {}),
+    victims,
+    ...(typeof raw.notes === "string" ? { notes: raw.notes } : {}),
+  };
+}
+
+/** Every `*.json` in the ground-truth directory, sorted by file name. */
+export function readGroundTruth(dir: string): GroundTruth[] {
+  return readdirSync(dir)
+    .filter((name) => name.endsWith(".json"))
+    .sort()
+    .map((name) => parseGroundTruth(name, JSON.parse(readFileSync(join(dir, name), "utf8"))));
+}
+
+/** The proven pairs of a case record: every proven suspect, or the record's own pair. */
+export function provenPairs(record: CaseRecord): ProvenPair[] {
+  const pairs = record.investigations
+    .filter((inv) => inv.verdict === "proven" && inv.culprits.length > 0)
+    .map((inv) => ({ victim: inv.victim, culprits: inv.culprits, accomplices: inv.accomplices }));
+  if (!pairs.length && record.victim && record.culprits.length) {
+    pairs.push({ victim: record.victim, culprits: record.culprits, accomplices: record.accomplices });
+  }
+  return pairs;
+}
+
+/** Whether two commits name the same one (either may be abbreviated). */
+const sameCommit = (a: string, b: string) => {
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()];
+  return x.length > 0 && y.length > 0 && (x.startsWith(y) || y.startsWith(x));
+};
+
+const emptyCase = (caseId: string, expected: CaseScore["expected"], verdict: string): CaseScore => ({
+  caseId,
+  expected,
+  verdict,
+  found: 0,
+  wrongCulprit: 0,
+  missed: 0,
+  falsePositive: 0,
+  outOfScope: 0,
+  victims: [],
+  falsePositives: [],
+  unlabelled: [],
+});
+
+const brief = (pair: ProvenPair) => ({ victim: pair.victim, culprits: pair.culprits });
+
+/** Scores one labelled case from its proven pairs (the case ran at `commit`). */
+function scoreCase(gt: GroundTruth, verdict: string, commit: string, pairs: readonly ProvenPair[]): CaseScore {
+  const labelled = sameCommit(commit, gt.prefix_commit ?? gt.commit);
+  const fixed = !labelled && gt.prefix_commit !== undefined && sameCommit(commit, gt.commit);
+  if (!labelled && !fixed) return emptyCase(gt.id, "not scored", `commit not labelled (${commit})`);
+
+  const labels = labelled ? gt.victims : [];
+  const hasVictims = labels.some((label) => label.kind === "victim");
+  const expected: CaseScore["expected"] = hasVictims ? "victims" : gt.control ? "no proven pair (clean control)" : "no proven pair";
+  const score = emptyCase(gt.id, expected, verdict);
+
+  for (const label of labels) {
+    if (OUT_OF_SCOPE.includes(label.kind)) {
+      score.outOfScope++;
+      score.victims.push({ victim: label.victim, kind: label.kind, result: "out of scope" });
+    } else if (label.kind === "victim") {
+      const mine = pairs.filter((pair) => pair.victim === label.victim);
+      const right = mine.some((pair) => [...pair.culprits, ...pair.accomplices].some((test) => label.culprits.includes(test)));
+      const result: VictimResult = right ? "found" : mine.length ? "wrong culprit" : "missed";
+      if (result === "found") score.found++;
+      else if (result === "wrong culprit") score.wrongCulprit++;
+      else score.missed++;
+      score.victims.push({ victim: label.victim, kind: label.kind, result });
+    }
+  }
+  for (const pair of pairs) {
+    const label = labels.find((l) => l.victim === pair.victim);
+    if (label?.kind === "victim") continue;
+    if (hasVictims && !label) score.unlabelled.push(brief(pair));
+    else score.falsePositives.push(brief(pair));
+  }
+  score.falsePositive = score.falsePositives.length;
+  return score;
+}
+
+/**
+ * The benchmark score of one night: each labelled case, from the case records that finished this
+ * night (`records`) and the cases the log names without a verdict (`unfinished`).
+ */
+export function scoreRecords(
+  night: string,
+  records: readonly CaseRecord[],
+  groundTruth: readonly GroundTruth[],
+  unfinished: ReadonlySet<string> = new Set(),
+): NightScore {
+  const byId = new Map(records.map((record) => [record.caseId, record]));
+  const cases = groundTruth.map((gt) => {
+    const record = byId.get(gt.id);
+    if (record) return scoreCase(gt, record.verdict, record.commit, provenPairs(record));
+    if (unfinished.has(gt.id)) return scoreCase(gt, "unfinished", gt.prefix_commit ?? gt.commit, []);
+    return emptyCase(gt.id, "not scored", "not run");
+  });
+  const scored = cases.filter((c) => c.expected !== "not scored");
+  const sum = (key: "found" | "wrongCulprit" | "missed" | "falsePositive" | "outOfScope") => scored.reduce((n, c) => n + c[key], 0);
+  return {
+    night,
+    totals: {
+      cases: scored.length,
+      notRun: cases.filter((c) => c.verdict === "not run").length,
+      victims: scored.reduce((n, c) => n + c.victims.filter((v) => v.kind === "victim").length, 0),
+      found: sum("found"),
+      wrongCulprit: sum("wrongCulprit"),
+      missed: sum("missed"),
+      falsePositive: sum("falsePositive"),
+      outOfScope: sum("outOfScope"),
+    },
+    cases,
+  };
+}
+
+const cell = (text: string) => text.replace(/\|/g, "\\|");
+const HEADER = ["case", "expected", "verdict", "found", "wrong culprit", "missed", "false positive", "out of scope"];
+
+/** The score as Markdown: the per-case table with totals, then the details. */
+export function renderScore(score: NightScore): string {
+  const t = score.totals;
+  const row = (cells: readonly (string | number)[]) => `| ${cells.map((c) => cell(String(c))).join(" | ")} |`;
+  const out = [
+    `# Benchmark score: ${score.night}`,
+    "",
+    scoreLine(t),
+    "",
+    row(HEADER),
+    row(HEADER.map(() => "---")),
+    ...score.cases.map((c) => row([c.caseId, c.expected, c.verdict, c.found, c.wrongCulprit, c.missed, c.falsePositive, c.outOfScope])),
+    row(["**total**", `${t.cases} scored`, `${t.notRun} not run`, t.found, t.wrongCulprit, t.missed, t.falsePositive, t.outOfScope]),
+    "",
+  ];
+  const details = score.cases.filter((c) => c.victims.length || c.falsePositives.length || c.unlabelled.length);
+  if (details.length) out.push("## Details", "");
+  for (const c of details) {
+    out.push(`### ${c.caseId}`, "");
+    for (const v of c.victims) out.push(`- ${v.result}: \`${v.victim}\` (${v.kind})`);
+    for (const p of c.falsePositives) out.push(`- false positive: \`${p.victim}\` after ${p.culprits.map((x) => `\`${x}\``).join(", ")}`);
+    for (const p of c.unlabelled) out.push(`- unlabelled (not scored): \`${p.victim}\` after ${p.culprits.map((x) => `\`${x}\``).join(", ")}`);
+    out.push("");
+  }
+  return out.join("\n");
+}
+
+/** The score as a plain table for the terminal. */
+export function scoreTable(score: NightScore): string {
+  const head = ["case", "verdict", "found", "wrong", "missed", "fp", "oos"];
+  const rows = score.cases.map((c) => [c.caseId, c.verdict, c.found, c.wrongCulprit, c.missed, c.falsePositive, c.outOfScope].map(String));
+  const t = score.totals;
+  rows.push(["total", `${t.cases} scored, ${t.notRun} not run`, t.found, t.wrongCulprit, t.missed, t.falsePositive, t.outOfScope].map(String));
+  const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] as string).length)));
+  const line = (cells: readonly string[]) => cells.map((c, i) => (i < 2 ? c.padEnd(widths[i] as number) : c.padStart(widths[i] as number))).join("  ");
+  return [line(head), ...rows.map(line), "", scoreLine(t)].join("\n");
+}
+
+export const NIGHT_OPEN = "the score reads the ground truth only after the night ends";
+
+export interface ScoreDeps {
+  /** Whether the night's run is still open (default: `nightIsOpen`). */
+  isNightOpen?: (night: string) => Promise<boolean>;
+  readGroundTruth?: (dir: string) => GroundTruth[];
+}
+
+function replaceFile(file: string, text: string): void {
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(`${file}.tmp`, text);
+  renameSync(`${file}.tmp`, file);
+}
+
+/**
+ * Scores an ended night against `groundTruthDir` and writes `runs/<night>/score.{json,md}`.
+ * Refuses while the night is open: the ground truth is not read before the night has ended.
+ */
+export async function scoreNight(
+  paths: NightPaths,
+  night: string,
+  groundTruthDir: string,
+  deps: ScoreDeps = {},
+): Promise<{ score: NightScore; json: string; markdown: string }> {
+  const isOpen = deps.isNightOpen ?? ((n: string) => nightIsOpen(paths, n));
+  if (await isOpen(night)) throw new Error(`The night ${night} is still open; ${NIGHT_OPEN}.`);
+  const data = loadNight(paths, night);
+  const finished = new Set(data.log.filter((line) => line.event === "case").map((line) => line.caseId));
+  const records = data.cases.filter((record) => finished.has(record.caseId));
+  const named = new Set(data.log.filter((line) => line.event !== "review" && typeof line.caseId === "string").map((line) => line.caseId as string));
+  const unfinished = new Set([...named].filter((id) => !finished.has(id)));
+  const score = scoreRecords(night, records, (deps.readGroundTruth ?? readGroundTruth)(groundTruthDir), unfinished);
+  const { json, markdown } = scorePaths(paths.runsDir, night);
+  replaceFile(json, `${JSON.stringify(score, null, 2)}\n`);
+  replaceFile(markdown, renderScore(score));
+  return { score, json, markdown };
+}

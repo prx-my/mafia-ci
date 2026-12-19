@@ -19,6 +19,7 @@
     "night": "tsc -p tsconfig.json && node dist/src/cli.js night",
     "build-backlog": "tsc -p tsconfig.json && node dist/scripts/build-backlog.js",
     "gazette": "tsc -p tsconfig.json && node dist/src/cli.js gazette",
+    "score": "tsc -p tsconfig.json && node dist/src/cli.js score",
     "bots": "tsc -p tsconfig.json && node dist/src/cli.js bots"
   },
   "devDependencies": {

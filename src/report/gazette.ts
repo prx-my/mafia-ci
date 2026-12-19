@@ -9,6 +9,7 @@ import { readRecords } from "../store/records.js";
 import { NightBudget } from "../workflow/budget.js";
 import { readRunsLog, type CaseRecord, type NightPaths } from "../workflow/night.js";
 import { caseRecordPath } from "../workflow/steps.js";
+import type { NightScore, ScoreTotals } from "./score.js";
 
 /** Everything recorded about one night, as `loadNight` reads it from disk. */
 export interface NightData {
@@ -23,6 +24,8 @@ export interface NightData {
   repeated: number;
   /** The night's recorded model and Tirion spend. */
   spendUsd: number;
+  /** The benchmark score totals, once `npm run score` wrote `runs/<night>/score.json`. */
+  score?: ScoreTotals;
 }
 
 export interface GazetteCounts {
@@ -69,6 +72,8 @@ export interface GazetteFacts {
   counts: GazetteCounts;
   cases: GazetteCase[];
   needsAttention: { caseId: string; reason: string }[];
+  /** The benchmark score totals, if the night was scored. */
+  score?: ScoreTotals;
 }
 
 /** The model's words around the facts; it may not add or change a number. */
@@ -162,7 +167,7 @@ export function buildGazette(night: NightData): GazetteFacts {
   const needsAttention = cases
     .filter((c) => c.verdict.startsWith("repair-rejected") || c.verdict === "failed" || c.verdict === "open")
     .map((c) => ({ caseId: c.caseId, reason: c.reasons[0] ?? c.verdict }));
-  return { night: night.night, counts, cases, needsAttention };
+  return { night: night.night, counts, cases, needsAttention, ...(night.score ? { score: night.score } : {}) };
 }
 
 /** Every number in `text`: integers and decimals, as written. */
@@ -185,8 +190,16 @@ export function checkProse(prose: GazetteProse, facts: GazetteFacts): string | u
 const code = (text: string) => `\`${text.replace(/`/g, "'")}\``;
 const money = (usd: number) => `$${usd.toFixed(2)}`;
 
-/** One line per count, in the order the Gazette prints them. */
-export function totalsLines(counts: GazetteCounts): string[] {
+/** The benchmark score's one-line summary (every number is in `totals`). */
+export function scoreLine(totals: ScoreTotals): string {
+  return (
+    `Benchmark score: found ${totals.found} of ${totals.victims} labelled victims; wrong culprit: ${totals.wrongCulprit}; ` +
+    `missed: ${totals.missed}; false positives: ${totals.falsePositive}; out of scope: ${totals.outOfScope}`
+  );
+}
+
+/** One line per count, in the order the Gazette prints them, then the score line if the night was scored. */
+export function totalsLines(counts: GazetteCounts, score?: ScoreTotals): string[] {
   return [
     `Experiments: ${counts.experiments} (repeated after a restart: ${counts.repeated})`,
     `Cases: ${counts.cases}; culprits proven: ${counts.proven}`,
@@ -194,6 +207,7 @@ export function totalsLines(counts: GazetteCounts): string[] {
     `Repairs rejected: ${counts.rejected}; inconclusive: ${counts.inconclusive}; brittle (out of scope): ${counts.brittle}`,
     `Skipped (won't install): ${counts.skippedInstalls}; unfinished: ${counts.unfinished}`,
     `Crash recoveries: ${counts.crashRecoveries}; spent: ${money(counts.costUsd)}`,
+    ...(score ? [scoreLine(score)] : []),
   ];
 }
 
@@ -221,7 +235,7 @@ export function evidenceTable(rows: readonly EvidenceRow[]): string[] {
 export function renderGazette(facts: GazetteFacts, prose?: GazetteProse): string {
   const out: string[] = [`# The Night Shift Gazette: ${facts.night}`, ""];
   if (prose) out.push(`**${prose.headline}**`, "", prose.intro, "");
-  out.push("## Night totals", "", ...totalsLines(facts.counts).map((line) => `- ${line}`), "");
+  out.push("## Night totals", "", ...totalsLines(facts.counts, facts.score).map((line) => `- ${line}`), "");
   if (facts.needsAttention.length) {
     out.push("## Needs your attention", "");
     for (const item of facts.needsAttention) out.push(`- **${item.caseId}**: ${item.reason}`);
@@ -316,7 +330,18 @@ export function loadNight(paths: NightPaths, night: string): NightData {
     experiments,
     repeated: store.counters().repeated,
     spendUsd: new NightBudget(join(paths.stateDir, "spend.jsonl"), night).spent(),
+    ...readScoreTotals(paths.runsDir, night),
   };
+}
+
+/** Where `npm run score` writes the night's score. */
+export function scorePaths(runsDir: string, night: string): { json: string; markdown: string } {
+  return { json: join(runsDir, night, "score.json"), markdown: join(runsDir, night, "score.md") };
+}
+
+function readScoreTotals(runsDir: string, night: string): { score?: ScoreTotals } {
+  const { json } = scorePaths(runsDir, night);
+  return existsSync(json) ? { score: (JSON.parse(readFileSync(json, "utf8")) as NightScore).totals } : {};
 }
 
 /** What `runs/<night>/gazette.json` keeps: the facts, and the prose once a model wrote it (never twice). */

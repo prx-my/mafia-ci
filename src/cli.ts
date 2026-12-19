@@ -7,7 +7,8 @@ import { WorkQueue } from "./queue/queue.js";
 import { openWindow, runNightly } from "./workflow/nightly.js";
 import { caseRecordPath } from "./workflow/steps.js";
 import { publishGazette, startBots, writeGazetteFiles } from "./notify/publish.js";
-import { latestNight } from "./report/gazette.js";
+import { latestNight, readSavedGazette } from "./report/gazette.js";
+import { scoreNight, scoreTable } from "./report/score.js";
 
 /** Kill the worker once this many experiments are recorded (plan, Task 6). */
 export const PLUG_TEST_KILL_AFTER = 20;
@@ -186,6 +187,8 @@ const HELP = `Mafia CI
   npm run gazette [-- --night <date> --repost]
                                        write the latest (or the named) ended night's Gazette and evidence
                                        pages, then post it to Discord and Slack (where configured), once
+  npm run score [-- --night <date>]    score the latest (or the named) ended night against the benchmark
+                                       ground truth; writes runs/<date>/score.{json,md}
   npm run bots                         answer the Gazette's Approve / Reject / Evidence buttons
 Options: --state <dir> (default state), --runs <dir> (default runs), --cases <dir> (default cases),
          --benchmark <dir> (default benchmark)`;
@@ -272,6 +275,19 @@ export async function main(
     const night = stringFlag(flags, "night") ?? latestNight(paths.runsDir);
     if (!night) throw new Error(`no night to report: ${paths.runsDir} has no runs log`);
     return publishGazette(paths, night, { env, out, repost: flags.repost === true });
+  }
+  if (command === "score") {
+    const night = stringFlag(flags, "night") ?? latestNight(paths.runsDir);
+    if (!night) throw new Error(`no night to score: ${paths.runsDir} has no runs log`);
+    const benchmarkDir = resolve(stringFlag(flags, "benchmark") ?? join(projectRoot(), "benchmark"));
+    const { score, markdown } = await scoreNight(paths, night, join(benchmarkDir, "ground-truth"));
+    out(scoreTable(score));
+    out(`Score: ${markdown}`);
+    if (readSavedGazette(paths.runsDir, night)) {
+      const gazette = await writeGazetteFiles(paths, night);
+      out(`Gazette: ${gazette.markdown} (score line added; post it with npm run gazette -- --repost)`);
+    }
+    return 0;
   }
   if (command === "bots") {
     const stop = await startBots(paths, { env, out });
