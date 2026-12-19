@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { constants } from "node:os";
 import { dirname, join } from "node:path";
+import { bin } from "../bin.js";
 import type { EffectJournal } from "../store/effects.js";
 
 export interface TirionTask {
@@ -125,8 +126,9 @@ function patchFacts(patchPath: string): { patchPath: string; patchHash: string }
  * Written to a temp file and renamed, so an existing patch file is always whole.
  */
 function writePatch(worktree: string, patchPath: string): { patchPath: string; patchHash: string } {
+  const gitBin = bin("git");
   const git = (args: string[], input?: Buffer) =>
-    execFileSync("git", args, { cwd: worktree, input, maxBuffer: 64 * 1024 * 1024 });
+    execFileSync(gitBin, args, { cwd: worktree, input, maxBuffer: 64 * 1024 * 1024 });
   // `git add --all` with an exclude pathspec still fails ("paths are ignored") when the
   // settings file is git-ignored, so mark only the untracked, non-ignored files.
   const untracked = git(["ls-files", "-z", "--others", "--exclude-standard", ...PATCH_PATHSPEC]);
@@ -157,7 +159,7 @@ export function writeCostCap(worktree: string, usd: number): void {
 }
 
 /** Runs headless Tirion with the flags verified in `tirion --help` (0.5.0.983). */
-export function execTirion(task: TirionTask, resultFile: string, bin = "tirion"): Promise<number> {
+export function execTirion(task: TirionTask, resultFile: string, tirionBin = bin("tirion")): Promise<number> {
   writeCostCap(task.worktree, task.costCapUsd);
   mkdirSync(dirname(resultFile), { recursive: true });
   const prompt =
@@ -176,7 +178,7 @@ export function execTirion(task: TirionTask, resultFile: string, bin = "tirion")
   ];
   const log = openSync(resultFile.replace(/\.json$/, "") + ".log", "a");
   return new Promise<number>((resolve, reject) => {
-    const child = spawn(bin, args, { stdio: ["ignore", log, log] });
+    const child = spawn(tirionBin, args, { stdio: ["ignore", log, log] });
     const backstop = setTimeout(() => child.kill("SIGKILL"), (task.timeoutSec + KILL_GRACE_SEC) * 1000);
     let closed = false;
     // A spawn failure emits both "error" and "close"; release the log once.

@@ -7,6 +7,7 @@ import {
   installArgs,
   parseResultLines,
   pytestRunArgs,
+  requirementsFiles,
   workRoot,
   workdirName,
 } from "../../src/sandbox/runner.js";
@@ -37,6 +38,19 @@ describe("workdirName", () => {
     expect(a).not.toBe(workdirName("https://github.com/other/mdutils.git", "2ef859e", "3.12"));
     expect(a).not.toBe(workdirName("https://github.com/didix21/mdutils.git", "5a70128", "3.12"));
     expect(a).not.toBe(workdirName("https://github.com/didix21/mdutils.git", "2ef859e", "3.11"));
+  });
+
+  it("ignores trailing slashes and falls back to repo for an empty name", () => {
+    expect(workdirName("https://github.com/didix21/mdutils.git///", "2ef859e", "3.12")).toMatch(/^mdutils-/);
+    expect(workdirName("https://github.com/didix21/mdutils/", "2ef859e", "3.12")).toMatch(/^mdutils-/);
+    expect(workdirName("///", "2ef859e", "3.12")).toMatch(/^repo-/);
+  });
+});
+
+describe("requirementsFiles", () => {
+  it("keeps requirements*.txt in code unit order, as the default sort did", () => {
+    const entries = ["requirements.txt", "setup.py", "requirements_b.txt", "requirements-dev.txt", "requirements-Z.txt", "requirements.in"];
+    expect(requirementsFiles(entries)).toEqual(["requirements-Z.txt", "requirements-dev.txt", "requirements.txt", "requirements_b.txt"]);
   });
 });
 

@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { bin } from "../bin.js";
 import type { ExperimentResult, Outcome } from "../store/experiments.js";
 
 const execFileAsync = promisify(execFile);
@@ -36,9 +37,26 @@ export function workRoot(): string {
 
 /** `<repo name>-<url hash>-<commit>-py<python>`: one workdir (and venv) per repo, commit and Python. */
 export function workdirName(url: string, commit: string, python: string): string {
-  const name = basename(url.replace(/\/+$/, "")).replace(/\.git$/, "").replace(/[^A-Za-z0-9._-]/g, "_") || "repo";
+  const name = basename(trimTrailingSlashes(url)).replace(/\.git$/, "").replace(/[^A-Za-z0-9._-]/g, "_") || "repo";
   const urlHash = createHash("sha256").update(url).digest("hex").slice(0, 8);
   return `${name}-${urlHash}-${commit.slice(0, 12)}-py${python}`;
+}
+
+function trimTrailingSlashes(text: string): string {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "/") end--;
+  return text.slice(0, end);
+}
+
+/** Plain UTF-16 code unit order, the order `Array.prototype.sort()` uses by default. */
+function byCodeUnits(a: string, b: string): number {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+
+/** The top-level `requirements*.txt` files among a repo's entries, in code unit order. */
+export function requirementsFiles(entries: string[]): string[] {
+  return entries.filter((f) => /^requirements.*\.txt$/.test(f)).sort(byCodeUnits);
 }
 
 /** Parses the plugin's JSONL results. A later line for a node id wins; a truncated line is skipped. */
@@ -113,8 +131,8 @@ export async function prepareRepo(url: string, commit: string, python: string): 
   rmSync(workdir, { recursive: true, force: true });
   mkdirSync(dirname(workdir), { recursive: true });
   try {
-    await execFileAsync("git", ["clone", "--quiet", "--no-checkout", url, workdir], { maxBuffer: 16 * 1024 * 1024 });
-    await execFileAsync("git", ["-C", workdir, "-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", commit]);
+    await execFileAsync(bin("git"), ["clone", "--quiet", "--no-checkout", url, workdir], { maxBuffer: 16 * 1024 * 1024 });
+    await execFileAsync(bin("git"), ["-C", workdir, "-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", commit]);
   } catch (err) {
     return { workdir, image, installOk: false, reason: `clone failed: ${errorText(err)}` };
   }
@@ -124,7 +142,7 @@ export async function prepareRepo(url: string, commit: string, python: string): 
 
   const entries = readdirSync(workdir);
   const installable = ["pyproject.toml", "setup.py", "setup.cfg"].some((f) => entries.includes(f));
-  const requirements = entries.filter((f) => /^requirements.*\.txt$/.test(f)).sort();
+  const requirements = requirementsFiles(entries);
   const logFile = join(workdir, ".mafia", "install.log");
   const run = await runContainer({
     image,
@@ -233,9 +251,10 @@ function runContainer(spec: ContainerSpec): Promise<ContainerRun> {
     spec.image,
     ...spec.command,
   ];
+  const docker = bin("docker");
   const log = openSync(spec.logFile, "a");
   return new Promise<ContainerRun>((resolve, reject) => {
-    const child = spawn("docker", args, { stdio: ["ignore", log, log] });
+    const child = spawn(docker, args, { stdio: ["ignore", log, log] });
     let timedOut = false;
     let force: NodeJS.Timeout | undefined;
     const timer = setTimeout(() => {
@@ -269,7 +288,7 @@ function runContainer(spec: ContainerSpec): Promise<ContainerRun> {
 /** Runs a docker command and ignores its failure (e.g. "no such container"). */
 async function quietDocker(args: string[]): Promise<void> {
   try {
-    await execFileAsync("docker", args);
+    await execFileAsync(bin("docker"), args);
   } catch {
     // already gone
   }
@@ -287,7 +306,7 @@ function failOnDockerError(run: ContainerRun, logPath: string): void {
 
 async function ensureImage(image: string, python: string): Promise<void> {
   try {
-    await execFileAsync("docker", ["image", "inspect", image]);
+    await execFileAsync(bin("docker"), ["image", "inspect", image]);
     return;
   } catch {
     // not built yet
@@ -295,7 +314,7 @@ async function ensureImage(image: string, python: string): Promise<void> {
   const root = projectRoot();
   try {
     await execFileAsync(
-      "docker",
+      bin("docker"),
       ["build", "--quiet", "-t", image, "--build-arg", `PYTHON=${python}`, "-f", join(root, "docker", "Dockerfile"), join(root, "sandbox")],
       { maxBuffer: 16 * 1024 * 1024 },
     );
@@ -318,8 +337,8 @@ function projectRoot(): string {
 async function headIs(workdir: string, commit: string): Promise<boolean> {
   try {
     const [head, want] = await Promise.all([
-      execFileAsync("git", ["-C", workdir, "rev-parse", "HEAD"]),
-      execFileAsync("git", ["-C", workdir, "rev-parse", "--verify", `${commit}^{commit}`]),
+      execFileAsync(bin("git"), ["-C", workdir, "rev-parse", "HEAD"]),
+      execFileAsync(bin("git"), ["-C", workdir, "rev-parse", "--verify", `${commit}^{commit}`]),
     ]);
     return head.stdout.trim() === want.stdout.trim();
   } catch {
