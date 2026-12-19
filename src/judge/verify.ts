@@ -84,6 +84,16 @@ export function seededShuffle<T>(items: readonly T[], seed: number): T[] {
   return out;
 }
 
+/**
+ * The shuffled order of `items` for `seed`, used for both discovery and the fresh verification
+ * orders. The seed is hashed first because mulberry32 mixes small consecutive seeds poorly (seeds
+ * 2 and 3 give the same order of 4 tests). Orders for the same seed are identical everywhere, so
+ * seeds disjoint from discovery give orders the agents never saw.
+ */
+export function shuffledOrder<T>(items: readonly T[], seed: number): T[] {
+  return seededShuffle(items, createHash("sha256").update(`mafia-discovery:${seed}`).digest().readUInt32BE(0));
+}
+
 /** `k` seeds above every discovery seed, so none was ever seen by the agents. */
 export function freshSeeds(discoverySeeds: number[], k: number): number[] {
   const start = Math.max(0, ...discoverySeeds) + 1;
@@ -189,7 +199,7 @@ export async function verifyRepair(
   // 5. K fresh shuffled orders, seeds never used in discovery.
   const seeds = freshSeeds(c.discoverySeeds, K_FRESH_ORDERS);
   for (const seed of seeds) {
-    const order = seededShuffle(c.suite, seed);
+    const order = shuffledOrder(c.suite, seed);
     const result = await exp(order, true);
     const bad = order.filter((t) => failed(result, t) && !allowed.has(t));
     if (bad.length > 0) {

@@ -64,6 +64,19 @@ describe("buildBrief", () => {
     expect(brief).toContain("- tests/test_fileutils/test_fileutils.py");
   });
 
+  it("leaves out the rejection section on attempt 1", () => {
+    expect(buildBrief(caseRecord())).not.toContain("rejected");
+  });
+
+  it("hands attempt 2 the Judge's rejection reasons", () => {
+    const brief = buildBrief(
+      caseRecord({ attempt: 2, rejectionReasons: ["integrity: added skip in tests/test_mdutils.py", "reverse: victim fails"] }),
+    );
+    expect(brief).toContain("The Judge rejected the previous attempt:");
+    expect(brief).toContain("- integrity: added skip in tests/test_mdutils.py");
+    expect(brief).toContain("- reverse: victim fails");
+  });
+
   it("says when the leak was not classified", () => {
     expect(buildBrief(caseRecord({ leak: "skipped: no key", leakExplanation: undefined }))).toContain(
       "Leak class: not classified (skipped: no key)",

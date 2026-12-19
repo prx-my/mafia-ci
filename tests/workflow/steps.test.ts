@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Investigation } from "../../src/detective/investigate.js";
+import { shuffledOrder } from "../../src/judge/verify.js";
 import {
   DISCOVERY_SEEDS,
   STEP,
@@ -43,6 +44,10 @@ describe("discovery orders", () => {
     expect(leakFirst).toContain(true);
     expect(leakFirst).toContain(false);
     expect(new Set(DISCOVERY_SEEDS.map((seed) => discoveryOrder(ODREPO_SUITE, seed).join())).size).toBeGreaterThan(4);
+  });
+
+  it("use the same hashed-seed shuffle as the Judge's fresh orders", () => {
+    for (const seed of DISCOVERY_SEEDS) expect(discoveryOrder(ODREPO_SUITE, seed)).toEqual(shuffledOrder(ODREPO_SUITE, seed));
   });
 });
 

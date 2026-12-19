@@ -20,6 +20,8 @@ export interface DoctorCase {
   leakExplanation?: string;
   /** Repo-relative paths Tirion may edit; the Judge's integrity check uses the same list. */
   allowedPaths: string[];
+  /** Attempt 2: why the Judge rejected attempt 1 (checks, integrity violations, gate). */
+  rejectionReasons?: string[];
 }
 
 export interface DoctorDeps {
@@ -56,6 +58,7 @@ export function buildBrief(c: DoctorCase): string {
     "",
     leak,
     "",
+    ...(c.rejectionReasons?.length ? ["The Judge rejected the previous attempt:", list(c.rejectionReasons), ""] : []),
     "Fix the culprit's cleanup; never touch assertions.",
     "Restore whatever state the culprit leaks (isolation and cleanup only). Do not delete or skip tests,",
     "add ordering, sleeps or config changes. Edit only these paths:",

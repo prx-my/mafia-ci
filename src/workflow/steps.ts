@@ -10,7 +10,7 @@ import { MAX_DISCOVERY_ORDERS, scout, type ScoutResult } from "../agents/scout-a
 import { investigate, type EvidenceRow, type Investigation, type Verdict } from "../detective/investigate.js";
 import type { GhRun, GitRun, PrTarget } from "../judge/github.js";
 import type { SonarDeps } from "../judge/sonar.js";
-import { judgeCase, seededShuffle, type CaseJudgement, type JudgeCase } from "../judge/verify.js";
+import { judgeCase, shuffledOrder, type CaseJudgement, type JudgeCase } from "../judge/verify.js";
 import { workRoot, type PreparedRepo } from "../sandbox/runner.js";
 import type { EffectJournal } from "../store/effects.js";
 import {
@@ -172,12 +172,12 @@ export interface StepContext {
 }
 
 /**
- * The discovery order for one seed: a seeded shuffle of the suite, the same on every run. The
- * seed is hashed first because mulberry32 mixes small consecutive seeds poorly (seeds 2 and 3
- * give the same order of 4 tests, and seeds 1..8 never put odrepo's culprit first).
+ * The discovery order for one seed: the shared hashed-seed shuffle of the suite, the same on every
+ * run (raw seeds 1..8 never put odrepo's culprit first). The Judge's fresh orders use the same
+ * shuffle with seeds above these.
  */
 export function discoveryOrder(suite: readonly string[], seed: number): string[] {
-  return seededShuffle(suite, createHash("sha256").update(`mafia-discovery:${seed}`).digest().readUInt32BE(0));
+  return shuffledOrder(suite, seed);
 }
 
 /** The environment part of an experiment key. */
@@ -455,7 +455,7 @@ function readOr(file: string, fallback: string): string {
 }
 
 /** Repair attempt `attempt` with headless Tirion in its own worktree; its cost counts toward the night. */
-async function repairAttempt(ctx: StepContext, state: CaseState, attempt: number): Promise<TirionResult> {
+async function repairAttempt(ctx: StepContext, state: CaseState, attempt: number, rejectionReasons: string[] = []): Promise<TirionResult> {
   const prepared = state.prepared as PreparedCase;
   const inv = state.investigations?.[state.primary ?? -1] as SuspectInvestigation;
   const worktree = await ctx.worktrees.repairWorktree(prepared.workdir, state.input.caseId, attempt);
@@ -471,6 +471,7 @@ async function repairAttempt(ctx: StepContext, state: CaseState, attempt: number
       leak: state.leak?.leak ?? SKIPPED_NO_KEY,
       leakExplanation: state.leak?.explanation,
       allowedPaths: allowedPathsFor(inv.victim, inv.culprits, inv.accomplices),
+      ...(rejectionReasons.length ? { rejectionReasons } : {}),
     },
     { journal: ctx.journal, exec: ctx.tirionExec, root: dirname(ctx.stateDir) },
   );
@@ -495,7 +496,7 @@ export async function doctorStep(state: CaseState, ctx: StepContext): Promise<Ca
 
 /**
  * `judge`: verification (spec §7.3), integrity, the PR and the gate for targets, with at most one
- * more Doctor attempt carrying the rejection reasons' context.
+ * more Doctor attempt whose brief carries the Judge's rejection reasons.
  */
 export async function judgeStep(state: CaseState, ctx: StepContext): Promise<CaseState> {
   if (state.repair?.status !== "attempted" || !state.prepared || !state.discovery) return state;
@@ -522,11 +523,11 @@ export async function judgeStep(state: CaseState, ctx: StepContext): Promise<Cas
   };
   const judgement = await judgeCase(
     c,
-    async (attempt) => {
+    async (attempt, reasons) => {
       const known = attempts[attempt - 1];
       if (known) return known;
       if (repairBlocked(ctx)) return { outcome: "failed", reused: false };
-      const result = remember(await repairAttempt(ctx, state, attempt));
+      const result = remember(await repairAttempt(ctx, state, attempt, reasons));
       attempts.push(result);
       return result;
     },

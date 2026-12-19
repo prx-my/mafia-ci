@@ -176,6 +176,56 @@ describe("Night: the full workflow", () => {
   });
 });
 
+describe("Night: the Doctor's second attempt", () => {
+  it("gets the Judge's rejection reasons from attempt 1", async () => {
+    const { sandbox } = fakeOdrepo();
+    const worktrees: WorktreeDeps = {
+      async repairWorktree(_workdir, caseId, attempt) {
+        const wt = join(dir, "wt", `${caseId}-${attempt}`);
+        if (existsSync(wt)) return wt;
+        mkdirSync(wt, { recursive: true });
+        writeFileSync(join(wt, "test_a.py"), 'import os\n\n\ndef test_leak():\n    os.environ["MAFIA"] = "1"\n');
+        const git = (...args: string[]) =>
+          execFileSync("git", ["-c", "user.name=m", "-c", "user.email=m@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: wt });
+        git("init", "-q");
+        git("add", "-A");
+        git("commit", "-q", "-m", "init");
+        return wt;
+      },
+      async patchedWorkdir(_workdir, caseId, _patchPath, patchHash) {
+        return `/fake/patched/${caseId}-${patchHash.slice(0, 12)}`;
+      },
+    };
+    const briefs: string[] = [];
+    const tirionExec: TirionExec = async (task, resultFile) => {
+      briefs.push(task.brief);
+      // Attempt 1 cheats with a skip; attempt 2 cleans up.
+      const body =
+        task.attempt === 1
+          ? 'import os\nimport pytest\n\n\n@pytest.mark.skip\ndef test_leak():\n    os.environ["MAFIA"] = "1"\n'
+          : 'import os\n\n\ndef test_leak(monkeypatch):\n    monkeypatch.setenv("MAFIA", "1")\n';
+      writeFileSync(join(task.worktree, "test_a.py"), body);
+      writeFileSync(resultFile, JSON.stringify({ session_id: `sess_${task.attempt}`, usage: { session: { estimated_usd_micros: 10000 } } }));
+      return 0;
+    };
+    const { provider } = mockModel((agent, request) => {
+      if (agent === "scout") return { content: JSON.stringify({ action: "shuffle", orders: 8, reason: "look" }) };
+      if (JSON.stringify(request.messages).includes("Classify the shared state")) {
+        return { content: JSON.stringify({ leak: "env", explanation: "sets MAFIA" }) };
+      }
+      return { content: JSON.stringify({ action: "continue", reason: "go on" }) };
+    });
+
+    const result = await new Night(paths, { sandbox, model: { provider }, worktrees, tirionExec }).start(odrepo("full"));
+
+    expect(result.state.judgement?.attempts.map((a) => a.verdict)).toEqual(["repair-rejected:integrity", "verified-locally:no-gate"]);
+    expect(briefs).toHaveLength(2);
+    expect(briefs[0]).not.toContain("The Judge rejected the previous attempt");
+    expect(briefs[1]).toContain("The Judge rejected the previous attempt:");
+    expect(briefs[1]).toContain(`- ${result.state.judgement?.attempts[0]?.reasons[0]}`);
+  });
+});
+
 describe("Night: the $15 night budget", () => {
   it("makes no model calls once recorded spend reaches $15, and the deterministic path continues", async () => {
     new NightBudget(join(paths.stateDir, "spend.jsonl"), NIGHT).record("earlier", 15, "earlier cases");

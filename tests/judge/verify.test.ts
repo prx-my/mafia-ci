@@ -10,6 +10,7 @@ import {
   freshSeeds,
   judgeCase,
   seededShuffle,
+  shuffledOrder,
   verifyRepair,
   type JudgeCase,
   type JudgeDeps,
@@ -138,6 +139,14 @@ describe("seeds and shuffles", () => {
     expect(seeds).toHaveLength(10);
     expect(seeds.some((s) => [1, 3, 5].includes(s))).toBe(false);
   });
+
+  it("hashes the seed before shuffling, so consecutive seeds give varied orders", () => {
+    const seeds = freshSeeds([1, 2, 3, 4, 5, 6, 7, 8], K_FRESH_ORDERS);
+    const orders = seeds.map((seed) => shuffledOrder(SUITE, seed));
+    expect(shuffledOrder(SUITE, 9)).toEqual(shuffledOrder(SUITE, 9));
+    expect([...shuffledOrder(SUITE, 9)].sort()).toEqual([...SUITE].sort());
+    expect(new Set(orders.map((order) => order.join())).size).toBeGreaterThan(6);
+  });
 });
 
 describe("verifyRepair", () => {
@@ -161,6 +170,10 @@ describe("verifyRepair", () => {
     expect(patched.every((s) => s.patchHash === patch.hash)).toBe(true);
     const fresh = patched.filter((s) => s.order.length === SUITE.length && s.order.join() !== SUITE.join());
     expect(fresh.length).toBeLessThanOrEqual(K_FRESH_ORDERS);
+    // The K fresh orders are the hashed-seed shuffles of seeds never used in discovery.
+    const expected = freshSeeds(theCase().discoverySeeds, K_FRESH_ORDERS).map((seed) => shuffledOrder(SUITE, seed).join());
+    const ran = new Set(patched.map((s) => s.order.join()));
+    expect(expected.filter((order) => !ran.has(order))).toEqual([]);
     // BROKEN fails alone too, so it is pre-existing, not ours.
     expect(result.checks.find((c) => c.name === "baseline")?.detail).toContain(`pre-existing, not ours: ${BROKEN}`);
   });
