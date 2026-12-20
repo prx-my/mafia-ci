@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { evaluate, type EvaluateResult, type Evaluator } from "@future-agi/omega-sdk";
 import { nightIsOpen } from "../notify/review.js";
 import { byCodeUnits } from "../strings.js";
 import type { CaseRecord, NightPaths } from "../workflow/night.js";
@@ -293,6 +294,62 @@ export interface ScoreDeps {
   readGroundTruth?: (dir: string) => GroundTruth[];
 }
 
+/** What `evaluate()`'s target returns for one case: the night's record, looked up, never re-run. */
+export interface CaseOutcome {
+  verdict: string;
+  commit: string;
+  provenPairs: ProvenPair[];
+}
+
+/** The case's outcome this night, as `scoreRecords` reads it; undefined when the case did not run. */
+function caseOutcome(gt: GroundTruth, byId: ReadonlyMap<string, CaseRecord>, unfinished: ReadonlySet<string>): CaseOutcome | undefined {
+  const record = byId.get(gt.id);
+  if (record) return { verdict: record.verdict, commit: record.commit, provenPairs: provenPairs(record) };
+  if (unfinished.has(gt.id)) return { verdict: "unfinished", commit: gt.prefix_commit ?? gt.commit, provenPairs: [] };
+  return undefined;
+}
+
+/** `scoreCase` on an evaluator's arguments, so the evaluation counts exactly what `npm run score` counts. */
+const caseScoreOf = (reference: unknown, output: unknown): CaseScore | undefined => {
+  const outcome = output as CaseOutcome | null;
+  if (!outcome) return undefined;
+  const score = scoreCase(reference as GroundTruth, outcome.verdict, outcome.commit, outcome.provenPairs);
+  return score.expected === "not scored" ? undefined : score;
+};
+
+/** Per labelled `victim`: 1 found, 0 wrong culprit or missed. Out-of-scope victims add no score. */
+const culpritFound: Evaluator = ({ reference, output }) =>
+  (caseScoreOf(reference, output)?.victims ?? [])
+    .filter((v) => v.kind === "victim")
+    .map((v) => ({ key: "culpritFound", score: v.result === "found" ? 1 : 0, comment: `${v.victim}: ${v.result}` }));
+
+/** 1 when the scored case has no false-positive pair, else 0. */
+const noFalsePositive: Evaluator = ({ reference, output }) => {
+  const score = caseScoreOf(reference, output);
+  return score ? [{ key: "noFalsePositive", score: score.falsePositive === 0 ? 1 : 0 }] : [];
+};
+
+/**
+ * The night's scoring as an Omega evaluation (omega-sdk `evaluate()`, local examples, no client):
+ * one example per ground-truth file, the target reads the case's record of the night. Leak class is
+ * not scored: the ground truth has no leak-class labels.
+ */
+export function evaluateNight(
+  night: string,
+  records: readonly CaseRecord[],
+  groundTruth: readonly GroundTruth[],
+  unfinished: ReadonlySet<string> = new Set(),
+): Promise<EvaluateResult> {
+  const byId = new Map(records.map((record) => [record.caseId, record]));
+  const truth = new Map(groundTruth.map((gt) => [gt.id, gt]));
+  return evaluate({
+    name: `score-${night}`,
+    data: groundTruth.map((gt) => ({ id: gt.id, input: gt.id, reference: gt })),
+    target: (caseId: string) => caseOutcome(truth.get(caseId) as GroundTruth, byId, unfinished) ?? null,
+    evaluators: [culpritFound, noFalsePositive],
+  });
+}
+
 function replaceFile(file: string, text: string): void {
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(`${file}.tmp`, text);
@@ -300,15 +357,15 @@ function replaceFile(file: string, text: string): void {
 }
 
 /**
- * Scores an ended night against `groundTruthDir` and writes `runs/<night>/score.{json,md}`.
- * Refuses while the night is open: the ground truth is not read before the night has ended.
+ * Scores an ended night against `groundTruthDir` and writes `runs/<night>/score.{json,md}`, and
+ * the same scoring as an Omega evaluation to `runs/<night>/eval.json`. Refuses while the night is open: the ground truth is not read before the night has ended.
  */
 export async function scoreNight(
   paths: NightPaths,
   night: string,
   groundTruthDir: string,
   deps: ScoreDeps = {},
-): Promise<{ score: NightScore; json: string; markdown: string }> {
+): Promise<{ score: NightScore; json: string; markdown: string; evaluation: EvaluateResult; evalFile: string }> {
   const isOpen = deps.isNightOpen ?? ((n: string) => nightIsOpen(paths, n));
   if (await isOpen(night)) throw new Error(`The night ${night} is still open; ${NIGHT_OPEN}.`);
   const data = loadNight(paths, night);
@@ -316,9 +373,13 @@ export async function scoreNight(
   const records = data.cases.filter((record) => finished.has(record.caseId));
   const named = new Set(data.log.filter((line) => line.event !== "review" && typeof line.caseId === "string").map((line) => line.caseId as string));
   const unfinished = new Set([...named].filter((id) => !finished.has(id)));
-  const score = scoreRecords(night, records, (deps.readGroundTruth ?? readGroundTruth)(groundTruthDir), unfinished);
+  const groundTruth = (deps.readGroundTruth ?? readGroundTruth)(groundTruthDir);
+  const score = scoreRecords(night, records, groundTruth, unfinished);
+  const evaluation = await evaluateNight(night, records, groundTruth, unfinished);
   const { json, markdown } = scorePaths(paths.runsDir, night);
+  const evalFile = join(dirname(json), "eval.json");
   replaceFile(json, `${JSON.stringify(score, null, 2)}\n`);
   replaceFile(markdown, renderScore(score));
-  return { score, json, markdown };
+  replaceFile(evalFile, `${JSON.stringify(evaluation, null, 2)}\n`);
+  return { score, json, markdown, evaluation, evalFile };
 }

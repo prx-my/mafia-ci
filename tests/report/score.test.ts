@@ -3,7 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { main } from "../../src/cli.js";
-import { UNLABELLED_HEADING, readGroundTruth, scoreNight, scoreRecords, renderScore, scoreTable, type GroundTruth } from "../../src/report/score.js";
+import {
+  UNLABELLED_HEADING,
+  evaluateNight,
+  readGroundTruth,
+  scoreNight,
+  scoreRecords,
+  renderScore,
+  scoreTable,
+  type GroundTruth,
+} from "../../src/report/score.js";
 import { appendRecord } from "../../src/store/records.js";
 import type { CaseRecord } from "../../src/workflow/night.js";
 import { caseRecordPath } from "../../src/workflow/steps.js";
@@ -276,6 +285,18 @@ describe("scoreNight", () => {
     expect(score.cases.find((c) => c.caseId === "regex")).toMatchObject({ verdict: "unfinished", falsePositive: 0 });
   });
 
+  it("writes eval.json beside score.json and score.md, which stay what scoreRecords and renderScore give", async () => {
+    endNight();
+    const { json, markdown, evaluation, evalFile } = await scoreNight(paths, NIGHT, gtDir);
+    const expected = scoreRecords(NIGHT, RECORDS, readGroundTruth(gtDir));
+    expect(readFileSync(json, "utf8")).toBe(`${JSON.stringify(expected, null, 2)}\n`);
+    expect(readFileSync(markdown, "utf8")).toBe(renderScore(expected));
+    expect(evalFile).toBe(join(paths.runsDir, NIGHT, "eval.json"));
+    const written = JSON.parse(readFileSync(evalFile, "utf8"));
+    expect(written.summary).toEqual(evaluation.summary);
+    expect(written.summary.scores.culpritFound).toMatchObject({ count: 3, mean: 1 / 3 });
+  });
+
   it("is the score command, which also adds the score to a written Gazette", async () => {
     const lines: string[] = [];
     const run = (...argv: string[]) => main([...argv, "--state", paths.stateDir, "--runs", paths.runsDir, "--benchmark", join(dir, "benchmark")], (l) => lines.push(l), {});
@@ -291,6 +312,57 @@ describe("scoreNight", () => {
     expect(gazette).toContain(
       "Score against known answers: found 1 of 3 known failing tests; missed: 1; blamed the wrong test: 1; false alarms: 2; outside what Mafia CI checks: 2",
     );
+  });
+});
+
+describe("evaluateNight", () => {
+  const savedHome = process.env.OMEGA_HOME;
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "eval-"));
+    process.env.OMEGA_HOME = join(dir, "omega-home");
+  });
+  afterEach(() => {
+    if (savedHome === undefined) delete process.env.OMEGA_HOME;
+    else process.env.OMEGA_HOME = savedHome;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** The sum of one key's scores over the run (mean × count). */
+  const total = (summary: { count: number; mean: number } | undefined) => Math.round((summary?.mean ?? 0) * (summary?.count ?? 0));
+
+  it("agrees with scoreRecords' totals on culpritFound and noFalsePositive", async () => {
+    const unfinished = new Set(["notrun"]);
+    for (const [records, finished] of [
+      [RECORDS, new Set<string>()],
+      [RECORDS.filter((r) => r.caseId !== "regex"), new Set(["regex"])],
+      [[], unfinished],
+    ] as const) {
+      const score = scoreRecords(NIGHT, records, GROUND_TRUTH, finished);
+      const { summary, results } = await evaluateNight(NIGHT, records, GROUND_TRUTH, finished);
+      expect(summary).toMatchObject({ total: GROUND_TRUTH.length, failed: 0, evaluatorErrors: {} });
+      expect(results.map((row) => row.example.input)).toEqual(GROUND_TRUTH.map((gt) => gt.id));
+      const found = summary.scores.culpritFound;
+      expect(found?.count ?? 0).toBe(score.totals.victims);
+      expect(total(found)).toBe(score.totals.found);
+      const clean = summary.scores.noFalsePositive;
+      expect(clean?.count ?? 0).toBe(score.totals.cases);
+      expect(total(clean)).toBe(score.cases.filter((c) => c.expected !== "not scored" && c.falsePositive === 0).length);
+    }
+  });
+
+  it("scores each labelled victim of the case, leaving out-of-scope victims out", async () => {
+    const { results } = await evaluateNight(NIGHT, RECORDS, GROUND_TRUTH);
+    const md = results.find((row) => row.example.input === "md");
+    expect(md?.output).toMatchObject({ verdict: "repaired", commit: "aaaaaaa1111111" });
+    expect(md?.scores).toEqual([
+      { key: "culpritFound", score: 1, comment: `${V1}: found` },
+      { key: "culpritFound", score: 0, comment: `${V2}: wrong culprit` },
+      { key: "culpritFound", score: 0, comment: `${V3}: missed` },
+      { key: "noFalsePositive", score: 1 },
+    ]);
+    expect(results.find((row) => row.example.input === "regex")?.scores).toEqual([{ key: "noFalsePositive", score: 0 }]);
+    expect(results.find((row) => row.example.input === "notrun")).toMatchObject({ output: null, scores: [] });
   });
 });
 
