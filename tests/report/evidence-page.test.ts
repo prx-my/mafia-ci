@@ -53,21 +53,19 @@ describe("renderEvidencePage", () => {
       target: MDUTILS_TARGET,
     });
     expect(html).toMatch(/^<!doctype html>/i);
-    expect(html).toContain("Narrowed 3 suspects to 1 in 2 rounds.");
-    expect(html).toContain("Culprit → Victim");
-    expect(html).toContain("test_new_header failed 5 out of 5 times in the original run of 4 tests.");
-    expect(html).toContain("monkeypatch.chdir(tmp)");
-    expect(html).toContain('href="https://github.com/prx-my/mdutils-mafia/pull/42"');
+    expect(html).toContain("It narrowed three suspects down to one.");
+    expect(html).toContain('<tr><th scope="row">Fileutils earlier, in a run of four tests</th><td class="fail"><i>✕</i>5/5 failed</td></tr>');
+    expect(html).toContain('<span class="add">+    monkeypatch.chdir(tmp)</span>');
+    expect(html).toContain('<a href="https://github.com/prx-my/mdutils-mafia/pull/42" rel="external noopener noreferrer">pull request #42</a>');
     expect(html).toContain(`href="${sonarLink(MDUTILS_TARGET, 42).replace(/&/g, "&amp;")}"`);
-    expect(html).toContain('<script src="../assets/case.js" defer></script>');
-    expect(html).toContain('<span class="bk-link l-patch">View the patch ↗</span>');
-    expect(html).toContain('<div class="bk-pr">PR #42 ↗</div>');
+    expect(html).toContain("<strong>The fix was approved by SonarQube.</strong> SonarQube approved");
+    expect(html).not.toMatch(/<script/i);
   });
 
   it("escapes test ids and diff text", () => {
     const record = { ...repaired(), victim: "tests/t.py::test_x[<a b>-1]" };
     const html = renderEvidencePage({ record, night: NIGHT, shrink: [], diff: '+ x = "<b>"' });
-    expect(html).toContain("test_x[&lt;a b&gt;-1]");
+    expect(html).toContain("x[&lt;a b&gt;-1]");
     expect(html).toContain("&quot;&lt;b&gt;&quot;");
     expect(html).not.toContain("<a b>");
   });
@@ -76,21 +74,14 @@ describe("renderEvidencePage", () => {
     const reason = "install failed (exit 1): × No solution found\n--- last 20 lines of the install log ---\n<pkg> was not found";
     const record: CaseRecord = { ...(nightRecords()[2] as CaseRecord), verdict: "skipped: won't install", reason };
     const html = renderEvidencePage({ record, night: NIGHT, shrink: [] });
-    expect(html).toContain("<p>The project couldn&#39;t be installed: &lt;pkg&gt; was not found.</p>");
-    expect(html).toContain("<pre>install failed (exit 1): × No solution found\n--- last 20 lines of the install log ---\n&lt;pkg&gt; was not found</pre>");
+    expect(html).toContain("The project couldn&#39;t be installed: &lt;pkg&gt; was not found.");
+    expect(html).not.toContain("<pkg>");
   });
 
-  it("lists the case's notes, such as a pytest plugin fallback", () => {
-    const record: CaseRecord = { ...(nightRecords()[2] as CaseRecord), notes: ["pytest plugin autoload disabled: <x>"] };
-    const html = renderEvidencePage({ record, night: NIGHT, shrink: [] });
-    expect(html).toContain('<ul class="facts"><li>pytest plugin autoload disabled: &lt;x&gt;</li></ul>');
-  });
-
-  it("says so when there is no repair, PR or gate", () => {
+  it("says so when there is no PR or gate", () => {
     const html = renderEvidencePage({ record: nightRecords()[2] as CaseRecord, night: NIGHT, shrink: [] });
-    expect(html).toContain("No fix was attempted.");
-    expect(html).toContain("not yet reviewed by SonarQube");
-    expect(html).not.toContain("Pull request #");
+    expect(html).toContain("<strong>The fix is ready for local review.</strong>");
+    expect(html).not.toContain("pull request #");
   });
 });
 
@@ -120,7 +111,8 @@ describe("writeEvidencePages", () => {
     expect(existsSync(file)).toBe(true);
     const html = readFileSync(file, "utf8");
     expect(html).toContain("monkeypatch.chdir(tmp)");
-    expect(html).toContain("Narrowed 3 suspects to 1 in 1 round.");
+    expect(html).toContain("It narrowed three suspects down to one.");
+    expect(html).toContain("<strong>A2</strong>");
   });
 
   it("links to the mdutils PR target when the caller names none", () => {
@@ -142,7 +134,7 @@ describe("writeEvidencePages", () => {
     const written = writeEvidencePages({ stateDir, runsDir }, NIGHT, { cases: [other, stale] }, [record]);
     expect(written).toEqual([join(runsDir, NIGHT, "cases", "MDUTILS.html"), join(runsDir, NIGHT, "cases", "case-02.html")]);
     // The case-02 page summarises the case alone: no enrichment from a record of another commit.
-    expect(readFileSync(written[1] as string, "utf8")).not.toContain("Verification checks");
+    expect(readFileSync(written[1] as string, "utf8")).not.toContain("Read the complete patch");
 
     expect(evidencePagePath(runsDir, NIGHT, "mdutils")).toBe(join(runsDir, NIGHT, "cases", "mdutils.html"));
     writeFileSync(join(runsDir, NIGHT, "gazette.json"), JSON.stringify({ facts: { night: NIGHT, cases: [other, stale] } }));

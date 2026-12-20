@@ -1,300 +1,196 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { NOTE_BOUNDS, fitNote, renderCasePage, type Area } from "../../src/report/case-page.js";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { breakableId, renderCasePage } from "../../src/report/case-page.js";
 import { writeEvidencePages } from "../../src/report/evidence-page.js";
-import { defaultAssetsDir } from "../../src/report/gazette-page.js";
 import { saveGazette, type GazetteCase } from "../../src/report/gazette.js";
 import type { CaseRecord } from "../../src/workflow/night.js";
+import { CC_ACCOMPLICE, CC_CULPRIT, CC_PROSE, CC_VICTIM, ccCase, writeCcNight } from "./cookiecutter-night.js";
 import { MISSING_TARGET_REASON, smokeFacts } from "./smoke-fixture.js";
 
+const ROOT = mkdtempSync(join(tmpdir(), "gazette-a2-"));
+afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
+
 const caseOf = (id: string) => smokeFacts().cases.find((c) => c.caseId === id) as GazetteCase;
-const page = (c: GazetteCase, record?: CaseRecord) =>
-  renderCasePage({ case: c, night: "2026-12-20", counts: smokeFacts().counts, ...(record ? { record } : {}) });
+const page = (c: GazetteCase, record?: CaseRecord) => renderCasePage({ case: c, night: "2026-12-20", page: 3, ...(record ? { record } : {}) });
+const marks = (html: string, landmarks: readonly string[]) => landmarks.map((mark) => html.indexOf(mark));
+const ascending = (xs: number[]) => xs.every((x, i) => x >= 0 && (i === 0 || x > (xs[i - 1] as number)));
 
-const OPEN = '<script type="application/json" id="mc-data">';
-interface Data {
-  name: string;
-  label: string;
-  proven: boolean;
-  wall: boolean;
-  culprits: { short: string; full: string }[];
-  victim: { short: string; full: string } | null;
-  clues: string[];
-  rows: { label: string; result: string; names: string[]; full: string[]; victimAt: number }[];
-  steps: { row: number; label: string; say: string }[];
-  reasons: string[];
-  raw: string[];
-  areas: Record<string, Area[]>;
-}
-/** The page's data block, parsed. */
-function dataOf(html: string): Data {
-  const start = html.indexOf(OPEN);
-  expect(start).toBeGreaterThan(0);
-  const body = html.slice(start + OPEN.length, html.indexOf("</script>", start));
-  return JSON.parse(body) as Data;
-}
-/** The stage markup (#mc014 … its status bar). */
-const stageOf = (html: string) => html.slice(html.indexOf('<div id="mc014"'), html.indexOf('<div class="linear"'));
-/** The JS-off record, with every <details>…</details> block removed. */
-function linearOutsideDetails(html: string): string {
-  const linear = html.slice(html.indexOf('<div class="linear"'), html.indexOf(OPEN));
-  let out = "";
-  let at = 0;
-  for (;;) {
-    const open = linear.indexOf("<details", at);
-    if (open < 0) return out + linear.slice(at);
-    out += linear.slice(at, open);
-    const close = linear.indexOf("</details>", open);
-    at = close < 0 ? linear.length : close + "</details>".length;
-  }
-}
+describe("page A2: the cookiecutter case", () => {
+  const offline = readFileSync(join(writeCcNight(join(ROOT, "offline")), "cases", "cookiecutter.html"), "utf8");
+  const prose = readFileSync(join(writeCcNight(join(ROOT, "prose"), CC_PROSE), "cases", "cookiecutter.html"), "utf8");
 
-describe("the ported case stage", () => {
-  it("is the prototype's stage: plates, status bar with the logo, hints and sound, modal sheet and shared assets", () => {
-    const html = page(caseOf("mdutils"));
-    expect(html.startsWith("<!doctype html>")).toBe(true);
-    expect(html.match(/<h1[ >]/g)).toHaveLength(1);
-    const stage = stageOf(html);
-    for (const part of ['class="mcview"', 'class="scene"', 'class="points"', 'class="under"', 'class="overlay" hidden', 'class="vfx"', 'class="rain"', 'class="status"']) {
-      expect(stage).toContain(part);
-    }
-    expect(stage).toContain('<img alt="Mafia CI" src="../assets/title.webp">');
-    expect(stage).toContain('data-do="audio" aria-pressed="false"');
-    expect(stage).toContain('role="dialog" aria-modal="true"');
-    expect(html).toContain('<link rel="stylesheet" href="../assets/case.css">');
-    expect(html).toContain('<script src="../assets/case.js" defer></script>');
-    expect(html).not.toContain("<style");
-    expect(html.match(/<script/g)).toHaveLength(2);
-  });
-
-  it("mdutils: culprit, victim and the recorded rows in the data block; names on the wall; thread; the 98-test order", () => {
-    const html = page(caseOf("mdutils"));
-    const data = dataOf(html);
-    expect(data.proven).toBe(true);
-    expect(data.culprits).toEqual([{ short: "test_create_file", full: "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file" }]);
-    expect(data.victim).toEqual({ short: "test_create_md_file", full: "tests/test_mdutils.py::TestMdUtils::test_create_md_file" });
-    expect(data.clues).toEqual(["victim", "suspect", "order"]);
-    expect(data.steps.map((s) => s.label)).toEqual(["On its own", "Original run of 98 tests", "Right after the test that breaks it", "Check: failing test first"]);
-    expect(data.steps.map((s) => data.rows[s.row]?.result)).toEqual(["Passed 5 of 5", "Failed 5 of 5", "Failed 1 of 1", "Passed 1 of 1"]);
-    expect(data.steps.map((s) => s.say)).toEqual([
-      "test_create_md_file passed 5 out of 5 times on its own.",
-      "test_create_md_file failed 5 out of 5 times in the original run of 98 tests.",
-      "test_create_md_file failed 1 out of 1 time right after test_create_file.",
-      "test_create_md_file passed 1 out of 1 time when it ran before test_create_file.",
-    ]);
-    const original = data.rows[data.steps[1]?.row as number];
-    expect(original?.full).toHaveLength(98);
-    expect(original?.victimAt).toBe(97);
-
-    const stage = stageOf(html);
-    expect(stage).toContain("<span>test_<wbr>create_<wbr>file</span><i aria-hidden=\"true\">✓</i></b>");
-    expect(stage).toContain('<span>test_<wbr>create_<wbr>md_<wbr>file</span><i class="x" aria-hidden="true">×</i></b>');
-    // The evidence notes: the proving order's length in the centre, its plain result on the slip.
-    expect(stage).toMatch(/<b class="note n-centre" style="[^"]*"><span>2 tests<\/span><\/b>/);
-    expect(stage).toMatch(/<b class="note n-result" style="[^"]*"><span>failed every time<\/span><\/b>/);
-    const wallNotes = stage.slice(stage.indexOf('<div class="type wall"'), stage.indexOf('<div class="type book"'));
-    expect(wallNotes).not.toMatch(/Culprit|Victim|Failed 1 of 1/);
-    expect(stage).toContain('<p class="explain" data-view="office">Some tests only fail when another test runs before them');
-    expect(stage).toContain('<svg class="web" hidden');
-    expect(stage).toContain('<div class="bk-parties"><span>Culprit</span><span>test_create_file</span><span>Victim</span><span>test_create_md_file</span></div>');
-    expect(stage).toContain('<b class="circled">Failed 1 of 1</b>');
-    expect(stage).toContain('<div class="bk-stamp ok">Fixed, awaiting review</div>');
-    expect(stage).toContain('<div class="bk-say">test_create_md_file fails only when test_create_file runs before test_create_md_file.</div>');
-    expect(stage).not.toContain("IN REVIEW");
-    // No patch, no Sonar link and no PR on the smoke night: the file shows none of them.
-    expect(stage).not.toContain("View patch");
-    expect(stage).not.toContain("bk-pr");
-
-    expect(html).toContain("<summary>Show all 98 tests</summary>");
-    expect(linearOutsideDetails(html)).not.toContain("test_bulk_");
-  });
-
-  it("pyro5: rejected, with the seed 9 reason", () => {
-    const html = page(caseOf("pyro5"));
-    const data = dataOf(html);
-    expect(data.label).toBe("Fix rejected");
-    expect(data.reasons).toEqual(["The fix made testGetInterface fail when the tests ran in a new random order (seed 9)."]);
-    expect(data.raw).toEqual(["fresh-orders: seed 9: tests/test_socketutil.py::TestSocketutil::testGetInterface failed"]);
-    expect(stageOf(html)).toContain('<div class="bk-stamp fail">Fix rejected</div>');
-  });
-
-  it("bottle-neck: inconclusive, the same stage without culprit, clues or thread", () => {
-    const html = page(caseOf("bottle-neck-ebc670a"));
-    const data = dataOf(html);
-    expect(data.proven).toBe(false);
-    expect(data.culprits).toEqual([]);
-    expect(data.victim).toBeNull();
-    expect(data.clues).toEqual([]);
-    expect(data.wall).toBe(true);
-    const keys = (view: string) => (data.areas[view] ?? []).map((a) => a[0]);
-    expect(keys("wall")).not.toContain("suspect");
-    expect(keys("wall")).not.toContain("solve");
-    expect(keys("desk")).not.toContain("suspect");
-    const labels = [...Object.values(data.areas).flat().map((a) => a[1]), ...data.rows.map((r) => r.label), ...data.steps.map((s) => `${s.label} ${s.say}`)];
-    for (const label of labels) expect(label).not.toMatch(/culprit|victim/i);
-    const stage = stageOf(html);
-    expect(stage).not.toMatch(/culprit/i);
-    expect(stage).not.toContain('class="web"');
-    expect(stage).not.toContain("✓");
-    // No test is proven, so the wall's notes stay blank (no caption notes).
-    expect(stage).not.toContain('class="type wall"');
-    expect(data.steps.map((s) => s.label)).toEqual([
-      "Round 1 · On its own",
-      "Round 1 · What we ran",
-      "Round 1 · What we ran",
-      "Round 1 · Check: order reversed",
-      "Round 2 · On its own",
-    ]);
-  });
-
-  it("beam: failed, the short reason in the file and the full traceback only inside a disclosure", () => {
-    const html = page(caseOf("beam"));
-    const data = dataOf(html);
-    expect(data.reasons).toEqual(['The tests couldn\'t start: the Python package "google" isn\'t installed.']);
-    expect(data.raw[0]).toContain("conftest.py:26: in <module>");
-    expect(data.wall).toBe(false);
-    expect(data.steps).toEqual([]);
-    expect(data.areas.wall).toBeUndefined();
-    const stage = stageOf(html);
-    expect(stage).not.toContain("wall.webp");
-    expect(stage).toContain('<div class="bk-foot">The tests couldn&#39;t start: the Python package &quot;google&quot; isn&#39;t installed.</div>');
-    expect(stage).not.toContain("conftest");
-    const visible = linearOutsideDetails(html);
-    expect(visible).toContain("The tests couldn&#39;t start: the Python package &quot;google&quot; isn&#39;t installed.");
-    expect(visible).not.toContain("ModuleNotFoundError");
-    expect(html).toContain("conftest.py:26: in &lt;module&gt;");
-  });
-
-  it("regex4ocr: no victim, a finding, no wall and no replay", () => {
-    const data = dataOf(page(caseOf("regex4ocr")));
-    expect(data.label).toBe("No failing test found");
-    expect(data.wall).toBe(false);
-    expect(data.steps).toEqual([]);
-    expect(Object.keys(data.areas).sort((a, b) => a.localeCompare(b))).toEqual(["desk", "office"]);
-  });
-
-  it("offers only hotspots with real data: no crew call, crash drill or review simulation", () => {
-    for (const c of smokeFacts().cases) {
-      const data = dataOf(page(c));
-      const labels = Object.values(data.areas).flat().map((a) => a[1]);
-      expect(labels).not.toContain("Call the crew");
-      expect(labels).not.toContain("Recovery drill");
-      expect(labels).not.toContain("Morning handover");
-    }
-    const script = readFileSync(join(defaultAssetsDir(), "case.js"), "utf8");
-    for (const gone of ["openai", "setWidgetState", "drill", "Simulate approval", "Call the crew", "Power lost"]) expect(script).not.toContain(gone);
-  });
-
-  it("puts each wall pin on its note's thumbtack, clear of the note text, on a 720px plate", () => {
-    const width = 720;
-    const height = (width * 941) / 1672;
-    const radius = 7.5;
-    const bounds = Object.values(NOTE_BOUNDS).map(([x, y, w, h]) => [(x / 100) * width, (y / 100) * height, (w / 100) * width, (h / 100) * height] as const);
-    for (const id of ["mdutils", "pyro5", "bottle-neck-ebc670a"]) {
-      const wall = dataOf(page(caseOf(id))).areas.wall ?? [];
-      expect(wall.length).toBeGreaterThan(3);
-      for (const [key, , x, y, w, h, , px, py] of wall) {
-        const cx = ((x + (w * (px ?? 50)) / 100) / 100) * width;
-        const cy = ((y + (h * (py ?? 50)) / 100) / 100) * height;
-        for (const [bx, by, bw, bh] of bounds) {
-          const nx = Math.max(bx, Math.min(cx, bx + bw));
-          const ny = Math.max(by, Math.min(cy, by + bh));
-          expect(Math.hypot(cx - nx, cy - ny), `${id}: ${key}`).toBeGreaterThan(radius);
-        }
-      }
+  it("follows the mockup's order, from the folio to the footnotes", () => {
+    for (const html of [offline, prose]) {
+      expect(
+        ascending(
+          marks(html, [
+            '<div class="folio">',
+            '<div class="case-title">',
+            '<p class="continued">',
+            "<h3>Who did it",
+            "<h3>Who got hurt",
+            '<h3 id="detective">The Detective’s case</h3>',
+            "<table",
+            'src="../assets/wall.webp"',
+            '<h3 id="judge">The Judge’s ruling</h3>',
+            '<h3 id="doctor">The Doctor’s save</h3>',
+            '<pre class="clip"',
+            "<summary>Read the complete patch</summary>",
+            '<section class="names"',
+          ]),
+        ),
+      ).toBe(true);
+      expect(html).toContain(
+        '<div class="folio"><span><a href="../index.html"><time datetime="2026-12-20">Sunday, 20 December 2026</time></a></span><span class="smallplate">The Night Shift Gazette</span><span><b style="font-weight:400">Mafia CI Edition &nbsp; </b><strong>A2</strong></span></div>',
+      );
+      expect(html).toContain(
+        '<p class="continued"><a href="../index.html"><em>Continued from Page A1.</em></a> <strong>The fix is ready for local review.</strong> No SonarQube gate applies here, and no pull request was sent upstream.</p>',
+      );
+      expect(html).not.toContain("FRONT PAGE");
     }
   });
 
-  it("sizes the names to fit their notes on a 720px plate", () => {
-    expect(fitNote("test_create_file", NOTE_BOUNDS.left, 2)).toBeGreaterThanOrEqual(1);
-    expect(fitNote("test_create_md_file", NOTE_BOUNDS.right, 2)).toBeGreaterThanOrEqual(1);
-    expect(fitNote("test_a_rather_long_parametrised_name[case-with-many-parts-1]", NOTE_BOUNDS.left, 2)).toBeUndefined();
+  it("names who did it and who got hurt in plain words, footnoted to their full ids", () => {
+    expect(offline).toContain('<section><h3>Who did it <sup><a href="#note-1">1</a></sup></h3>\n<span class="alias">The subdirectories test</span>');
+    expect(offline).toContain("<p>Its fixture left cookiecutter-pytest-plugin in a configuration directory shared for the whole test session.</p>");
+    expect(offline).toContain('<section><h3>Who got hurt <sup><a href="#note-2">2</a></sup></h3>\n<span class="alias">The existing cookiecutter test</span>');
+    expect(offline).toContain(`<dt id="note-1">1. Subdirectories</dt><dd><code>${breakableId(CC_CULPRIT)}</code></dd>`);
+    expect(offline).toContain(`<dt id="note-2">2. Existing cookiecutter</dt><dd><code>${breakableId(CC_VICTIM)}</code></dd>`);
+    expect(breakableId(CC_VICTIM)).toBe(
+      "tests/<wbr>repository/<wbr>test_<wbr>determine_<wbr>repo_<wbr>dir_<wbr>finds_<wbr>existing_<wbr>cookiecutter.py::<wbr>test_<wbr>should_<wbr>find_<wbr>existing_<wbr>cookiecutter",
+    );
+    expect(offline).toContain(
+      'Full test names from <a href="https://github.com/cookiecutter/cookiecutter/tree/c88fbe921c97c58b65f1883ba90a0ab53cc91b34" rel="external noopener noreferrer">Cookiecutter at c88fbe9</a>',
+    );
+    expect(offline).toContain(`<p>Another test, <code>${CC_ACCOMPLICE.split("::")[1]}</code>, also triggered the failure. <a href="../gazette.json">See the run data.</a></p>`);
   });
 
-  it("turns a missing PR target into one sentence, the raw text only in Technical details", () => {
-    const html = page(caseOf("mdutils"), { reason: MISSING_TARGET_REASON } as unknown as CaseRecord);
-    const data = dataOf(html);
-    expect(data.reasons).toContain("No pull request: the target repo prx-my/mdutils-mafia doesn't exist.");
-    expect(data.raw).toContain(MISSING_TARGET_REASON);
-    expect(linearOutsideDetails(html)).not.toContain("GraphQL");
-    expect(stageOf(html)).not.toContain("GraphQL");
+  it("shows the Detective's case as a results table in plain words, with the run after the fix", () => {
+    expect(offline).toContain('<p class="role">The Detective reran the tests in different orders until one order always failed.</p>');
+    expect(offline).toContain('<tr><th scope="row">Existing cookiecutter alone</th><td><i>✓</i>5/5 passed</td></tr>');
+    expect(offline).toContain('<tr><th scope="row">Subdirectories earlier, in a run of four tests</th><td class="fail"><i>✕</i>5/5 failed</td></tr>');
+    expect(offline).toContain('<tr><th scope="row">Subdirectories first</th><td class="fail"><i>✕</i>5/5 failed</td></tr>');
+    expect(offline).toContain('<tr><th scope="row">Existing cookiecutter first</th><td><i>✓</i>1/1 passed</td></tr>');
+    expect(offline).toContain('<tr><th scope="row"><em>After the fix</em> · Subdirectories first</th><td><i>✓</i>5/5 passed</td></tr>');
+    expect(offline).toContain("<p>Reversing the order let both tests pass. After the fix, both passed in the original order too.</p>");
   });
 
-  it("keeps a JS-off record with the replay as chips", () => {
-    const html = page(caseOf("mdutils"));
-    expect(html).toContain('<div class="linear" id="facts">');
-    expect(html).toContain('<li class="victim">test_create_md_file</li>');
-    expect(html).toContain('<li class="more">… 94 more</li>');
-    expect(html).toContain('<p class="result fail">Failed 5 of 5</p>');
+  it("gives the Judge's ruling: 8 of 8 passed, and every check in a disclosure", () => {
+    expect(offline).toContain("<h4>8 of 8 passed</h4>");
+    expect(offline).toContain("<p>All 10 fresh random orders finished without new failures.</p>");
+    expect(offline).toContain("<details><summary>See all 8 local checks</summary><ol><li>✓ Fix doesn&#39;t skip or weaken any test <i>(clean)</i></li>");
+    expect(offline).toContain("<li>✓ Gone after it <i>(0/5 failed after the patch)</i></li>");
   });
 
-  it("uses only relative local art and no remote resource", () => {
-    for (const c of smokeFacts().cases) {
-      const html = page(c);
-      const sources = [...html.matchAll(/\ssrc="([^"]*)"/g)].map((m) => m[1] as string);
-      expect(sources.length).toBeGreaterThan(2);
-      for (const src of sources) {
-        expect(src).not.toContain("http");
-        expect(src.startsWith("../assets/")).toBe(true);
-      }
-      expect(html).not.toMatch(/@import|url\(|@font-face|fetch\(/i);
+  it("prints the Doctor's save: the size, the change, the clipping and the complete patch", () => {
+    expect(offline).toContain("<p>Tirion changed one file (+11 lines, −3). The change cleans up after the test.</p>");
+    expect(prose).toContain("<p>Tirion changed one file (+11 lines, −3). The fixture now removes only the directories it created.</p>");
+    for (const html of [offline, prose]) {
+      expect(html).toContain('<span class="del">-    if not os.path.exists(cloned_template_path):</span><span class="add">+    created_template_path = not os.path.exists(cloned_template_path)</span>');
+      expect(html).toContain('<span class="add">+        shutil.rmtree(cloned_template_path, ignore_errors=True)</span>');
     }
   });
 
-  it("escapes hostile ids and reasons, in the markup and in the data block", () => {
-    const evil = `</script><img src=x onerror="alert(1)">'"&`;
-    const html = page({ ...caseOf("pyro5"), caseId: evil, repo: "javascript:alert(1)", reasons: [`boom ${evil}`], victim: `t.py::${evil}` });
-    const start = html.indexOf(OPEN) + OPEN.length;
-    const block = html.slice(start, html.indexOf("</script>", start));
-    expect(block).not.toMatch(/[<>]/);
-    const data = dataOf(html);
-    expect(data.name).toBe(evil);
-    expect(data.raw).toEqual([`boom ${evil}`]);
-    expect(html.match(/<\/script>/g)).toHaveLength(2);
-    expect(html).not.toContain("<img src=x");
-    expect(html).not.toMatch(/href="javascript/i);
-    // No tag gains an onerror attribute (escaped text inside a quoted attribute value is inert).
-    for (const tag of html.match(/<[a-z][^>]*>/g) ?? []) expect(tag.replace(/"[^"]*"/g, '""')).not.toMatch(/\sonerror=/);
+  it("uses the model's headline and deck when the case prose passed its checks", () => {
+    expect(offline).toContain("<h2>Cookiecutter: one test was breaking another</h2>\n<p class=\"deck\">16 runs proved which test broke which. The fix is ready for local review.</p>");
+    expect(prose).toContain('<h2>A stray folder trips up Cookiecutter</h2>\n<p class="deck">Two tests tried to create the same directory. A cleanup fix passed all 8 local checks.</p>');
   });
 });
 
-describe("writing a page per case", () => {
+describe("page A2+: other cases", () => {
+  it("says the Doctor couldn't save a rejected fix, and why", () => {
+    const html = page({ ...ccCase(join(ROOT, "rejected")), verdict: "repair-rejected:fresh-orders", reasons: ["fresh-orders: seed 9: tests/x.py::t failed"] });
+    expect(html).toContain('<h3 id="doctor">The Doctor couldn’t save it</h3>');
+    expect(html).toContain("<strong>The fix was rejected.</strong>");
+    expect(html).toContain("<strong>A3</strong>");
+  });
+
+  it("says no fix was attempted for a proven case without one", () => {
+    const c: GazetteCase = { ...ccCase(join(ROOT, "nofix")), verdict: "proven", attempts: 0 };
+    delete c.fix;
+    delete c.checks;
+    delete c.checkList;
+    const html = page(c);
+    expect(html).toContain("<p>No fix was attempted.</p>");
+    expect(html).toContain("<strong>The cause is proven; no fix yet.</strong>");
+    expect(html).not.toContain("The Judge’s ruling");
+  });
+
+  it("gives a skipped case a short page: folio, verdict, reasons and footnotes", () => {
+    const record = { caseId: "mdutils-clean", reason: MISSING_TARGET_REASON } as CaseRecord;
+    const html = page({ ...caseOf("ecs-crd-cli-d90757d") }, record);
+    expect(html).toContain("<h2>Ecs-crd-cli-d90757d: skipped: only one test</h2>");
+    expect(html).toContain('<p class="deck">The project has only one test, so there&#39;s no order to change.</p>');
+    expect(html).toContain('src="../assets/file.webp"');
+    expect(html).not.toContain("Who did it");
+    expect(html).not.toContain("<table");
+    const beam = page(caseOf("beam"));
+    expect(beam).toContain("<strong>The run on Beam stopped early.</strong>");
+    expect(beam).toContain("isn&#39;t installed.");
+    expect(beam).not.toContain("conftest.py:26");
+  });
+
+  it("escapes hostile ids, explanations, diffs and URLs", () => {
+    const evil = `<img src=x onerror="alert(1)">'"`;
+    const c: GazetteCase = {
+      ...ccCase(join(ROOT, "evil")),
+      caseId: evil,
+      repo: "javascript:alert(1)",
+      victim: `tests/${evil}.py::t`,
+      leakExplanation: evil,
+      fix: { files: 1, additions: 1, deletions: 0, excerpt: `+${evil}` },
+      pr: { number: 7, url: "javascript:alert(1)" },
+    };
+    const html = renderCasePage({ case: c, night: "2026-12-20", diff: `+${evil}`, sonarUrl: "javascript:alert(2)" });
+    expect(html).not.toContain("<img src=x");
+    expect(html).not.toMatch(/href="javascript/i);
+    for (const tag of html.match(/<[a-z][^>]*>/g) ?? []) expect(tag.replace(/"[^"]*"/g, '""')).not.toMatch(/\sonerror=/);
+    expect(html).toContain("&lt;img src=x");
+  });
+
+  it("loads nothing from the network and links out only to GitHub, the PR and SonarQube", () => {
+    const c: GazetteCase = { ...ccCase(join(ROOT, "links")), pr: { number: 9, url: "https://github.com/prx-my/cookiecutter-mafia/pull/9" }, gate: "OK" };
+    const html = renderCasePage({ case: c, night: "2026-12-20", sonarUrl: "https://sonarcloud.io/summary/new_code?id=x&pullRequest=9", runData: true });
+    expect(html).not.toMatch(/<script|@import|<link/i);
+    for (const [, url] of html.matchAll(/url\("?([^")]*)"?\)/g)) expect(url).toMatch(/^(\.\.\/assets\/fonts\/[\w-]+\.woff2|data:image\/svg\+xml,|#crease)/);
+    for (const [, src] of html.matchAll(/\ssrc="([^"]*)"/g)) expect(src).toMatch(/^\.\.\/assets\/[\w-]+\.webp$/);
+    const hrefs = [...html.matchAll(/\shref="([^"]*)"/g)].map((m) => m[1] as string);
+    for (const href of hrefs) expect(href).toMatch(/^(\.\.\/index\.html|\.\.\/gazette\.json|#note-\d+|https:\/\/github\.com\/|https:\/\/sonarcloud\.io\/)/);
+    expect(html).toContain("SonarQube approved");
+  });
+});
+
+describe("writeEvidencePages", () => {
   let dir: string;
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "case-page-"));
+    dir = mkdtempSync(join(tmpdir(), "case-pages-"));
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("writes all 13 pages and the shared stage once, and the front page links every row to an existing page", () => {
+  it("writes one numbered page per case, and the front page jumps to each", () => {
     const facts = smokeFacts();
-    const runsDir = join(dir, "runs");
-    const paths = { stateDir: join(dir, "state"), runsDir };
-    const written = writeEvidencePages(paths, facts.night, facts, []);
-    expect(written).toHaveLength(13);
-    expect(readdirSync(join(runsDir, facts.night, "cases"))).toHaveLength(13);
-    expect(existsSync(join(runsDir, facts.night, "cases", "beam.html"))).toBe(true);
+    const paths = { stateDir: join(dir, "state"), runsDir: join(dir, "runs") };
+    const files = writeEvidencePages(paths, facts.night, facts, []);
+    expect(files).toHaveLength(13);
+    saveGazette(paths.runsDir, { facts });
+    const night = join(paths.runsDir, facts.night);
+    expect(readdirSync(join(night, "cases"))).toHaveLength(13);
+    facts.cases.forEach((c, i) => {
+      const html = readFileSync(files[i] as string, "utf8");
+      expect(html).toContain(`<strong>A${i + 2}</strong>`);
+      expect(readFileSync(join(night, "index.html"), "utf8")).toContain(`class="jump">Continued on Page A${i + 2}</a>`);
+      expect(c.caseId.length).toBeGreaterThan(0);
+    });
+  });
 
-    const assets = join(runsDir, facts.night, "assets");
-    for (const name of ["case.css", "case.js"]) {
-      expect(readFileSync(join(assets, name))).toEqual(readFileSync(join(defaultAssetsDir(), name)));
-      utimesSync(join(assets, name), new Date(2020, 0, 1), new Date(2020, 0, 1));
-    }
-    expect(existsSync(join(assets, "title.webp"))).toBe(true);
-    expect(existsSync(join(assets, "cat-avatar.png"))).toBe(false);
-    for (const file of written) expect(statSync(file).size).toBeLessThan(40_000);
-
-    writeEvidencePages(paths, facts.night, facts, []);
-    saveGazette(runsDir, { facts });
-    for (const name of ["case.css", "case.js"]) expect(statSync(join(assets, name)).mtime.getFullYear()).toBe(2020);
-
-    const index = readFileSync(join(runsDir, facts.night, "index.html"), "utf8");
-    const rows = [...index.matchAll(/class="entry" href="([^"]+)"/g)].map((m) => m[1] as string);
-    expect(rows).toHaveLength(13);
-    for (const href of rows) {
-      expect(href.startsWith("cases/")).toBe(true);
-      expect(existsSync(join(runsDir, facts.night, href))).toBe(true);
-    }
+  it("gives the pages the prose saveGazette writes after them", () => {
+    const night = writeCcNight(join(dir, "late"));
+    expect(readFileSync(join(night, "cases", "cookiecutter.html"), "utf8")).toContain("<h2>Cookiecutter: one test was breaking another</h2>");
+    // The publish order: pages first (no prose saved yet), then gazette.json with the new prose.
+    const facts = JSON.parse(readFileSync(join(night, "gazette.json"), "utf8")).facts;
+    saveGazette(join(dir, "late", "runs"), { facts, prose: CC_PROSE });
+    expect(readFileSync(join(night, "cases", "cookiecutter.html"), "utf8")).toContain("<h2>A stray folder trips up Cookiecutter</h2>");
   });
 });

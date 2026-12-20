@@ -6,7 +6,9 @@ import {
   AWAITING_REVIEW,
   awaitsReview,
   buildGazette,
+  caseProseOf,
   reviewedCases,
+  checkCaseProse,
   checkProse,
   latestNight,
   loadNight,
@@ -14,6 +16,8 @@ import {
   renderGazette,
   unknownNumbers,
   writeProse,
+  type CaseProse,
+  type GazetteCase,
   type NightData,
 } from "../../src/report/gazette.js";
 import { appendRecord } from "../../src/store/records.js";
@@ -226,6 +230,38 @@ describe("writeProse", () => {
     const result = await writeProse(buildGazette(night()), { provider });
     expect(result.prose).toBeUndefined();
     expect(result.note).toMatch(/9000/);
+  });
+
+  const story = (caseId: string, extra: Partial<CaseProse> = {}): CaseProse => ({
+    caseId,
+    headline: "A changed folder trips up a test",
+    deck: "One test moved the working folder. The next one could not find its file.",
+    story: ["Run alone, the test passed 5 times.", "Run right after the file test, it failed."],
+    fix: "Tirion made the first test move back.",
+    ...extra,
+  });
+
+  it("asks for the case prose in the same call, and drops a case's prose with a wrong number or an insider word, for that case only", async () => {
+    const cases = [story("mdutils"), story("odrepo", { deck: "It failed 77 times." }), story("localonly", { story: ["The culprit ran first.", "Then it failed."] }), story("ghost")];
+    const { provider, requests } = mockModel(() => ({ content: JSON.stringify({ ...prose, cases }) }));
+    const result = await writeProse(buildGazette(night()), { provider });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.text).toContain("newspaper words for each case");
+    expect(result.prose?.headline).toBe(prose.headline);
+    expect(result.prose?.cases).toEqual([story("mdutils")]);
+  });
+
+  it("checks one case's prose against that case's facts only", () => {
+    const facts = buildGazette(night());
+    const mdutils = facts.cases.find((c) => c.caseId === "mdutils") as GazetteCase;
+    expect(checkCaseProse(story("mdutils"), mdutils)).toBeUndefined();
+    // 412 is in the night's facts but not in the case.
+    expect(checkCaseProse(story("mdutils", { deck: "After 412 runs, the answer." }), mdutils)).toMatch(/412/);
+    expect(checkCaseProse(story("mdutils", { fix: "SonarQube liked it." }), mdutils)).toMatch(/insider/);
+    expect(checkCaseProse(story("mdutils", { story: ["Only one paragraph."] }), mdutils)).toMatch(/paragraphs/);
+    expect(caseProseOf({ ...prose, cases: [story("mdutils")] }, mdutils)).toEqual(story("mdutils"));
+    expect(caseProseOf({ ...prose, cases: [story("mdutils", { headline: "The victim was 9" })] }, mdutils)).toBeUndefined();
+    expect(caseProseOf(prose, mdutils)).toBeUndefined();
   });
 });
 

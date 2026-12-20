@@ -1,12 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { MDUTILS_TARGET, type PrTarget } from "../judge/github.js";
 import type { ExperimentResult, ExperimentSpec } from "../store/experiments.js";
 import { readRecords } from "../store/records.js";
 import type { CaseRecord, NightPaths } from "../workflow/night.js";
 import { renderCasePage } from "./case-page.js";
 import { caseFileMap, caseFileNames, copyNightAssets } from "./gazette-page.js";
-import { caseFromRecord, readSavedGazette, type GazetteCase, type GazetteCounts, type GazetteFacts } from "./gazette.js";
+import { caseFromRecord, readSavedGazette, type GazetteCase, type GazetteCounts, type GazetteFacts, type GazetteProse } from "./gazette.js";
 
 /** One recorded experiment, as `state/experiments.jsonl` holds it. */
 export interface ExperimentFact {
@@ -27,6 +27,12 @@ export interface EvidencePageInput {
   diff?: string;
   /** The gate repo, for the SonarQube link. */
   target?: PrTarget;
+  /** The page number: 2 (A2) for the night's first case. */
+  page?: number;
+  /** The night's prose; the case page uses the case's part when it passed its checks. */
+  prose?: GazetteProse;
+  /** Link the night's gazette.json as the run data. */
+  runData?: boolean;
 }
 
 const SONAR_URL = "https://sonarcloud.io";
@@ -76,7 +82,7 @@ export function suspectShrink(record: CaseRecord, experiments: readonly Experime
   return sizes;
 }
 
-/** The illustrated case page of one case (see case-page.ts); the record adds optional enrichments. */
+/** The newspaper page of one case (see case-page.ts); the record adds optional enrichments. */
 export function renderEvidencePage(input: EvidencePageInput): string {
   const c = input.case ?? (input.record ? caseFromRecord(input.record) : undefined);
   if (!c) throw new Error("renderEvidencePage needs a case or a record");
@@ -88,7 +94,40 @@ export function renderEvidencePage(input: EvidencePageInput): string {
     shrink: input.shrink,
     ...(input.diff === undefined ? {} : { diff: input.diff }),
     ...(input.target && c.pr ? { sonarUrl: sonarLink(input.target, c.pr.number) } : {}),
+    ...(input.page ? { page: input.page } : {}),
+    ...(input.prose ? { prose: input.prose } : {}),
+    ...(input.runData ? { runData: true } : {}),
   });
+}
+
+/**
+ * What each case page written in this process was rendered from, by file. `saveGazette` writes the
+ * prose after the pages; it re-renders them from here so they carry the same prose as page A1.
+ */
+const rendered = new Map<string, EvidencePageInput>();
+
+function writePage(file: string, input: EvidencePageInput): void {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(`${file}.tmp`, renderEvidencePage(input));
+  renameSync(`${file}.tmp`, file);
+}
+
+/**
+ * Re-renders the night's case pages written in this process with `prose`, where it changes their
+ * words; returns the pages rewritten. Pages written by another process are left as they are.
+ */
+export function refreshCasePages(nightDir: string, prose: GazetteProse | undefined): string[] {
+  const done: string[] = [];
+  for (const [file, input] of rendered) {
+    if (dirname(dirname(file)) !== resolve(nightDir) || JSON.stringify(input.prose) === JSON.stringify(prose) || !existsSync(file)) continue;
+    const next: EvidencePageInput = { ...input };
+    delete next.prose;
+    if (prose) next.prose = prose;
+    rendered.set(file, next);
+    writePage(file, next);
+    done.push(file);
+  }
+  return done;
 }
 
 /** The patch of the judged attempt (the last one with a patch hash), if its file is still there. */
@@ -109,8 +148,9 @@ function matchingRecord(c: GazetteCase, records: readonly CaseRecord[]): CaseRec
 
 /**
  * Writes `runs/<night>/cases/<file>` for EVERY case of the facts (log-only cases too), named by the
- * Gazette's safe-id map, and the night's shared `assets/` (case.css, case.js, plates); a matching
- * record adds its shrink, patch, checks and notes. Returns the page paths.
+ * Gazette's safe-id map and numbered A2, A3, … in the night's order, and the night's shared
+ * `assets/` (art and fonts); a matching record adds its shrink, patch and setup reason. The prose
+ * defaults to the one saved in gazette.json. Returns the page paths.
  */
 export function writeEvidencePages(
   paths: NightPaths,
@@ -118,16 +158,17 @@ export function writeEvidencePages(
   facts: Pick<GazetteFacts, "cases"> & { counts?: Partial<GazetteCounts> },
   records: readonly CaseRecord[] = [],
   targets: Readonly<Record<string, PrTarget>> = DEFAULT_TARGETS,
+  prose: GazetteProse | undefined = savedProse(paths.runsDir, night),
 ): string[] {
   const experiments = readRecords(join(paths.stateDir, "experiments.jsonl")) as ExperimentFact[];
   const names = caseFileNames(facts.cases.map((c) => c.caseId));
-  // The stage's shared CSS, JS and plates, once per night (unchanged files are not rewritten).
+  // The shared art and fonts, once per night (unchanged files are not rewritten).
   if (facts.cases.length) copyNightAssets(join(paths.runsDir, night));
   return facts.cases.map((c, i) => {
     const file = join(paths.runsDir, night, "cases", names[i] as string);
     const record = matchingRecord(c, records);
     const diff = record ? judgedDiff(record) : undefined;
-    const html = renderEvidencePage({
+    const input: EvidencePageInput = {
       case: c,
       night,
       ...(facts.counts ? { counts: facts.counts } : {}),
@@ -135,10 +176,20 @@ export function writeEvidencePages(
       shrink: record ? suspectShrink(record, experiments) : [],
       ...(diff === undefined ? {} : { diff }),
       ...(targets[c.caseId] ? { target: targets[c.caseId] } : {}),
-    });
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(`${file}.tmp`, html);
-    renameSync(`${file}.tmp`, file);
+      page: i + 2,
+      ...(prose ? { prose } : {}),
+      runData: true,
+    };
+    writePage(file, input);
+    rendered.set(resolve(file), input);
     return file;
   });
+}
+
+function savedProse(runsDir: string, night: string): GazetteProse | undefined {
+  try {
+    return readSavedGazette(runsDir, night)?.prose;
+  } catch {
+    return undefined;
+  }
 }

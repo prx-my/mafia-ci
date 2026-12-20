@@ -21,6 +21,7 @@ import {
   verdictHeading,
   type Lead,
 } from "./copy.js";
+import { refreshCasePages } from "./evidence-page.js";
 import { caseFileNames, copyNightAssets, renderGazettePage } from "./gazette-page.js";
 import type { NightScore, ScoreTotals } from "./score.js";
 
@@ -131,6 +132,19 @@ export interface GazetteProse {
   headline: string;
   intro: string;
   signoff: string;
+  /** The newspaper's words for each case: its headline, deck, story and what the fix changed. */
+  cases?: CaseProse[];
+}
+
+/** One case's words in the web Gazette (A1's lead story and the case page). */
+export interface CaseProse {
+  caseId: string;
+  headline: string;
+  deck: string;
+  /** 2–4 short paragraphs. */
+  story: string[];
+  /** What the fix changed, in plain words. */
+  fix?: string;
 }
 
 const cents = (usd: number) => Math.round(usd * 100) / 100;
@@ -307,9 +321,42 @@ export function numbersIn(text: string): string[] {
 }
 
 /** The numbers of `text` that the facts do not contain (compared by value; each listed once). */
-export function unknownNumbers(text: string, facts: GazetteFacts): string[] {
+export function unknownNumbers(text: string, facts: GazetteFacts | GazetteCase): string[] {
   const known = new Set(numbersIn(JSON.stringify(facts)).map(Number));
   return [...new Set(numbersIn(text).filter((n) => !known.has(Number(n))))];
+}
+
+/** Words the case prose may not use (insider terms); the chat cards' plain-words rule. */
+const INSIDER_WORDS = /culprit|victim|judge|fresh order|sonarqube|order-dependent|→|::|\bOD\b/i;
+
+const isText = (value: unknown, max: number): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= max;
+
+/**
+ * Why one case's prose may not be used, or undefined when it may: it must have the expected shape,
+ * use only numbers found in that case's facts, and no insider word.
+ */
+export function checkCaseProse(prose: CaseProse, c: GazetteCase): string | undefined {
+  const story = Array.isArray(prose.story) ? prose.story : [];
+  const shaped =
+    isText(prose.headline, 120) &&
+    isText(prose.deck, 240) &&
+    story.length >= 2 &&
+    story.length <= 4 &&
+    story.every((p) => isText(p, 600)) &&
+    (prose.fix === undefined || isText(prose.fix, 300));
+  if (!shaped) return "the case prose is not a headline, a deck and 2 to 4 paragraphs";
+  const text = [prose.headline, prose.deck, ...story, prose.fix ?? ""].join("\n");
+  const unknown = unknownNumbers(text, c);
+  if (unknown.length) return `the case prose has numbers that are not in the case: ${unknown.join(", ")}`;
+  if (INSIDER_WORDS.test(text)) return "the case prose uses an insider word";
+  return undefined;
+}
+
+/** The case's prose when the model wrote some for it and it passes `checkCaseProse`, else undefined. */
+export function caseProseOf(prose: GazetteProse | undefined, c: GazetteCase): CaseProse | undefined {
+  if (!prose || !Array.isArray(prose.cases) || !c.caseId) return undefined;
+  const found = prose.cases.find((p) => p && typeof p === "object" && p.caseId === c.caseId);
+  return found && !checkCaseProse(found, c) ? found : undefined;
 }
 
 /** Why the prose may not be used (it adds or changes a number), or undefined when it may. */
@@ -457,6 +504,21 @@ const PROSE_SCHEMA: JsonObject = {
     headline: { type: "string", minLength: 1, maxLength: 120 },
     intro: { type: "string", minLength: 1, maxLength: 600 },
     signoff: { type: "string", minLength: 1, maxLength: 200 },
+    cases: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          caseId: { type: "string", minLength: 1 },
+          headline: { type: "string", minLength: 1, maxLength: 120 },
+          deck: { type: "string", minLength: 1, maxLength: 240 },
+          story: { type: "array", minItems: 2, maxItems: 4, items: { type: "string", minLength: 1, maxLength: 600 } },
+          fix: { type: "string", minLength: 1, maxLength: 300 },
+        },
+        required: ["caseId", "headline", "deck", "story"],
+        additionalProperties: false,
+      },
+    },
   },
   required: ["headline", "intro", "signoff"],
   additionalProperties: false,
@@ -469,6 +531,14 @@ const GAZETTE_INSTRUCTIONS = [
   "You only write words around facts that are printed separately. Never state a number that is not in",
   "the facts, never change one, and never claim a repair, a proof or a merge the facts do not show.",
   "Be honest about misses, rejections and failures. Keep the noir tone light.",
+  "",
+  "For each case with a proven pair (a victim and culprits), also write one entry in `cases` for the web",
+  "newspaper: a headline, an italic deck of one or two sentences, a story of 2 to 4 short paragraphs, and",
+  "`fix`, one sentence on what the fix changed when the case has one. Write like a city newspaper: short",
+  "declarative sentences in the past tense, plain words a reader outside software understands. Call the",
+  "tests by what they do, never by their full ids. Never use the words culprit, victim, judge, fresh order,",
+  "SonarQube or order-dependent. Name Tirion as the one who wrote the fix. Use only numbers from that",
+  "case's own facts (no dates, no costs).",
 ].join("\n");
 
 /**
@@ -487,7 +557,13 @@ export async function writeProse(
     askAgents: false,
     spendBudget: RUN_SPEND_BUDGET,
   });
-  const prompt = ["Write the headline, intro and sign-off for these facts.", "", "```json", clip(JSON.stringify(facts, null, 2)), "```"].join("\n");
+  const prompt = [
+    "Write the headline, intro and sign-off for these facts, and the newspaper words for each case with a proven pair.",
+    "",
+    "```json",
+    clip(JSON.stringify(facts, null, 2)),
+    "```",
+  ].join("\n");
   const meter = costMeter();
   try {
     const { value } = await app.runJson<GazetteProse>(GAZETTE_ID, prompt, {
@@ -495,7 +571,13 @@ export async function writeProse(
       maxHandoffs: 0,
       onModelResponse: meter.onModelResponse,
     });
-    const prose = { headline: value.headline, intro: value.intro, signoff: value.signoff };
+    // Case prose that fails its checks is dropped for that case only.
+    const byId = new Map(facts.cases.map((c) => [c.caseId, c]));
+    const cases = (Array.isArray(value.cases) ? value.cases : []).filter((p) => {
+      const c = p && byId.get(p.caseId);
+      return Boolean(c) && !checkCaseProse(p, c as GazetteCase);
+    });
+    const prose: GazetteProse = { headline: value.headline, intro: value.intro, signoff: value.signoff, ...(cases.length ? { cases } : {}) };
     const refused = checkProse(prose, facts);
     return refused ? { costUsd: meter.usd, note: refused } : { prose, costUsd: meter.usd };
   } catch (error) {
@@ -578,6 +660,8 @@ export function saveGazette(runsDir: string, saved: SavedGazette, opts: { assets
   const nightDir = join(runsDir, saved.facts.night);
   const casePages = new Set(caseFileNames(saved.facts.cases.map((c) => c.caseId)).filter((name) => existsSync(join(nightDir, "cases", name))));
   copyNightAssets(nightDir, opts.assetsDir);
+  // The case pages were written before the prose was saved: give them the same prose as page A1.
+  refreshCasePages(nightDir, saved.prose);
   replaceFile(html, renderGazettePage(saved.facts, saved.prose, { casePages, artifacts: true }));
   return markdown;
 }

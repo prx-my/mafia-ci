@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   REPORT_FONTS,
   caseFileNames,
@@ -12,140 +12,91 @@ import {
   safeExternalUrl,
   type LooseFacts,
 } from "../../src/report/gazette-page.js";
-import { renderGazette, saveGazette, type GazetteFacts } from "../../src/report/gazette.js";
+import { renderGazette, saveGazette, type GazetteCase, type GazetteFacts } from "../../src/report/gazette.js";
+import { CC_PROSE, ccFacts, writeCcNight } from "./cookiecutter-night.js";
 import { smokeFacts } from "./smoke-fixture.js";
 
-/** The evidence pages the save path writes for the smoke night: every case with a record (not the log-only failures). */
-const SMOKE_PAGES = new Set(
-  ["mdutils", "pyro5", "regex4ocr", "clashogram", "breathe", "pingouin", "pygraph", "mdutils-clean", "ecs-crd-cli-d90757d", "bottle-neck-ebc670a"].map(
-    (id) => `${id}.html`,
-  ),
-);
+const ROOT = mkdtempSync(join(tmpdir(), "gazette-a1-"));
+afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 
-const registerIds = (html: string) => [...html.matchAll(/<a class="entry" href="[^"]*"><small>\d+<\/small><span class="record">([^<]*)/g)].map((m) => m[1]);
-const attentionIds = (html: string) => {
-  const desk = html.slice(html.indexOf('<section class="queue"'), html.indexOf("</section>", html.indexOf('<section class="queue"')));
-  return [...desk.matchAll(/<(?:a href="[^"]*"|div class="item")><b>([^<]*)<\/b>/g)].map((m) => m[1]);
+/** The blotter's entries: the bold status sentence of each, in order. */
+const blotter = (html: string) => {
+  const box = html.slice(html.indexOf('<section class="blotter"'), html.indexOf("</section>", html.indexOf('<section class="blotter"')));
+  return [...box.matchAll(/<div class="entry"><p><strong>([^<]*)<\/strong>/g)].map((m) => m[1]);
 };
+/** Where each landmark starts, for the section order. */
+const order = (html: string, marks: readonly string[]) => marks.map((mark) => html.indexOf(mark));
+const ascending = (xs: number[]) => xs.every((x, i) => x >= 0 && (i === 0 || x > (xs[i - 1] as number)));
 
-describe("renderGazettePage", () => {
-  const html = renderGazettePage(smokeFacts(), undefined, { casePages: SMOKE_PAGES, artifacts: true });
+describe("page A1: the cookiecutter night", () => {
+  const offline = readFileSync(join(writeCcNight(join(ROOT, "offline")), "index.html"), "utf8");
+  const prose = readFileSync(join(writeCcNight(join(ROOT, "prose"), CC_PROSE), "index.html"), "utf8");
 
-  it("is a complete static document with the night's title and the offline lead", () => {
-    expect(html.startsWith("<!doctype html>")).toBe(true);
-    expect(html).toContain("<title>The Night Shift Gazette · 20 December 2026 · Mafia CI</title>");
-    expect(html).toContain('<time datetime="2026-12-20">Morning edition, 20 December 2026</time>');
-    // The explanation is a normal paragraph directly under the headline.
-    expect(html).toContain('<h1 class="headline" id="headline">By dawn, 3 failing tests had a proven cause.</h1>\n<p class="explainer">Some tests only fail when another test runs before them');
-    expect(html).toContain(
-      '<p class="intro">Mafia CI ran tests 813 times across 13 projects. 1 fix was checked on this machine and awaits SonarQube review. 2 fixes were rejected. 3 runs stopped before reaching a result.</p>',
-    );
-    expect(html.match(/<h1[ >]/g)).toHaveLength(1);
-    expect(html.match(/<style>/g)).toHaveLength(1);
-  });
-
-  it("uses no script, no remote resource and only relative asset URLs", () => {
-    expect(html).not.toMatch(/<script/i);
-    expect(html).not.toMatch(/@import/);
-    // The only CSS URLs are the bundled fonts, relative to the page.
-    for (const url of html.matchAll(/url\("?([^")]*)"?\)/g)) expect(url[1]).toMatch(/^assets\/fonts\/[\w-]+\.woff2$/);
-    const sources = [...html.matchAll(/\ssrc="([^"]*)"/g)].map((m) => m[1] as string);
-    expect(sources.length).toBeGreaterThan(0);
-    for (const src of sources) {
-      expect(src).not.toContain("http");
-      expect(src.startsWith("assets/")).toBe(true);
+  it("follows the mockup's order: nameplate, edition line, lead story, photo, blotter, bottom line", () => {
+    for (const html of [offline, prose]) {
+      expect(
+        ascending(
+          order(html, [
+            "<h1>The Night Shift Gazette</h1>",
+            '<div class="edition">',
+            '<h2 id="lead">',
+            '<p class="deck">',
+            '<div class="byline">',
+            '<div class="copy">',
+            'src="assets/title.webp"',
+            '<section class="blotter"',
+            '<h3 id="blotter">Police blotter</h3>',
+            '<p class="bottom">',
+          ]),
+        ),
+      ).toBe(true);
+      expect(html.match(/<h1>/g)).toHaveLength(1);
+      expect(html).toContain(
+        '<div class="edition"><b>Mafia CI Edition</b> <i>·</i> <time datetime="2026-12-20">Sunday, 20 December 2026</time> <i>·</i> <span>Late City Final</span> <i>·</i> <span>$0.33</span></div>',
+      );
+      expect(html).toContain("<p>One case in 131 test runs.</p>");
+      expect(html).toContain(
+        '<div class="entry"><p><strong>Cookiecutter’s fix is ready for local review.</strong> Running the subdirectories test first made the existing cookiecutter test fail. The fix passed all 8 local checks.</p><a href="cases/cookiecutter.html" class="jump">Continued on Page A2</a></div>',
+      );
+      expect(html).toContain('Read the edition in <a href="gazette.md">Markdown</a> or <a href="gazette.json">JSON</a>.');
+      expect(html).not.toContain('class="score"');
     }
-    expect(html).not.toContain("cat-avatar");
   });
 
-  it("lists all 13 cases in input order with friendly verdicts", () => {
-    expect(registerIds(html)).toEqual(smokeFacts().cases.map((c) => c.caseId));
-    expect(html).toContain('<span class="record">mdutils<small>didix21/mdutils · 2ef859e</small></span><strong class="ok">Fixed, awaiting review</strong>');
-    expect(html).toContain("Cause proven · 8 of 8 checks passed");
-  });
-
-  it("puts 5 attention items on the desk, repair rejections first", () => {
-    expect(attentionIds(html)).toEqual(["pyro5", "breathe", "beam", "proxy.py-fec682b", "typeguard-0322f44"]);
-    expect(html).toContain('<h2 id="needs">Needs a human: 5 cases</h2>');
-    expect(html).toContain('<b>pyro5</b><span><strong class="fail">Fix rejected:</strong> the fix made testGetInterface fail');
-    expect(html).toContain('<h2 id="register">Every case: 13 cases</h2>');
-    expect(html).not.toContain('class="label"');
-    expect(html).toContain("The tests couldn&#39;t start: the Python package &quot;google&quot; isn&#39;t installed.");
-  });
-
-  it("links written evidence pages and keeps log-only cases on the page, with the full reason in a disclosure", () => {
-    expect(html).toContain('href="cases/mdutils.html"');
-    expect(html).not.toContain("cases/beam.html");
-    expect(html).toContain('<a class="entry" href="#report-beam">');
-    const beam = html.slice(html.indexOf('<details id="report-beam">'));
-    expect(beam).toMatch(/^<details id="report-beam">\n<summary>beam · Run failed · The tests couldn&#39;t start: the Python package &quot;google&quot; isn&#39;t installed\.<\/summary>/);
-    expect(beam.slice(0, beam.indexOf("</details>"))).toContain("<details><summary>Technical details</summary>");
-    expect(beam.slice(0, beam.indexOf("</details>"))).toContain("conftest.py:26: in &lt;module&gt;");
-    for (const anchor of html.matchAll(/href="#([^"]+)"/g)) expect(html).toContain(`id="${anchor[1]}"`);
-  });
-
-  it("features the first complete proof with its recorded rows and the evidence wall", () => {
-    const lead = html.slice(html.indexOf('<article id="lead"'), html.indexOf("</article>"));
-    expect(lead).toContain('<h2 id="lead-title">mdutils: one test breaks another.</h2>');
-    expect(lead).toContain(
-      '<p class="repo"><a href="https://github.com/didix21/mdutils" rel="external noopener noreferrer">didix21/mdutils <span class="ext">↗ opens online</span></a> at commit <code>2ef859e</code></p>',
+  it("tells the lead story from the facts without prose", () => {
+    expect(offline).toContain('<h2 id="lead">Cookiecutter: one test was breaking another</h2>');
+    expect(offline).toContain('<p class="deck">16 runs proved which test broke which. The fix is ready for local review.</p>');
+    expect(offline).toContain('<div class="byline">By the Night Shift · found by the Scout</div>');
+    expect(offline).toContain(
+      '<div class="copy"><p>Last night, a test in Cookiecutter was killed. Run alone, the test passed 5 of 5 times. Run right after the subdirectories test, it failed 5 of 5 times.</p><p>With the order swapped, both passed.</p><p>Tirion wrote a fix that changed one file (+11, −3).</p></div>',
     );
-    expect(lead).toContain("<p><code>test_create_md_file</code> fails only when <code>test_create_file</code> runs before <code>test_create_md_file</code>. Here is what we ran:</p>");
-    expect(lead).toContain("test_create_md_file passed 5 out of 5 times on its own.");
-    expect(lead).toContain("test_create_md_file failed 5 out of 5 times in the original run of 98 tests.");
-    expect(lead).toContain("test_create_md_file failed 1 out of 1 time right after test_create_file.");
-    expect(lead).toContain("test_create_md_file passed 1 out of 1 time when it ran before test_create_file.");
-    expect(lead).toContain("8 of 8 checks passed · Not yet reviewed by SonarQube");
-    expect(lead).not.toContain("Leak");
-    expect(html).toContain("The failing test is <code>test_create_md_file</code>. The test that breaks it is <code>test_create_file</code>.");
-    expect(lead).toContain('href="https://github.com/didix21/mdutils" rel="external noopener noreferrer">didix21/mdutils <span class="ext">↗ opens online</span>');
-    expect(html).toContain('src="assets/wall.webp"');
-    // The wall's notes carry the test names with their marks and the evidence, no Culprit / Victim captions.
-    const board = html.slice(html.indexOf('<details id="board">'), html.indexOf("<figcaption"));
-    expect(board).toContain('<span>test_<wbr>create_<wbr>file</span><i aria-hidden="true">✓</i></b>');
-    expect(board).toContain('<span>test_<wbr>create_<wbr>md_<wbr>file</span><i class="x" aria-hidden="true">×</i></b>');
-    expect(board).toContain("<span>2 tests</span></b>");
-    expect(board).toContain("<span>failed every time</span></b>");
-    expect(board).not.toMatch(/Culprit|Victim|Failed 1 of 1/);
-    expect(html).not.toContain("test_case_17");
+    expect(offline).toContain("<figcaption><strong>On the night shift.</strong> Mafia CI worked through one project. The night’s AI bill came to 33 cents.</figcaption>");
+    expect(offline).toContain("<p class=\"bottom\">Filed by the night shift.");
   });
 
-  it("links the local Markdown and JSON from the colophon", () => {
-    expect(html).toContain("Filed by the night shift · Mafia CI");
-    expect(html).toContain('<a href="gazette.md">Markdown</a><a href="gazette.json">JSON</a>');
+  it("tells it in the model's words when its prose passed the checks", () => {
+    expect(prose).toContain('<h2 id="lead">A stray folder trips up Cookiecutter</h2>');
+    expect(prose).toContain('<p class="deck">Two tests tried to create the same directory. A cleanup fix passed all 8 local checks.</p>');
+    expect(prose).toContain("<p>The clue was a folder in a shared directory. The first test made it and left it behind.</p>");
+    expect(prose).toContain("<strong>On the night shift.</strong> The night shift traced one failure to a folder left behind.");
+    expect(prose).toContain("Filed at dawn by the night shift.");
   });
 
-  it("escapes hostile ids, reasons and URLs", () => {
-    const evil = `<img src=x onerror="alert(1)">'"`;
-    const facts = smokeFacts();
-    const first = facts.cases[0] as GazetteFacts["cases"][number];
-    facts.cases[0] = { ...first, caseId: evil, repo: "javascript:alert(1)", reasons: [`boom ${evil}`] };
-    facts.needsAttention[0] = { caseId: evil, reason: `boom ${evil}` };
-    const page = renderGazettePage(facts, { headline: `<script>x</script>`, intro: evil, signoff: evil });
-    expect(page).not.toContain("<img src=x");
-    expect(page).not.toMatch(/<script/i);
-    expect(page).not.toMatch(/href="javascript/i);
-    expect(page).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&#39;&quot;");
-    expect(page).toContain('href="#report-case-01"');
-    expect(page).toContain('<details id="report-case-01">');
-    // Every attribute value stays inside its quotes.
-    for (const tag of page.match(/<[a-z][^>]*>/g) ?? []) expect(tag).not.toMatch(/\sonerror=/);
-  });
-
-  it("uses accepted prose and drops prose with an invented number", () => {
-    const prose = { headline: "Three culprits walk into a bar", intro: "813 experiments later.", signoff: "Coffee is on the Judge." };
-    const page = renderGazettePage(smokeFacts(), prose);
-    expect(page).toContain(">Three culprits walk into a bar</h1>");
-    expect(page).toContain("Coffee is on the Judge.");
-    const refused = renderGazettePage(smokeFacts(), { ...prose, intro: "We ran 9000 experiments." });
-    expect(refused).toContain("By dawn, 3 failing tests had");
-    expect(refused).not.toContain("9000");
+  it("drops a case's prose with a wrong number or an insider word, and only that case's", () => {
+    const facts = ccFacts(join(ROOT, "drop"));
+    const story = CC_PROSE.cases?.[0] as NonNullable<typeof CC_PROSE.cases>[number];
+    for (const bad of [{ ...story, deck: "It failed 9 times." }, { ...story, story: ["The culprit ran first.", "Then it failed."] }]) {
+      const html = renderGazettePage(facts, { ...CC_PROSE, cases: [bad] });
+      expect(html).toContain('<h2 id="lead">Cookiecutter: one test was breaking another</h2>');
+      // The night's own prose still stands.
+      expect(html).toContain("Filed at dawn by the night shift.");
+    }
   });
 });
 
-describe("empty and partial states", () => {
+describe("page A1: night shapes", () => {
   const counts = {
-    experiments: 0,
+    experiments: 12,
     cases: 0,
     proven: 0,
     repaired: 0,
@@ -160,77 +111,99 @@ describe("empty and partial states", () => {
     costUsd: 0,
   };
 
-  it("renders an empty night", () => {
-    const page = renderGazettePage({ night: "2026-12-21", counts, cases: [], needsAttention: [] });
-    expect(page).toContain('<h1 class="headline" id="headline">A quiet desk at dawn.</h1>');
-    expect(page).toContain("Mafia CI checked no projects overnight.");
-    expect(page).toContain("No cases recorded.");
-    expect(page).toContain("No case needs a human this morning.");
-    expect(page).not.toContain('href="#lead"');
-    expect(page).not.toContain('id="report');
-    expect(page).toContain("<b>0</b><span>Causes proven</span>");
-    expect(page).toContain("<b>$0.00</b><span>Spent on AI</span>");
+  it("reports a night without cases", () => {
+    const html = renderGazettePage({ night: "2026-12-21", counts, cases: [], needsAttention: [] });
+    expect(html).toContain('<h2 id="lead">The night shift found nothing to report</h2>');
+    expect(html).toContain('<p class="deck">No cases in 12 test runs.</p>');
+    expect(html).toContain('<p class="entry">No cases tonight.</p>');
+    expect(html).toContain('src="assets/night-office.webp"');
+    expect(html).not.toContain("Continued on Page");
   });
 
-  it("omits the benchmark without a score and shows it with one", () => {
-    expect(renderGazettePage(smokeFacts())).not.toContain("Score against known answers");
+  it("reports a quiet night: cases, but no proven one", () => {
+    const quiet: GazetteCase = { caseId: "regex4ocr", repo: "https://github.com/x/regex4ocr", commit: "abc1234", verdict: "no victims", culprits: [], accomplices: [], evidence: [], attempts: 0, reasons: [] };
+    const html = renderGazettePage({ night: "2026-12-21", counts: { ...counts, cases: 1 }, cases: [quiet], needsAttention: [] }, undefined, {
+      casePages: new Set(["regex4ocr.html"]),
+    });
+    expect(html).toContain('<h2 id="lead">A quiet night on the night shift</h2>');
+    expect(html).toContain('<p class="deck">One case in 12 test runs.</p>');
+    expect(blotter(html)).toEqual(["Every test in Regex4ocr passed in every order."]);
+    expect(html).toContain('<a href="cases/regex4ocr.html" class="jump">Continued on Page A2</a>');
+  });
+
+  it("puts the cases that need a human first, saying what to do, then the night's order", () => {
+    const html = renderGazettePage(smokeFacts(), undefined, { casePages: new Set(caseFileNames(smokeFacts().cases.map((c) => c.caseId))) });
+    const statuses = blotter(html);
+    expect(statuses.slice(0, 5)).toEqual([
+      "Pyro5’s fix was rejected; someone should read why.",
+      "Breathe’s fix was rejected; someone should read why.",
+      "The run on Beam stopped early; someone should check it.",
+      "The run on Proxy.py-fec682b stopped early; someone should check it.",
+      "The run on Typeguard-0322f44 stopped early; someone should check it.",
+    ]);
+    expect(statuses[5]).toBe("Mdutils’s fix is ready for local review.");
+    expect(statuses).toHaveLength(13);
+    expect(html).toContain("<p>13 cases in 813 test runs.</p>");
+    // Each jump goes to the case's own page number, in the night's case order.
+    expect(html).toContain('<a href="cases/beam.html" class="jump">Continued on Page A2</a>');
+    expect(html).toContain('<a href="cases/typeguard-0322f44.html" class="jump">Continued on Page A14</a>');
+    // The lead is the first complete proof.
+    expect(html).toContain('<h2 id="lead">Mdutils: one test was breaking another</h2>');
+  });
+
+  it("asks a person to approve or reject a fix waiting on its pull request, with the link", () => {
+    const pr = { number: 42, url: "https://github.com/prx-my/mdutils-mafia/pull/42" };
+    const repaired: GazetteCase = { caseId: "mdutils", repo: "https://github.com/didix21/mdutils", commit: "c", verdict: "repaired", culprits: [], accomplices: [], evidence: [], attempts: 1, reasons: [], pr };
+    const html = renderGazettePage({ night: "2026-12-20", cases: [repaired], needsAttention: [{ caseId: "mdutils", reason: "approve or reject the fix", pr }] });
+    expect(blotter(html)).toEqual(["Mdutils’s fix needs a person to approve or reject it."]);
+    expect(html).toContain('<a href="https://github.com/prx-my/mdutils-mafia/pull/42" rel="external noopener noreferrer">Pull request #42</a>');
+    const unsafe = renderGazettePage({ night: "2026-12-20", cases: [repaired], needsAttention: [{ caseId: "mdutils", reason: "x", pr: { number: 1, url: "javascript:alert(1)" } }] });
+    expect(unsafe).not.toContain("javascript:");
+  });
+
+  it("adds the box score only when the night was scored", () => {
+    expect(renderGazettePage(smokeFacts())).not.toContain("Box score");
     const score = { cases: 9, notRun: 0, victims: 11, found: 5, wrongCulprit: 0, missed: 6, falsePositive: 0, outOfScope: 11, unlabelled: 2 };
-    const page = renderGazettePage({ ...smokeFacts(), score });
-    expect(page).toContain("<summary>Score against known answers: found 5 of 11 known failing tests</summary>");
-    expect(page).toContain("2 new pairs not in the answer key");
-    expect(renderGazettePage({ ...smokeFacts(), score: { ...score, victims: 0, found: 0 } })).toContain("no known failing tests to score");
+    const html = renderGazettePage({ ...smokeFacts(), score });
+    expect(html).toContain(
+      '<aside class="score" aria-labelledby="score"><h3 id="score">Box score</h3><p>Mafia CI found 5 of 11 known order-dependent tests and accused no innocent test.</p></aside>',
+    );
+    expect(renderGazettePage({ ...smokeFacts(), score: { ...score, falsePositive: 2 } })).toContain("and accused two innocent tests.");
   });
 
-  it("says when the case records are missing, keeps supplied counts and omits missing metrics", () => {
+  it("copes with missing case lists, bad dates and disagreeing counts", () => {
     const loose: LooseFacts = { night: "not-a-date", counts: { cases: 13, proven: 3 } };
-    const page = renderGazettePage(loose);
-    expect(page).toContain("The case list is missing from this report.");
-    expect(page).toContain('<span class="edition">Morning edition</span>');
-    expect(page).toContain("<b>3</b><span>Causes proven</span>");
-    expect(page).not.toContain("Spent");
-    expect(page).not.toContain("Fixed and approved by SonarQube</span>");
-    expect(page).toContain("No case needs a human this morning.");
-  });
-
-  it("derives missing counts from a complete case list and flags disagreements", () => {
-    const facts = smokeFacts();
-    const page = renderGazettePage({ ...facts, counts: { cases: 12, experiments: 813 } });
-    expect(page).toContain("<b>3</b><span>Causes proven</span>");
-    expect(page).toContain("The totals and the case list disagree on: Projects checked. Read this report with care.");
-    expect(page).not.toContain("Spent");
-  });
-
-  it("names a case without an id by its position and derives the desk when its list is missing", () => {
-    const facts = smokeFacts();
-    const page = renderGazettePage({ ...facts, needsAttention: undefined, cases: facts.cases.map((c, i) => (i === 1 ? { ...c, caseId: "" } : c)) });
-    expect(page).toContain('<span class="record">Case 2<small>');
-    expect(attentionIds(page)).toEqual(["pyro5", "breathe", "beam", "proxy.py-fec682b", "typeguard-0322f44"]);
+    const html = renderGazettePage(loose);
+    expect(html).toContain("The case list is missing from this edition.");
+    expect(html).not.toContain("<time");
+    const disagree = renderGazettePage({ ...smokeFacts(), counts: { cases: 12, experiments: 813 } });
+    expect(disagree).toContain("The totals and the case list disagree on projects checked.");
   });
 });
 
-describe("a repaired case waiting on its open pull request", () => {
-  const pr = { number: 42, url: "https://github.com/prx-my/mdutils-mafia/pull/42" };
-  const repaired = { caseId: "mdutils", repo: "r", commit: "c", verdict: "repaired", culprits: [], accomplices: [], evidence: [], attempts: 1, reasons: [], pr };
-  const desk = (html: string) => html.slice(html.indexOf('<section class="queue"'), html.indexOf("</section>", html.indexOf('<section class="queue"')));
-
-  it("is listed under Needs a human with its PR link and case file, never as nested links", () => {
-    const html = renderGazettePage({ night: "2026-12-20", cases: [repaired], needsAttention: [{ caseId: "mdutils", reason: "approve or reject the fix", pr }] }, undefined, {
-      casePages: new Set(["mdutils.html"]),
-    });
-    expect(html).not.toContain("No case needs a human this morning.");
-    expect(attentionIds(html)).toEqual(["mdutils"]);
-    expect(desk(html)).toContain(
-      '<div class="item"><b>mdutils</b><span><strong class="ok">Fixed and approved by SonarQube:</strong> approve or reject the fix. <a href="https://github.com/prx-my/mdutils-mafia/pull/42">Pull request #42</a> · <a href="cases/mdutils.html">Case file</a></span></div>',
-    );
+describe("page A1: safety", () => {
+  it("escapes hostile ids, reasons, prose and URLs", () => {
+    const evil = `<img src=x onerror="alert(1)">'"`;
+    const facts = smokeFacts();
+    const first = facts.cases[0] as GazetteFacts["cases"][number];
+    facts.cases[0] = { ...first, caseId: evil, repo: "javascript:alert(1)", reasons: [`boom ${evil}`] };
+    facts.needsAttention[0] = { caseId: evil, reason: `boom ${evil}` };
+    const page = renderGazettePage(facts, { headline: `<script>x</script>`, intro: evil, signoff: evil }, { casePages: new Set(["case-01.html"]) });
+    expect(page).not.toContain("<img src=x");
+    expect(page).not.toMatch(/<script/i);
+    expect(page).not.toMatch(/href="javascript/i);
+    expect(page).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&#39;&quot;");
+    expect(page).toContain('href="cases/case-01.html"');
+    // No attribute named onerror: quoted values (escaped text) set aside.
+    for (const tag of page.match(/<[a-z][^>]*>/g) ?? []) expect(tag.replace(/"[^"]*"/g, '""')).not.toMatch(/\sonerror=/);
   });
 
-  it("is derived from the case list when the saved list is missing, and an unsafe PR link is dropped", () => {
-    const derived = renderGazettePage({ night: "2026-12-20", cases: [repaired] });
-    expect(attentionIds(derived)).toEqual(["mdutils"]);
-    expect(desk(derived)).toContain("approve or reject the fix");
-    const unsafe = renderGazettePage({ night: "2026-12-20", cases: [repaired], needsAttention: [{ caseId: "mdutils", reason: "x", pr: { number: 1, url: "javascript:alert(1)" } }] });
-    expect(desk(unsafe)).not.toContain("javascript:");
-    expect(desk(unsafe)).not.toContain("Pull request #1");
+  it("loads nothing from the network and links out only to validated pull requests", () => {
+    const html = renderGazettePage(smokeFacts(), undefined, { artifacts: true });
+    expect(html).not.toMatch(/<script|@import|<link/i);
+    for (const [, url] of html.matchAll(/url\("?([^")]*)"?\)/g)) expect(url).toMatch(/^(assets\/fonts\/[\w-]+\.woff2|data:image\/svg\+xml,|#crease)/);
+    for (const [, src] of html.matchAll(/\ssrc="([^"]*)"/g)) expect(src).toMatch(/^assets\/[\w-]+\.webp$/);
+    for (const [, href] of html.matchAll(/\shref="([^"]*)"/g)) expect(href).toMatch(/^(cases\/|gazette\.(md|json)$|https:\/\/github\.com\/)/);
   });
 });
 
@@ -268,83 +241,24 @@ describe("the Markdown Gazette's leak line", () => {
   });
 });
 
-describe("type and colour", () => {
-  const BLUE_TEXT = ["#d1efff", "#8bc7ff", "#a7c3ef", "#cff2ff"];
-  const caseCss = readFileSync(join(defaultAssetsDir(), "case.css"), "utf8");
-  const frontCss = (() => {
-    const html = renderGazettePage(smokeFacts());
-    return html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
-  })();
+describe("fonts", () => {
+  const FILES = ["Chomsky.woff2", "Newsreader.woff2", "Newsreader-Italic.woff2", "SourceSerif4.woff2", "SourceSerif4-Italic.woff2", "CourierPrime-Regular.woff2"];
+  const LICENCES = ["Chomsky-OFL.txt", "Newsreader-OFL.txt", "SourceSerif4-OFL.txt", "CourierPrime-OFL.txt"];
 
-  it("opens on the title card as the full-width hero, then the masthead and the headline", () => {
-    const html = renderGazettePage(smokeFacts());
-    const cover = html.indexOf('<img class="cover" src="assets/title.webp" width="1672" height="941" alt="Mafia CI. A black cat');
-    const masthead = html.indexOf('<div class="name">The Night Shift Gazette</div>');
-    const headline = html.indexOf('<h1 class="headline"');
-    expect(cover).toBeGreaterThan(0);
-    expect(masthead).toBeGreaterThan(cover);
-    expect(headline).toBeGreaterThan(masthead);
-    expect(frontCss).toContain(".cover{display:block;width:100%;height:auto;aspect-ratio:1672/941}");
-    expect(html).not.toContain("night-office.webp");
+  it("ships the four families and their OFL licences in assets/report/fonts, each under 1 MB", () => {
+    expect(REPORT_FONTS.map((f) => f.file)).toEqual(FILES);
+    const dir = join(defaultAssetsDir(), "fonts");
+    expect(new Set(readdirSync(dir))).toEqual(new Set([...FILES, ...LICENCES]));
+    for (const name of LICENCES) expect(readFileSync(join(dir, name), "utf8")).toMatch(/SIL OPEN FONT LICENSE/i);
+    for (const name of FILES) expect(readFileSync(join(dir, name)).length).toBeLessThan(1024 * 1024);
   });
 
-  it("uses Luckiest Guy for display, Plex Sans for prose and Plex Mono for test names, never a serif", () => {
-    for (const css of [frontCss, caseCss]) {
-      expect(css).toContain('"Luckiest Guy",Impact,"Arial Narrow",sans-serif');
-      expect(css).toContain('"IBM Plex Sans"');
-      expect(css).toContain('"IBM Plex Mono"');
-      expect(css).not.toMatch(/georgia|times new roman/i);
-      expect(css.replace(/sans-serif/g, "")).not.toMatch(/serif/i);
-      expect(css).toContain("font-display:swap");
-    }
-    for (const url of caseCss.matchAll(/url\("?([^")]*)"?\)/g)) expect(url[1]).toMatch(/^fonts\/[\w-]+\.woff2$/);
-  });
-
-  it("credits the fonts, their licences and the art in the README", () => {
-    const readme = readFileSync(join(defaultAssetsDir(), "..", "..", "README.md"), "utf8");
-    const credits = readme.slice(readme.indexOf("## Credits"), readme.indexOf("## License"));
-    for (const name of ["Luckiest Guy", "IBM Plex Sans", "IBM Plex Mono", "SIL Open Font License", "Art and design: ChatGPT (Codex) image generation"]) {
-      expect(credits).toContain(name);
-    }
-  });
-
-  it("has no blue text colours in either page's CSS", () => {
-    for (const css of [frontCss, caseCss]) for (const blue of BLUE_TEXT) expect(css.toLowerCase()).not.toContain(blue);
-  });
-
-  it("copies only the used latin woff2 files and each package's licence", () => {
+  it("copies the font files and licences to the night's assets/fonts, and declares only those", () => {
     const dir = mkdtempSync(join(tmpdir(), "fonts-"));
     try {
-      const fontsource = join(dir, "@fontsource");
-      for (const pkg of ["luckiest-guy", "ibm-plex-sans", "ibm-plex-mono"]) {
-        mkdirSync(join(fontsource, pkg, "files"), { recursive: true });
-        writeFileSync(join(fontsource, pkg, "LICENSE"), `OFL ${pkg}`);
-      }
-      const all = [
-        "luckiest-guy/files/luckiest-guy-latin-400-normal.woff2",
-        "ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2",
-        "ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2",
-        "ibm-plex-sans/files/ibm-plex-sans-latin-700-normal.woff2",
-        "ibm-plex-sans/files/ibm-plex-sans-cyrillic-400-normal.woff2",
-        "ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2",
-        "ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff",
-      ];
-      for (const file of all) writeFileSync(join(fontsource, file), file);
       const night = join(dir, "night");
-      copyNightFonts(night, fontsource);
-      expect(new Set(readdirSync(join(night, "assets", "fonts")))).toEqual(
-        new Set([
-          "ibm-plex-mono-LICENSE.txt",
-          "ibm-plex-mono-latin-500-normal.woff2",
-          "ibm-plex-sans-LICENSE.txt",
-          "ibm-plex-sans-latin-400-normal.woff2",
-          "ibm-plex-sans-latin-600-normal.woff2",
-          "luckiest-guy-LICENSE.txt",
-          "luckiest-guy-latin-400-normal.woff2",
-        ]),
-      );
-      expect(readFileSync(join(night, "assets", "fonts", "luckiest-guy-LICENSE.txt"), "utf8")).toBe("OFL luckiest-guy");
-      // Every font the CSS declares is one that was copied.
+      copyNightFonts(night);
+      expect(new Set(readdirSync(join(night, "assets", "fonts")))).toEqual(new Set([...FILES, ...LICENCES]));
       for (const font of REPORT_FONTS) expect(fontFaces("assets/fonts/")).toContain(`url("assets/fonts/${font.file}")`);
       expect(copyNightFonts(join(dir, "other"), join(dir, "missing"))).toEqual([]);
     } finally {
@@ -360,31 +274,20 @@ describe("saveGazette", () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("writes index.html next to gazette.md and ships the four plates in assets/", () => {
+  it("writes index.html next to gazette.md and ships the art and the fonts in assets/", () => {
     const facts = smokeFacts();
     saveGazette(dir, { facts });
     const night = join(dir, facts.night);
     expect(readdirSync(night).sort((a, b) => a.localeCompare(b))).toEqual(["assets", "gazette.json", "gazette.md", "index.html"]);
-    // assets/fonts/ appears only where the Fontsource packages are installed (see the fonts tests).
-    const shipped = readdirSync(join(night, "assets")).filter((name) => name !== "fonts");
-    expect(shipped.sort((a, b) => a.localeCompare(b))).toEqual([
-      "case.css",
-      "case.js",
-      "cat.webp",
-      "file.webp",
-      "night-office.webp",
-      "title.webp",
-      "wall.webp",
-    ]);
+    expect(readdirSync(join(night, "assets")).sort((a, b) => a.localeCompare(b))).toEqual(["cat.webp", "file.webp", "fonts", "night-office.webp", "title.webp", "wall.webp"]);
+    expect(readdirSync(join(night, "assets", "fonts"))).toHaveLength(10);
     const html = readFileSync(join(night, "index.html"), "utf8");
-    expect(html).toContain("By dawn, 3 failing tests had");
     expect(html).not.toContain('href="cases/');
     expect(JSON.parse(readFileSync(join(night, "gazette.json"), "utf8"))).toEqual({ facts });
   });
 
-  it("links only the evidence pages that exist", async () => {
+  it("links only the case pages that exist", () => {
     const facts = smokeFacts();
-    const { mkdirSync, writeFileSync } = await import("node:fs");
     mkdirSync(join(dir, facts.night, "cases"), { recursive: true });
     writeFileSync(join(dir, facts.night, "cases", "pyro5.html"), "x");
     saveGazette(dir, { facts });

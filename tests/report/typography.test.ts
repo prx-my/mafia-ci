@@ -1,18 +1,21 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { defaultAssetsDir, renderGazettePage } from "../../src/report/gazette-page.js";
+import { afterAll, describe, expect, it } from "vitest";
+import { renderCasePage } from "../../src/report/case-page.js";
+import { renderGazettePage } from "../../src/report/gazette-page.js";
+import { CC_PROSE, writeCcNight } from "./cookiecutter-night.js";
 import { smokeFacts } from "./smoke-fixture.js";
 
 /**
- * No eyebrows and no hairline text on the report pages: the two stylesheets (the front page's inline
- * CSS and assets/report/case.css) never uppercase or letter-space text, and print nothing smaller
- * than 15px or thinner than 400, except the text typeset on the art, which scales with the plate.
+ * The newspaper's type rules on both pages (A1 and the case pages, one stylesheet): no uppercase,
+ * no tracked letter-spacing, no sans-serif, nothing smaller than the mockup's 13px or thinner than
+ * 400. Container-relative sizes (cqw) scale with the sheet and are the mockup's display sizes.
  */
 
-/** Text typeset on the art: the case file's pages and stamp, the wall's notes, the ✓ in a found pin. */
-const ART = [/^#mc014 \.book(?:[\s.>:]|$)/, /^#mc014 \.note(?:[\s.>:]|$)/, /^\.wall \.note(?:[\s.>:]|$)/, /^#mc014 \.found \.pin:before$/];
-const MIN_PX = 15;
+/** Not reading text: footnote markers (superscripts) and the hidden separator of the phone edition line. */
+const ART = [/^sup$/, /^\.edition i:nth-child\(4\)$/];
+const MIN_PX = 13;
 
 interface Rule {
   selectors: string[];
@@ -110,7 +113,7 @@ function typographyProblems(css: string): string[] {
         const size = sizeOf(property, value);
         if (size && !art) {
           const [n, unit] = size;
-          const small = unit === "px" ? n < MIN_PX : unit === "em" || unit === "rem" || unit === "%" ? n < (unit === "%" ? 94 : 0.94) : true;
+          const small = unit === "px" ? n < MIN_PX : unit === "em" || unit === "rem" || unit === "%" ? n < (unit === "%" ? 94 : 0.94) : unit !== "cqw" && unit !== "cqi";
           if (small) problems.push(`size: ${where}`);
         }
       }
@@ -121,46 +124,92 @@ function typographyProblems(css: string): string[] {
   return problems;
 }
 
-const gazetteCss = () => {
-  const html = renderGazettePage(smokeFacts());
-  return html.slice(html.indexOf("<style>") + "<style>".length, html.indexOf("</style>"));
-};
-const caseCss = () => readFileSync(join(defaultAssetsDir(), "case.css"), "utf8");
+const ROOT = mkdtempSync(join(tmpdir(), "typography-"));
+afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 
-describe("report typography: no eyebrows, no hairline text", () => {
+const styleOf = (html: string) => html.slice(html.indexOf("<style>") + "<style>".length, html.indexOf("</style>"));
+/** Both cookiecutter pages, with and without prose, and every smoke page. */
+const pages = (() => {
+  const out: string[] = [];
+  for (const [name, prose] of [["offline", undefined], ["prose", CC_PROSE]] as const) {
+    const night = writeCcNight(join(ROOT, name), prose);
+    out.push(readFileSync(join(night, "index.html"), "utf8"), readFileSync(join(night, "cases", "cookiecutter.html"), "utf8"));
+  }
+  const facts = smokeFacts();
+  out.push(renderGazettePage(facts), ...facts.cases.map((c) => renderCasePage({ case: c, night: facts.night })));
+  return out;
+})();
+
+/** The text of elements that read as all-caps labels ("FRONT PAGE", "CASE #1"); acronyms alone are fine. */
+function capsLabels(html: string): string[] {
+  // Text between tags, outside code and the patch (code keeps its own case).
+  const texts: string[] = [];
+  let skip = 0;
+  for (const part of html.slice(html.indexOf("<body>")).split("<")) {
+    const close = part.indexOf(">");
+    const tag = close < 0 ? "" : part.slice(0, close);
+    if (/^(?:pre|code)\b/.test(tag)) skip++;
+    if (/^\/(?:pre|code)\b/.test(tag)) skip--;
+    const text = part.slice(close + 1).trim();
+    if (!skip && text) texts.push(text);
+  }
+  const ACRONYMS = new Set(["JSON", "PR", "CI", "AI"]);
+  return texts.filter((t) => {
+    const letters = t.replace(/[^A-Za-z]/g, "");
+    return letters.length >= 4 && !/[a-z]/.test(t) && !ACRONYMS.has(t);
+  });
+}
+
+describe("report typography: a newspaper, not a poster", () => {
   it("finds the problems it guards against", () => {
     const css = `
       .a{text-transform:uppercase}
       .b{letter-spacing:.06em}
-      .c{font:500 13px/1.4 var(--mono)}
+      .c{font:500 12px/1.4 var(--mono)}
       @media(max-width:440px){.d{font-size:11px}}
-      @container (max-width:580px){.e{font-size:1.2cqw}}
+      @container (max-width:580px){.e{font-size:5.8cqw}}
       .f{font-weight:300}
-      .g{font:bold 11px/13px sans-serif}
-      #mc014 .book .bk-say{font:1.3cqw/1.45 var(--mono)}
-      .h{font:400 16px/1.5 var(--sans);letter-spacing:.01em}
+      .g{font:bold 11px/13px serif}
+      sup{font:500 .52em var(--body)}
+      .h{font:400 16px/1.5 var(--body);letter-spacing:-.008em}
       @keyframes k{from{opacity:0}to{opacity:1}}`;
     expect(typographyProblems(css).map((p) => p.slice(0, p.indexOf(" {")))).toEqual([
       "uppercase: .a",
       "letter-spacing: .b",
       "size: .c",
       "size: .d",
-      "size: .e",
       "weight: .f",
       "size: .g",
     ]);
+    expect(capsLabels("<body><b>CASE #1</b><a>JSON</a><span>FRONT PAGE</span><p>Mafia CI Edition</p></body>")).toEqual(["CASE #1", "FRONT PAGE"]);
   });
 
-  it("reads every rule of both stylesheets", () => {
-    expect(cssRules(gazetteCss()).length).toBeGreaterThan(60);
-    expect(cssRules(caseCss()).length).toBeGreaterThan(150);
+  it("reads every rule of the stylesheet", () => {
+    expect(cssRules(styleOf(pages[0] as string)).length).toBeGreaterThan(100);
   });
 
-  it("the front page's CSS has no uppercase, no letter-spacing and no text under 15px", () => {
-    expect(typographyProblems(gazetteCss())).toEqual([]);
+  it("has no uppercase, no tracked letters and no text under 13px", () => {
+    for (const html of pages) expect(typographyProblems(styleOf(html))).toEqual([]);
   });
 
-  it("the case page's CSS has none either, outside the text typeset on the art", () => {
-    expect(typographyProblems(caseCss())).toEqual([]);
+  it("sets every family in a serif or Courier Prime: no sans-serif anywhere", () => {
+    for (const html of pages) {
+      const css = styleOf(html);
+      expect(css).not.toMatch(/sans-serif|system-ui|Helvetica|Arial|Plex|Luckiest/i);
+      for (const [, family] of css.matchAll(/font-family:([^;}]+)/g)) expect(family).toMatch(/Chomsky|Newsreader|Source Serif 4|Courier Prime/);
+      expect(css).toContain("--body:\"Source Serif 4\",Georgia,serif");
+      expect(css).toContain("--display:Newsreader,Georgia,serif");
+      expect(css).toContain("font:400 9.55cqw/1.06 Chomsky,serif");
+    }
+  });
+
+  it("has no all-caps label element", () => {
+    for (const html of pages) expect(capsLabels(html)).toEqual([]);
+  });
+
+  it("prints photos in black and white on the paper, with no duotone, halftone or tilted stamp", () => {
+    const css = styleOf(pages[0] as string);
+    expect(css).toContain(".photo img,.cat img{display:block;width:100%;height:auto;filter:grayscale(1) contrast(1.15) brightness(1.05);mix-blend-mode:multiply}");
+    expect(css).not.toMatch(/rotate\(|duotone|halftone/i);
   });
 });

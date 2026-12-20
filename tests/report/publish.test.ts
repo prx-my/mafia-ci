@@ -126,8 +126,10 @@ describe("the gazette and bots commands", () => {
     // Every case gets a page, the log-only "crashed" too, and every register row links to it.
     expect(html).toContain('href="cases/crashed.html"');
     expect(html).not.toContain('<details id="report-');
-    for (const href of html.matchAll(/class="entry" href="([^"]+)"/g)) expect(existsSync(join(paths.runsDir, NIGHT, href[1] as string))).toBe(true);
-    expect(readFileSync(join(paths.runsDir, NIGHT, "cases", "crashed.html"), "utf8")).toContain("docker died");
+    const jumps = [...html.matchAll(/<a href="([^"]+)" class="jump">/g)];
+    expect(jumps).toHaveLength(7);
+    for (const href of jumps) expect(existsSync(join(paths.runsDir, NIGHT, href[1] as string))).toBe(true);
+    expect(readFileSync(join(paths.runsDir, NIGHT, "cases", "crashed.html"), "utf8")).toContain("Docker died.");
     expect(existsSync(join(paths.runsDir, NIGHT, "assets", "night-office.webp"))).toBe(true);
     expect(text).toMatch(/discord: skipped/);
     expect(text).toMatch(/slack: skipped/);
