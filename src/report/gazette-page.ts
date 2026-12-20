@@ -17,6 +17,55 @@ import type { ScoreTotals } from "./score.js";
  */
 export const REPORT_ART = ["night-office.webp", "wall.webp", "file.webp", "cat.webp", "title.webp", "case.css", "case.js"] as const;
 
+/** The project root (the directory holding package.json), found upwards from this module. */
+function projectRootDir(): string {
+  return dirname(defaultAssetsDir().replace(/[\\/]report$/, ""));
+}
+
+/**
+ * The bundled web fonts (Fontsource packages, SIL Open Font License): only the latin woff2 files the
+ * pages use, copied to `assets/fonts/` with each package's licence. No font is fetched at runtime.
+ */
+export const REPORT_FONTS = [
+  { pkg: "luckiest-guy", family: "Luckiest Guy", weight: 400, file: "luckiest-guy-latin-400-normal.woff2" },
+  { pkg: "ibm-plex-sans", family: "IBM Plex Sans", weight: 400, file: "ibm-plex-sans-latin-400-normal.woff2" },
+  { pkg: "ibm-plex-sans", family: "IBM Plex Sans", weight: 600, file: "ibm-plex-sans-latin-600-normal.woff2" },
+  { pkg: "ibm-plex-mono", family: "IBM Plex Mono", weight: 500, file: "ibm-plex-mono-latin-500-normal.woff2" },
+] as const;
+
+/** `node_modules/@fontsource` of the project. */
+export function defaultFontsDir(): string {
+  return join(projectRootDir(), "node_modules", "@fontsource");
+}
+
+/**
+ * Copies the used woff2 files and each package's LICENSE (as `<pkg>-LICENSE.txt`) into
+ * `<nightDir>/assets/fonts/`; returns the files present there. A package that is not installed is
+ * skipped: the pages fall back to the system fonts named in their font stacks.
+ */
+export function copyNightFonts(nightDir: string, from: string = defaultFontsDir()): string[] {
+  const to = join(nightDir, "assets", "fonts");
+  const present: string[] = [];
+  const copy = (source: string, target: string) => {
+    if (!existsSync(source)) return;
+    if (!existsSync(target) || !sameFile(source, target)) {
+      mkdirSync(to, { recursive: true });
+      copyFileSync(source, target);
+    }
+    present.push(target);
+  };
+  for (const font of REPORT_FONTS) copy(join(from, font.pkg, "files", font.file), join(to, font.file));
+  for (const pkg of new Set(REPORT_FONTS.map((f) => f.pkg))) copy(join(from, pkg, "LICENSE"), join(to, `${pkg}-LICENSE.txt`));
+  return present;
+}
+
+/** `@font-face` rules for the bundled fonts, their URLs relative to the stylesheet (`prefix` ends in `fonts/`). */
+export function fontFaces(prefix: string): string {
+  return REPORT_FONTS.map(
+    (f) => `@font-face{font-family:"${f.family}";font-style:normal;font-weight:${f.weight};font-display:swap;src:url("${prefix}${f.file}") format("woff2")}`,
+  ).join("\n");
+}
+
 const sameFile = (a: string, b: string) => statSync(a).size === statSync(b).size && readFileSync(a).equals(readFileSync(b));
 
 /** `assets/report` of the project, found upwards from this module (src or dist). */
@@ -44,6 +93,7 @@ export function copyNightAssets(nightDir: string, from: string = defaultAssetsDi
     }
     present.push(target);
   }
+  present.push(...copyNightFonts(nightDir));
   return present;
 }
 
@@ -292,9 +342,7 @@ const joinNames = (names: readonly string[]) =>
   names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1) as string}`;
 
 function headlineHtml(headline: string): string {
-  const words = headline.split(" ");
-  if (words.length < 4) return esc(headline);
-  return `${esc(words.slice(0, -2).join(" "))} <em>${esc(words.slice(-2).join(" "))}</em>`;
+  return esc(headline);
 }
 
 /** The featured case: the first complete proof (repaired, then local, then other), else the first attention item, else the first case. */
@@ -487,9 +535,10 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
 <body id="top">
 <a class="skip" href="#cases">Skip to all cases</a>
 <header>
-<div class="brand micro"><img src="assets/cat.webp" width="192" height="192" alt=""><span>Mafia CI</span></div>
-<div class="name">The Night Shift Gazette</div>
-${date ? `<time datetime="${esc(date.iso)}">${esc(date.short)}</time>` : `<span class="edition">Morning edition</span>`}
+<img class="cover" src="assets/title.webp" width="1672" height="941" alt="Mafia CI. A black cat with a lime check tag stands in the shadow of a detective in a fedora.">
+<div class="imprint"><div class="name">The Night Shift Gazette</div>${
+    date ? `<time datetime="${esc(date.iso)}">Morning edition · ${esc(date.short)}</time>` : `<span class="edition">Morning edition</span>`
+  }</div>
 </header>
 <main>`);
 
@@ -500,13 +549,9 @@ ${date ? `<time datetime="${esc(date.iso)}">${esc(date.short)}</time>` : `<span 
   if (counts.cases !== undefined && counts.cases > 0) leadLinks.push(`<a href="#cases">All ${counts.cases} cases ↓</a>`);
   else if (cases?.length) leadLinks.push(`<a href="#cases">All cases ↓</a>`);
   html.push(`<section class="hero" aria-labelledby="headline">
-<div>
-<div class="micro">Morning edition &nbsp;/&nbsp; Mafia CI</div>
-<h1 id="headline">${headlineHtml(lead.headline)}</h1>
-<p>${esc(lead.intro)}</p>
+<h1 class="headline" id="headline">${headlineHtml(lead.headline)}</h1>
+<p class="intro">${esc(lead.intro)}</p>
 ${leadLinks.length ? `<nav class="links" aria-label="In this edition">${leadLinks.join("")}</nav>` : ""}
-</div>
-<img src="assets/night-office.webp" width="1672" height="941" alt="A black cat watches the lamp-lit desk in a rainy detective’s office.">
 </section>`);
 
   // Strip
@@ -594,46 +639,44 @@ ${leadLinks.length ? `<nav class="links" aria-label="In this edition">${leadLink
 }
 
 const STYLE = `
-:root{color-scheme:dark;--night:#04091c;--ink:#050d27;--ice:#d1efff;--sky:#8bc7ff;--muted:#a7c3ef;--lime:#beff46;--rule:#2a467a;--fail:#ff9f97;--paper:#c1e2fa;--panel:#071536;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;--serif:Georgia,"Times New Roman",serif}
+${fontFaces("assets/fonts/")}
+:root{color-scheme:dark;--night:#04091c;--ink:#04091c;--text:#f7f3e9;--muted:#c8c1b5;--lime:#beff46;--rule:#938d81;--fail:#ff9f97;--paper:#ede6d6;--panel:#071536;--display:"Luckiest Guy",Impact,"Arial Narrow",sans-serif;--sans:"IBM Plex Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--mono:"IBM Plex Mono","SFMono-Regular",Consolas,"Liberation Mono",monospace}
 *{box-sizing:border-box}
-.hero>*,.columns>*,.entry>*{min-width:0}
-body{background:var(--night);color:var(--ice);margin:0 auto;width:min(1160px,92%);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow-wrap:anywhere}
+.columns>*,.entry>*{min-width:0}
+body{background:var(--night);color:var(--text);margin:0 auto;width:min(1160px,94%);font:400 16px/1.5 var(--sans);overflow-wrap:anywhere;container-type:inline-size}
+strong,b{font-weight:600}
 a{color:inherit;text-underline-offset:.2em}a:hover,summary:hover{color:var(--lime)}
 a:focus-visible,summary:focus-visible{outline:3px solid var(--lime);outline-offset:3px}
 .skip{position:absolute;top:-100px;padding:12px;background:var(--night)}.skip:focus{top:8px;z-index:3}
-header,footer,.row,.label,.links{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-header{padding:16px 0 12px;border-bottom:4px double var(--sky);display:grid;grid-template-columns:1fr auto 1fr}
-header img{width:64px;height:64px;vertical-align:middle}
-.brand{display:flex;align-items:center;gap:8px;color:var(--lime)}
-.micro,time,.edition,.label,.stats span,dt{font:700 12px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase}
-time,.edition{text-align:right;color:var(--sky)}
-.name{font:700 clamp(28px,4.8vw,60px)/1 var(--serif);letter-spacing:-.06em;text-align:center}
-h1,h2,h3,p,figure,dl,dd,ol{margin:0}h1,h2{font-family:var(--serif);letter-spacing:-.04em;line-height:1.04}
-h1{font-size:clamp(40px,5.35vw,70px);text-wrap:balance;margin:16px 0}
-em{color:var(--lime)}
-h2{font-size:clamp(27px,3.3vw,40px)}
-h3{font:700 12px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--sky);margin:12px 0 8px}
-.hero,.columns{display:grid;grid-template-columns:1fr 1.08fr;gap:32px;padding:24px 0}
-.hero{align-items:center}
-.hero img,.wall img{display:block;width:100%;height:auto;aspect-ratio:1672/941}
-.hero p{font:20px/1.38 var(--serif);max-width:46ch}
-.hero .micro,.label{color:var(--sky)}
+.imprint,footer,.row,.label,.links{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.cover{display:block;width:100%;height:auto;aspect-ratio:1672/941}
+.imprint{border-top:1px solid var(--rule);border-bottom:4px double var(--rule);padding:10px 0;gap:6px 16px}
+.micro,time,.edition,.label,.stats span,dt{color:var(--muted);font:500 13px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase}
+h1,h2,h3,p,figure,dl,dd,ol{margin:0}
+.name,h1,h2{font-family:var(--display);font-weight:400;font-synthesis:none;line-height:1.04;letter-spacing:.012em;text-wrap:balance;color:var(--text)}
+.name{font-size:clamp(23px,3cqi,32px);text-transform:uppercase}
+h1{font-size:clamp(38px,7.5cqi,84px);margin:20px 0 12px}
+h2{font-size:clamp(30px,4.2cqi,46px)}
+h3{font:500 13px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:12px 0 8px}
+.hero{padding:0}
+.intro{font-size:clamp(16px,1.86cqi,20px);line-height:1.45;max-width:73ch}
+.columns{display:grid;gap:32px}
+.wall img{display:block;width:100%;height:auto;aspect-ratio:1672/941}
 .links{justify-content:flex-start;gap:24px;margin-top:16px;font-weight:600;font-size:14px}
 .links a{display:inline-flex;align-items:center;gap:6px;min-height:44px}
 .links .primary{background:var(--lime);color:var(--ink);text-decoration:none;padding:0 16px}
-.primary:hover{background:var(--ice)}
+.primary:hover{background:var(--text)}
 .ext{font:400 12px/1.2 var(--mono);color:var(--muted)}
-.stats{display:grid;grid-template-columns:repeat(6,1fr);background:var(--paper);color:var(--ink);padding:16px 0}
-.stats div{text-align:center;border-left:1px solid #6e96bc;padding:0 4px}
+.stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:var(--paper);color:var(--ink);padding:14px 0;margin-top:20px}
+.stats div{text-align:center;border-left:1px solid var(--rule);padding:0 4px}
 .stats div:first-child{border:0}
-.stats b{display:block;font:700 32px/1.1 var(--serif);font-variant-numeric:tabular-nums}
-.stats span{letter-spacing:.04em}
+.stats b{display:block;font:600 clamp(24px,3cqi,34px)/1.12 var(--sans);font-variant-numeric:tabular-nums}
+.stats span{color:inherit;letter-spacing:0;display:block;font-size:12px;margin-top:4px}
 .notice{border:1px solid var(--fail);color:var(--fail);padding:12px;margin-top:16px}
 .columns{grid-template-columns:1.08fr 1fr;padding:32px 0}
 article{border-right:1px solid var(--rule);padding-right:32px}
 .columns h2{margin:12px 0}
-code,pre,.record,.queue b{font:14px/1.5 var(--mono)}
-code,.record,.queue b{font-weight:700}
+code,pre,.record,.queue b{font:500 15px/1.5 var(--mono);font-variant-ligatures:none}
 article p{margin-bottom:12px}
 .row,.queue a,.queue .item,summary,.entry{border-top:1px solid var(--rule);padding:12px 0}
 .row{font-size:15px;gap:4px 12px}
@@ -644,14 +687,14 @@ article p{margin-bottom:12px}
 .queue a:hover b,.entry:hover .record{text-decoration:underline}
 .queue span,.muted,footer{color:var(--muted);font-size:14px}
 details{border-bottom:1px solid var(--rule)}
-summary{font-weight:600;cursor:pointer;color:var(--sky);min-height:48px}
+summary{font-weight:600;cursor:pointer;color:var(--muted);min-height:48px}
 details[open] summary{margin-bottom:8px}
 .wall{position:relative;container-type:inline-size}
-.wall b{position:absolute;display:grid;place-items:center;white-space:nowrap;overflow:hidden;color:var(--ink);font:700 1.42cqw/1 var(--mono)}
+.wall b{position:absolute;display:grid;place-items:center;white-space:nowrap;overflow:hidden;color:var(--ink);font:500 1.38cqw/1 var(--mono)}
 .caption{padding:16px 0}
 #cases{padding:32px 0 16px}
 #cases .label{margin-bottom:12px}
-#register{text-transform:none;letter-spacing:-.04em;color:var(--ice);font:700 clamp(27px,3.3vw,40px)/1.04 var(--serif)}
+
 .register{list-style:none;padding:0}
 .entry{display:grid;grid-template-columns:32px 1fr 1.12fr 1.54fr 24px;gap:12px;text-decoration:none;align-items:center;font-size:15px;min-height:54px}
 .entry small{font:13px var(--mono);color:var(--muted)}
@@ -661,8 +704,8 @@ details[open] summary{margin-bottom:8px}
 .entry .note{color:var(--muted);font-size:14px}
 .ledger{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px 24px;padding-bottom:16px}
 .ledger div{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--rule);padding-top:4px}
-dt{color:var(--sky)}dd{font:700 14px/1.5 var(--mono)}
-details:target{background:var(--panel);outline:2px solid var(--sky);outline-offset:4px}
+dd{font:500 14px/1.5 var(--mono)}
+details:target{background:var(--panel);outline:2px solid var(--muted);outline-offset:4px}
 details p,pre{margin-bottom:16px}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);font-size:13px;line-height:1.55}
 .reports{padding-top:32px}.reports h2{margin-bottom:16px}
 footer{padding:24px 0 36px}
@@ -670,21 +713,19 @@ footer a{padding:12px 0}
 @media(max-width:1065px){
 .wall{display:grid;grid-template-columns:1fr 1fr;gap:1px}
 .wall img{grid-column:1/-1}
-.wall b{position:static;width:auto!important;height:auto!important;font:700 14px/1.4 var(--mono);background:var(--paper);padding:8px}
+.wall b{position:static;width:auto!important;height:auto!important;font:500 14px/1.4 var(--mono);background:var(--paper);padding:8px}
 }
 @media(max-width:920px){
-header{grid-template-columns:auto 1fr auto}.brand span{display:none}
-.hero,.columns{gap:20px}.hero p{font-size:18px}article{padding-right:20px}
+.columns{gap:20px}article{padding-right:20px}
 .stats span{font-size:11px}.entry{grid-template-columns:24px 1fr 1.2fr 20px;gap:4px 12px}.entry .note{grid-column:2/4}.entry:after{grid-area:1/4/3/5}
 }
 @media(max-width:740px){
-header{grid-template-columns:52px 1fr;gap:4px 12px}.brand{grid-row:span 2}header img{width:52px;height:52px}.name,time,.edition{text-align:left}
-.hero,.columns{grid-template-columns:1fr}.hero{padding:20px 0}.hero h1{margin:12px 0}.hero .links{margin-top:12px}
-.stats{grid-template-columns:repeat(3,1fr);row-gap:16px}.stats div:nth-child(4){border:0}.stats b{font-size:26px}
+.columns{grid-template-columns:1fr}.imprint{padding:8px 0}time{font-size:12px}
+.stats{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:14px}.stats div:nth-child(4){border:0}
 article{border:0;padding:0}.columns{padding:24px 0}
 .entry{grid-template-columns:24px 1fr 16px;gap:4px 8px}.entry .note,.entry strong{grid-column:2}.entry:after{grid-area:1/3/4/4}
 .links{gap:16px}.links .primary{padding:0 12px}footer{display:block}footer a{display:inline-block}
 }
-@media(max-width:440px){.name{font-size:6.65vw}.stats span{font-size:10px;letter-spacing:0}.links{font-size:13px}.links .primary{padding:0 8px}}
+@media(max-width:440px){.stats span{font-size:10px}.links{font-size:13px}.links .primary{padding:0 8px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 `;

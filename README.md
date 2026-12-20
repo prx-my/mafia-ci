@@ -48,6 +48,12 @@ The Doctor repairs through Tirion, which authenticates on its own (e.g. a Claude
 
 Built with Tirion. Claude Code assisted with planning and review.
 
+- Art and design: ChatGPT (Codex) image generation (the title card, office, evidence wall, case file and cat in `assets/report/`).
+- Fonts, bundled from [Fontsource](https://fontsource.org) and copied with their licences into each night's `assets/fonts/`:
+  - Luckiest Guy by Astigmatic, Apache License 2.0 (`@fontsource/luckiest-guy`), for the masthead and headlines.
+  - IBM Plex Sans by IBM, SIL Open Font License 1.1 (`@fontsource/ibm-plex-sans`), for body text.
+  - IBM Plex Mono by IBM, SIL Open Font License 1.1 (`@fontsource/ibm-plex-mono`), for test names.
+
 ## License
 
 MIT

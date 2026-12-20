@@ -388,7 +388,8 @@ function bookType(f: Facts, input: CasePageInput): string {
     : `<div><span>${esc(f.proven ? "No recorded orders available." : "No test orders were recorded.")}</span></div>`;
   const foot = f.reasons[0] ?? f.setup ?? (f.rows.length ? `${f.rows.length} ${f.rows.length === 1 ? "observation" : "observations"} recorded` : "");
   const title = `Case ${f.name}`;
-  const titleSize = Math.min(2.8, Math.floor((30 / (title.length * 0.56)) * 100) / 100);
+  // Luckiest Guy runs about 0.66em per glyph; fit the title into the left page's header.
+  const titleSize = Math.min(2.8, Math.floor((26 / (title.length * 0.66)) * 100) / 100);
   const notes = [...f.reasons.slice(f.reasons[0] === foot ? 1 : 0, 2), ...(f.leakLine ? [f.leakLine] : [])];
   const links = [
     input.diff ? `<span class="bk-link l-patch">View patch ↗</span>` : "",

@@ -1,8 +1,17 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { caseFileNames, renderGazettePage, safeExternalUrl, type LooseFacts } from "../../src/report/gazette-page.js";
+import {
+  REPORT_FONTS,
+  caseFileNames,
+  copyNightFonts,
+  defaultAssetsDir,
+  fontFaces,
+  renderGazettePage,
+  safeExternalUrl,
+  type LooseFacts,
+} from "../../src/report/gazette-page.js";
 import { renderGazette, saveGazette, type GazetteFacts } from "../../src/report/gazette.js";
 import { smokeFacts } from "./smoke-fixture.js";
 
@@ -25,10 +34,10 @@ describe("renderGazettePage", () => {
   it("is a complete static document with the night's title and the offline lead", () => {
     expect(html.startsWith("<!doctype html>")).toBe(true);
     expect(html).toContain("<title>The Night Shift Gazette · 20 December 2026 · Mafia CI</title>");
-    expect(html).toContain('<time datetime="2026-12-20">20 Dec 2026</time>');
-    expect(html).toContain('<h1 id="headline">By dawn, 3 cases had <em>a culprit.</em></h1>');
+    expect(html).toContain('<time datetime="2026-12-20">Morning edition · 20 Dec 2026</time>');
+    expect(html).toContain('<h1 class="headline" id="headline">By dawn, 3 cases had a culprit.</h1>');
     expect(html).toContain(
-      "<p>The night shift ran 813 experiments across 13 cases. One repair passed locally without a quality gate. Two were rejected. Three runs ended without a verdict.</p>",
+      '<p class="intro">The night shift ran 813 experiments across 13 cases. One repair passed locally without a quality gate. Two were rejected. Three runs ended without a verdict.</p>',
     );
     expect(html.match(/<h1[ >]/g)).toHaveLength(1);
     expect(html.match(/<style>/g)).toHaveLength(1);
@@ -36,15 +45,15 @@ describe("renderGazettePage", () => {
 
   it("uses no script, no remote resource and only relative asset URLs", () => {
     expect(html).not.toMatch(/<script/i);
-    expect(html).not.toMatch(/@import|url\(|@font-face/);
+    expect(html).not.toMatch(/@import/);
+    // The only CSS URLs are the bundled fonts, relative to the page.
+    for (const url of html.matchAll(/url\("?([^")]*)"?\)/g)) expect(url[1]).toMatch(/^assets\/fonts\/[\w-]+\.woff2$/);
     const sources = [...html.matchAll(/\ssrc="([^"]*)"/g)].map((m) => m[1] as string);
     expect(sources.length).toBeGreaterThan(0);
     for (const src of sources) {
       expect(src).not.toContain("http");
       expect(src.startsWith("assets/")).toBe(true);
     }
-    expect(html).toContain('src="assets/night-office.webp"');
-    expect(html).toContain('src="assets/cat.webp"');
     expect(html).not.toContain("cat-avatar");
   });
 
@@ -111,7 +120,7 @@ describe("renderGazettePage", () => {
   it("uses accepted prose and drops prose with an invented number", () => {
     const prose = { headline: "Three culprits walk into a bar", intro: "813 experiments later.", signoff: "Coffee is on the Judge." };
     const page = renderGazettePage(smokeFacts(), prose);
-    expect(page).toContain("Three culprits walk into <em>a bar</em>");
+    expect(page).toContain(">Three culprits walk into a bar</h1>");
     expect(page).toContain("Coffee is on the Judge.");
     const refused = renderGazettePage(smokeFacts(), { ...prose, intro: "We ran 9000 experiments." });
     expect(refused).toContain("By dawn, 3 cases had");
@@ -138,7 +147,7 @@ describe("empty and partial states", () => {
 
   it("renders an empty night", () => {
     const page = renderGazettePage({ night: "2026-12-21", counts, cases: [], needsAttention: [] });
-    expect(page).toContain('<h1 id="headline">A quiet desk <em>at dawn.</em></h1>');
+    expect(page).toContain('<h1 class="headline" id="headline">A quiet desk at dawn.</h1>');
     expect(page).toContain("No cases were recorded overnight.");
     expect(page).toContain("No cases recorded.");
     expect(page).toContain("No cases flagged for review.");
@@ -217,6 +226,91 @@ describe("the Markdown Gazette's leak line", () => {
   });
 });
 
+describe("type and colour", () => {
+  const BLUE_TEXT = ["#d1efff", "#8bc7ff", "#a7c3ef", "#cff2ff"];
+  const caseCss = readFileSync(join(defaultAssetsDir(), "case.css"), "utf8");
+  const frontCss = (() => {
+    const html = renderGazettePage(smokeFacts());
+    return html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
+  })();
+
+  it("opens on the title card as the full-width hero, then the masthead and the headline", () => {
+    const html = renderGazettePage(smokeFacts());
+    const cover = html.indexOf('<img class="cover" src="assets/title.webp" width="1672" height="941" alt="Mafia CI. A black cat');
+    const masthead = html.indexOf('<div class="name">The Night Shift Gazette</div>');
+    const headline = html.indexOf('<h1 class="headline"');
+    expect(cover).toBeGreaterThan(0);
+    expect(masthead).toBeGreaterThan(cover);
+    expect(headline).toBeGreaterThan(masthead);
+    expect(frontCss).toContain(".cover{display:block;width:100%;height:auto;aspect-ratio:1672/941}");
+    expect(html).not.toContain("night-office.webp");
+  });
+
+  it("uses Luckiest Guy for display, Plex Sans for prose and Plex Mono for test names, never a serif", () => {
+    for (const css of [frontCss, caseCss]) {
+      expect(css).toContain('"Luckiest Guy",Impact,"Arial Narrow",sans-serif');
+      expect(css).toContain('"IBM Plex Sans"');
+      expect(css).toContain('"IBM Plex Mono"');
+      expect(css).not.toMatch(/georgia|times new roman/i);
+      expect(css.replace(/sans-serif/g, "")).not.toMatch(/serif/i);
+      expect(css).toContain("font-display:swap");
+    }
+    for (const url of caseCss.matchAll(/url\("?([^")]*)"?\)/g)) expect(url[1]).toMatch(/^fonts\/[\w-]+\.woff2$/);
+  });
+
+  it("credits the fonts, their licences and the art in the README", () => {
+    const readme = readFileSync(join(defaultAssetsDir(), "..", "..", "README.md"), "utf8");
+    const credits = readme.slice(readme.indexOf("## Credits"), readme.indexOf("## License"));
+    for (const name of ["Luckiest Guy", "IBM Plex Sans", "IBM Plex Mono", "SIL Open Font License", "Art and design: ChatGPT (Codex) image generation"]) {
+      expect(credits).toContain(name);
+    }
+  });
+
+  it("has no blue text colours in either page's CSS", () => {
+    for (const css of [frontCss, caseCss]) for (const blue of BLUE_TEXT) expect(css.toLowerCase()).not.toContain(blue);
+  });
+
+  it("copies only the used latin woff2 files and each package's licence", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fonts-"));
+    try {
+      const fontsource = join(dir, "@fontsource");
+      for (const pkg of ["luckiest-guy", "ibm-plex-sans", "ibm-plex-mono"]) {
+        mkdirSync(join(fontsource, pkg, "files"), { recursive: true });
+        writeFileSync(join(fontsource, pkg, "LICENSE"), `OFL ${pkg}`);
+      }
+      const all = [
+        "luckiest-guy/files/luckiest-guy-latin-400-normal.woff2",
+        "ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2",
+        "ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2",
+        "ibm-plex-sans/files/ibm-plex-sans-latin-700-normal.woff2",
+        "ibm-plex-sans/files/ibm-plex-sans-cyrillic-400-normal.woff2",
+        "ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2",
+        "ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff",
+      ];
+      for (const file of all) writeFileSync(join(fontsource, file), file);
+      const night = join(dir, "night");
+      copyNightFonts(night, fontsource);
+      expect(new Set(readdirSync(join(night, "assets", "fonts")))).toEqual(
+        new Set([
+          "ibm-plex-mono-LICENSE.txt",
+          "ibm-plex-mono-latin-500-normal.woff2",
+          "ibm-plex-sans-LICENSE.txt",
+          "ibm-plex-sans-latin-400-normal.woff2",
+          "ibm-plex-sans-latin-600-normal.woff2",
+          "luckiest-guy-LICENSE.txt",
+          "luckiest-guy-latin-400-normal.woff2",
+        ]),
+      );
+      expect(readFileSync(join(night, "assets", "fonts", "luckiest-guy-LICENSE.txt"), "utf8")).toBe("OFL luckiest-guy");
+      // Every font the CSS declares is one that was copied.
+      for (const font of REPORT_FONTS) expect(fontFaces("assets/fonts/")).toContain(`url("assets/fonts/${font.file}")`);
+      expect(copyNightFonts(join(dir, "other"), join(dir, "missing"))).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("saveGazette", () => {
   let dir: string;
   beforeEach(() => {
@@ -229,7 +323,9 @@ describe("saveGazette", () => {
     saveGazette(dir, { facts });
     const night = join(dir, facts.night);
     expect(readdirSync(night).sort((a, b) => a.localeCompare(b))).toEqual(["assets", "gazette.json", "gazette.md", "index.html"]);
-    expect(readdirSync(join(night, "assets")).sort((a, b) => a.localeCompare(b))).toEqual([
+    // assets/fonts/ appears only where the Fontsource packages are installed (see the fonts tests).
+    const shipped = readdirSync(join(night, "assets")).filter((name) => name !== "fonts");
+    expect(shipped.sort((a, b) => a.localeCompare(b))).toEqual([
       "case.css",
       "case.js",
       "cat.webp",
