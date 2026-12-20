@@ -6,15 +6,15 @@ Tirion built this project, one session at a time. For each task, Claude Code wro
 tirion -C <repo> --prompt @<brief> --format jsonl --result-file <file> --access workspace --shell-sandbox required
 ```
 
-Claude Code made those commits after review, each with a `Built-with: Tirion` trailer. One commit has no session: `1da8baf chore: initialize repository` is the empty repo, made by hand. Two commits carry `Built-with: Claude Code` instead (see [How to check](#how-to-check)).
+Claude Code made those commits after review, each with a `Built-with: Tirion` trailer. Five commits carry `Built-with: Claude Code` instead: the empty repo, the hand-labelled benchmark ground truth, a benchmark pin and two design mockups (see [How to check](#how-to-check)). Two `Built-with: Tirion` commits, `4e1dd74` and `34dd1e9`, have no matching session in the export (see below the table).
 
 ## Totals
 
 The data comes from `tirion sessions list --repo mafia-ci --json`, with one row for each Tirion session that worked in this repo.
 
-- Sessions: 31 (29 completed, 2 failed).
-- Tool calls: 1117.
-- Cost estimate: $104.49 in total. This is Tirion's own local estimate (`usd_origin: local_estimate`). A Claude plan subscription covered the work, so this is not billed spend.
+- Sessions: 45 (43 completed, 2 failed). Seven completed sessions ended their last turn as incomplete (their last check did not pass inside the session); the two from 2026-12-21 are noted in the table.
+- Tool calls: 1789.
+- Cost estimate: $155.25 in total. This is Tirion's own local estimate (`usd_origin: local_estimate`). A Claude plan subscription covered the work, so this is not billed spend.
 
 ## Sessions
 
@@ -53,10 +53,26 @@ Each commit is listed under the latest session that started before the commit ti
 | 2026-12-20 11:54 | `sess_d529a5bce42e195d` | completed | 2 | 44 | $3.79 | `d99f559` feat(notify): post the gazette and cases in the morning style<br>`6da9a3d` test(report): guard report css against uppercase and tiny text<br>`88d48cd` fix(report): drop eyebrow and hairline text from report pages<br>`3798d42` fix(report): put the order size and result back on the wall<br>`2fce255` fix(notify): avoid an object literal parameter default |
 | 2026-12-20 12:28 | `sess_5f2c64459edf9fd7` | completed | 2 | 22 | $2.04 | `001785b` fix(docker): add a compiler and git to the sandbox image<br>`b0096b2` fix(sandbox): pretend scm versions, rebuild changed images, add modules<br>`735f80f` feat(sandbox): install declared distributions of missing modules |
 | 2026-12-20 18:19 | `sess_b56b2d17a91dc1c2` | completed | 2 | 24 | $1.31 | `96e04f7` fix(tirion): drop api keys and bot tokens from the tirion env<br>`474a96f` feat(cli): load .env from the project root at startup |
+| 2026-12-20 18:36 | `sess_4d2503e553df7e30` | completed | 1 | 16 | $0.75 | `3130ffe` docs: add the tirion build journal and sonarqube gate badge |
+| 2026-12-20 19:20 | `sess_629ac356a7982ff8` | completed | 1 | 40 | $3.20 | `ffb14b5` feat(judge): plain-words repair PRs with labels and a gate verdict |
+| 2026-12-20 19:31 | `sess_b19259a54d865f77` | completed | 1 | 49 | $2.68 | `40043b6` feat(pages): publish each night's gazette on github pages |
+| 2026-12-20 19:40 | `sess_cadea2b10b7040ca` | completed | 1 | 30 | $1.26 | `8454e45` docs(readme): rewrite the readme and check it against the code |
+| 2026-12-21 00:50 | `sess_e8cd126edca525d0` | completed | 2 | 91 | $8.15 | `e7296fd` feat(notify): plain-word Gazette cards and evidence reply<br>`278ecde` feat(report): add the fix and the check list to each Gazette case |
+| 2026-12-21 01:46 | `sess_77e67067a7a488dd` | completed | 1 | 96 | $9.60 | `12da41a` chore(deps): drop the unused Fontsource packages<br>`99aa041` feat(report): print the web Gazette as a Mafia CI newspaper<br>`667f16c` fix(notify): run git through bin() in isPublicNight<br>`c33f4f8` docs(design): add the approved newspaper mockup and its fonts (Built-with: Claude Code, the mockup this session's brief used) |
+| 2026-12-21 02:08 | `sess_a5853f8ebd083018` | completed | 1 | 56 | $5.86 | `b08e2fe` docs(setup): document the commands, operators and Slack reinstall<br>`acd227c` feat(notify): add /goodnight, /wakeup and /nightshift with operators<br>`fc382f6` feat(workflow): add the daily 01:00 night and 09:00 paper schedule<br>`780f2cc` feat(workflow): start the night detached with a live heartbeat<br>`3302ad4` feat(workflow): stop the night cleanly on SIGTERM and resume it |
+| 2026-12-21 02:27 | `sess_97532ba9d1806310` | completed | 1 | 87 | $8.27 | `4f20627` docs(readme): credit Chomsky, Newsreader, Source Serif 4, Courier Prime<br>`f6d0aac` feat(report): newspaper fixes, what needs you and what went wrong<br>`a42b9ee` docs(design): add the newspaper fixes mockup (Built-with: Claude Code, the mockup this session's brief used) |
+| 2026-12-21 02:51 | `sess_1828834dc40dec58` | completed | 1 | 42 | $2.24 | `a481179` feat(workflow): trace steps and agent calls to trace.jsonl<br>`f3fe157` feat(score): run night scoring through omega-sdk evaluate() |
+| 2026-12-21 03:03 | `sess_d4f00f1a8c3eb4f6` | completed (last turn incomplete) | 1 | 60 | $3.38 | `b93f350` chore(cli): keep Omega telemetry off unless opted in<br>`003dab5` feat(workflow): recall past cases for the Scout and Detective<br>`e5252cb` feat(detective): try recalled culprits first in ddmin<br>`ee14e5d` feat(store): remember solved cases with omega-memory<br>Stopped early on Docker tests the sandbox blocked; Claude Code ran the full suite: 760/760. |
+| 2026-12-21 03:20 | `sess_b1e5b94736794bd9` | completed (last turn incomplete) | 1 | 28 | $1.99 | `35e6a3e` fix(judge): accept a SonarQube gate only for the PR's exact commit<br>Stopped early on Docker tests the sandbox blocked; Claude Code ran the full suite: 772/772. |
+| 2026-12-21 03:36 | `sess_cd8582f7dd1749d1` | completed | 2 | 19 | $1.13 | `62bdde7` ci: build the conductor image and check compose.yaml<br>`edd480b` docs: add a Try it in 2 minutes section and docs/docker.md<br>`70b497a` feat(docker): run Mafia CI from a container with compose<br>The second turn fixed the Omega store key after Claude Code's real Docker run. |
+| 2026-12-21 03:55 | `sess_586c29ae75b3dd33` | completed | 1 | 42 | $1.67 | `1929797` Merge origin/main into gazette-chat-cards (merge conflict resolution) |
+| 2026-12-21 04:11 | `sess_e1de6aa682d9eca9` | completed | 1 | 16 | $0.56 | `ecc7c50` fix(notify): call ref explicitly and seed reduce for SonarQube |
+
+Two commits have no session in the export: `4e1dd74` fix(discovery): run always-failing tests alone before ruling them out, and `34dd1e9` feat(report): say which tests were run alone and why, both at 2026-12-20 19:53 IST and both `Built-with: Tirion`. The only session started before them, `sess_cadea2b10b7040ca`, was the README task and ended at 19:45, so they are not listed under it.
 
 ## Tirion acting on SonarQube
 
-CI runs a SonarQube Cloud scan on every push (`.github/workflows/ci.yml`). The quality gate on main failed twice. Both times, Tirion fixed every listed issue. It added no suppressions and did not change the gate.
+CI runs a SonarQube Cloud scan on every push (`.github/workflows/ci.yml`). The quality gate on main failed three times. Each time, Tirion fixed every listed issue. It added no suppressions and did not change the gate.
 
 1. `sess_66fb50ca2dddaff8`: the gate failed on `new_reliability_rating` 4 and `new_security_rating` 2. The issues were a sort without a compare function, super-linear regexes, and programs looked up through `PATH`. The fixes are in two commits:
    - `f90224f` fix(judge): make integrity regexes linear and explicit
@@ -72,17 +88,19 @@ CI runs a SonarQube Cloud scan on every push (`.github/workflows/ci.yml`). The q
    - `cf8432a` refactor: use a constant for the evidence page default targets
 
    Export: [sess_51780e559d897d41.html](build-sessions/sess_51780e559d897d41.html)
+3. `sess_e1de6aa682d9eca9` (2026-12-21): the gate failed on new code with reliability rating C. Two issues caused it: `typescript:S7727` in `src/notify/cards.ts` (a function passed straight to `.map`, which also hands it the index) and `typescript:S6959` in `src/notify/discord.ts` (a `reduce` with no initial value, which throws on a message with no text). Tirion fixed both without suppressions and added a test for each. The gate on `main` passes again, at `ecc7c50`:
+   - `ecc7c50` fix(notify): call ref explicitly and seed reduce for SonarQube
 
-The exports are Tirion's own `tirion sessions export --html` output, with secrets redacted. Each one is a single file that opens in any browser. Read any commit with `git show <hash>`.
+The first two exports are Tirion's own `tirion sessions export --html` output, with secrets redacted. Each one is a single file that opens in any browser. Read any commit with `git show <hash>`.
 
 ## How to check
 
 - Count the trailers and compare with the total:
 
   ```sh
-  git log --grep "Built-with: Tirion" --oneline | wc -l   # 81
-  git log --oneline | wc -l                               # 84
+  git log --format='%(trailers:key=Built-with,valueonly)' | sort | uniq -c   # 111 Tirion, 5 Claude Code
+  git log --oneline | wc -l                                                  # 116
   ```
 
-  The other 3 commits carry `Built-with: Claude Code`: `1da8baf` (the empty repo), `6ba7330` (the hand-labelled benchmark ground truth) and `84de0ca` (pinning the clean control to its full commit sha). List them with `git log --format='%h %(trailers:key=Built-with,valueonly)' | grep -v Tirion`.
+  These counts are for `main` at `ecc7c50`, before the commit that added this update; each later commit adds one. The 5 commits with `Built-with: Claude Code` are `1da8baf` (the empty repo), `6ba7330` (the hand-labelled benchmark ground truth), `84de0ca` (pinning the clean control to its full commit sha), `c33f4f8` (the newspaper mockup) and `a42b9ee` (the newspaper fixes mockup). List them with `git log --format='%h %(trailers:key=Built-with,valueonly)' | grep -v Tirion`.
 - Open the two session exports in [docs/build-sessions/](build-sessions/).

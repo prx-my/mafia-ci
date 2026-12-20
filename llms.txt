@@ -1,0 +1,32 @@
+# Mafia CI
+
+> Mafia CI finds the test that breaks your other tests, proves it, fixes it with Tirion, and has SonarQube check the fix, overnight. It is a TypeScript (Node 22) crew of Omega agents for order-dependent tests in Python/pytest projects: a Scout runs the suite in shuffled orders in Docker, a Detective proves each culprit by experiment (alone, in order, reversed, ddmin), a Doctor has Tirion write a fix, and a Judge applies integrity rules and 8 checks, opens a PR and waits for the SonarQube gate on the PR's exact commit. A morning paper, the Night Shift Gazette, reports the night on the web, Discord and Slack, where a human approves or rejects each fix. Every experiment and effect is a keyed, checkpointed record, so a killed night resumes with no repeated work.
+
+## README sections
+
+- [Overview](README.md): what it is and why order-dependent tests matter
+- [Proof it works](README.md#proof-it-works): the live PR, findings, benchmark, plug test, and what has not happened yet
+- [Try it in 2 minutes](README.md#try-it-in-2-minutes): Docker and npm quick start
+- [How a night works](README.md#how-a-night-works): Scout, Detective, Doctor, Judge and the Gazette, with their source files
+- [Why trust a fix](README.md#why-trust-a-fix): integrity rules, the 8 checks, the gate on the exact commit, human approval
+- [Omega](README.md#omega): core, memory and SDK, and telemetry
+- [Discord and Slack](README.md#discord-and-slack): cards, buttons, commands, operators, schedule, early edition
+- [Commands](README.md#commands): every CLI command
+- [Configuration](README.md#configuration): every environment variable
+- [Limits](README.md#limits-honestly): what it does not do yet
+
+## Docs
+
+- [Repository map](docs/repo-map.md): every file, a "Where is…?" index, and the data on disk
+- [Findings](docs/findings.md): order-dependent tests Mafia CI found in real projects
+- [Build journal](docs/build-journal.md): every Tirion session and commit, and the SonarQube fixes
+- [Docker](docs/docker.md): running Mafia CI in a container
+- [Discord setup](docs/setup-discord.md): the bot, commands, schedule and buttons
+- [Slack setup](docs/setup-slack.md): the Socket Mode app and its manifest
+- [Benchmark ground truth](benchmark/ground-truth/README.md): how the hand labels are scored
+
+## Optional
+
+- [AGENTS.md](AGENTS.md): instructions for AI coding agents
+- [package.json](package.json): scripts and pinned dependencies
+- [compose.yaml](compose.yaml): the Docker services

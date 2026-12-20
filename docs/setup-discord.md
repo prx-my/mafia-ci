@@ -1,5 +1,7 @@
 # Discord setup
 
+Quick link: [Add Mafia CI to your Discord server](https://discord.com/oauth2/authorize?client_id=1584267401317584938&scope=bot+applications.commands&permissions=35840). That invites the bot Prakhar runs for the hackathon demo, which answers only while his machine runs Mafia CI. For your own bot, follow this guide and use the same link with your application id in place of `1584267401317584938`.
+
 The Night Shift Gazette posts to one Discord channel: a header with the night's totals and a
 "Needs your attention" list, then one embed per case. Cases with a pull request get ✅ Approve and
 ❌ Reject; every case gets 🔁 Evidence.
