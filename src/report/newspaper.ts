@@ -128,8 +128,10 @@ li{padding:3px 0}
 .repair p,.story p{margin:6px 0 14px}
 code,pre{font:400 .95em/1.25 var(--mono);word-break:normal;overflow-wrap:normal;hyphens:none}
 pre{font-size:clamp(15px,1.65cqw,18px);padding:15px 20px;overflow:auto;background:#fffdf68c;box-shadow:0 1px 3px #3a2d172c,inset 0 0 20px #95743f0b}
-.clip span{display:block}
-.add{color:#123274}
+.repair pre{white-space:normal;padding-inline:0;--inset:20px;--hang:3ch}
+.repair pre>span{display:block;white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.25em;padding-inline:calc(var(--inset) + var(--hang)) var(--inset);text-indent:calc(-1 * var(--hang))}
+.repair .add{color:#2e6b3c;background:rgba(46,107,60,.2);box-shadow:inset 3px 0 0 #2e6b3c}
+.repair .del{color:#a3302a;background:rgba(163,48,42,.18);box-shadow:inset 3px 0 0 #a3302a}
 .full{font-size:15px;margin-top:10px}
 .names{font-size:15px}
 .names dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 15px;margin:10px 0}
@@ -158,8 +160,6 @@ pre{font-size:clamp(15px,1.65cqw,18px);padding:15px 20px;overflow:auto;backgroun
  .blotter{padding:16px}
  .names dl{display:block}
  .names dt{margin-top:10px}
- .clip{white-space:pre-wrap;padding:12px}
- .clip span{text-indent:-1ch;padding-left:1ch}
 }
 @media(max-width:720px){
  body{padding:0 0 12px}
@@ -196,8 +196,6 @@ pre{font-size:clamp(15px,1.65cqw,18px);padding:15px 20px;overflow:auto;backgroun
  .people section+section{border-left:0;border-top:var(--box)}
  .people{margin-bottom:22px}
  .facts{margin-top:17px}
- .clip{font-size:clamp(13px,3.85cqw,16px);line-height:1.45;padding:11px 7px}
- .clip span{padding-bottom:3px}
  .names code{font-size:14px}
  .repair{margin:24px 0}
 }
@@ -211,6 +209,72 @@ pre{font-size:clamp(15px,1.65cqw,18px);padding:15px 20px;overflow:auto;backgroun
  details:not([open]){display:none}
 }
 @media(forced-colors:active){h2{color:CanvasText;background:none}.sheet:after,.sheet:before{display:none}}
+:focus:not(:focus-visible){outline:none}
+summary{width:fit-content;max-width:100%}
+.editor{padding:12px 0 11px;text-align:center;font-size:clamp(16px,1.76cqw,19px);line-height:1.35;text-wrap:balance;border-bottom:var(--line)}
+.editor strong{font:730 italic 1.16em/1.16 var(--display);margin-right:.22em}
+.editor a{text-decoration-thickness:1px}
+.front-notes{display:grid;grid-template-columns:1.63fr 1fr;gap:var(--gap);margin-top:clamp(21px,2.5cqw,30px)}
+.front-notes .blotter,.corrections{display:block;margin:0;padding:clamp(15px,1.9cqw,21px);border:var(--box)}
+.front-notes .blotter header{display:flex;gap:14px;text-align:left;margin-bottom:11px}
+.front-notes .cat{width:55px;margin:0}
+.front-notes .notice{padding:0;border:0}
+.front-notes .notice,.corrections{font-size:clamp(16px,1.6cqw,17.5px)}
+.blotter h3,.corrections h3{font:700 italic clamp(28px,3cqw,33px)/1.04 var(--display)}
+.corrections h3{margin:0 0 12px}
+.corrections p+p{margin-top:.6em}
+.corrections p{break-inside:avoid;text-wrap:pretty}
+.record{display:flow-root}
+.record>div{padding:0;border:none}
+.record>aside{float:right;width:37%;margin:0 0 16px var(--gap);padding-left:var(--gap);border-left:var(--line)}
+.record .evidence>:not(table),.record .nightlog>*,.record .repair>:is(h3,p){display:flow-root}
+.record .repair pre{overflow:visible;background:none;box-shadow:none;padding-block:0}
+.record .repair pre>span{display:flow-root;background-color:#fffdf68c}
+.record .repair pre>span:first-child{padding-top:12px}
+.record .repair pre>span:last-child{padding-bottom:12px}
+.record .repair pre>.add{background:linear-gradient(rgba(46,107,60,.2),rgba(46,107,60,.2)) #fffdf68c}
+.record .repair pre>.del{background:linear-gradient(rgba(163,48,42,.18),rgba(163,48,42,.18)) #fffdf68c}
+.record .evidence>table{width:auto}
+.facts ol{list-style:none;padding:0;line-height:1.28}
+.facts li{padding:4px 0 4px 1.32em;position:relative;text-wrap:pretty}
+.facts li:before{content:"✓";position:absolute;left:0;color:var(--blue)}
+.facts li.fail:before{content:"✕";color:var(--ink)}
+.nightlog{margin-top:23px}
+.nightlog .plain{container-type:inline-size}
+.nightlog li span{text-wrap:pretty}
+.nightlog h3{font-size:28px;font-style:italic}
+.nightlog ol{margin:8px 0 0;list-style:none;padding:0;font-size:16px}
+.nightlog li{display:grid;grid-template-columns:5.1ch 1em 1fr;align-items:baseline;break-inside:avoid}
+.nightlog time{font-variant-numeric:tabular-nums;font-weight:630}
+.nightlog li i{font-style:normal;text-align:center}
+@container(min-width:850px){
+ .nightlog ol{column-count:2;column-gap:calc(var(--gap) * 1.4);column-rule:var(--line)}
+}
+.record .repair{margin:25px 0 0}
+.record .repair h3{line-height:1.1}
+.repair .clip{--inset:16px;font-size:clamp(14px,1.51cqw,16.5px)}
+.names{margin-top:24px;clear:both}
+@container(max-width:825px){
+ .front-notes{grid-template-columns:1fr}
+ .record{display:flex;flex-direction:column}
+ .record>aside{float:none;width:auto;padding:0;margin:22px 0 0;border-left:0;order:1;display:block}
+ .record>.investigation,.record>.nightlog{order:0}
+ .record>.repair{order:2}
+}
+@container(max-width:600px){
+ .sheet .lead figure{margin:18px 0 0}
+ .editor{padding:12px 2px}
+ .editor strong{display:block;margin:0 0 5px;font-size:21px}
+ .editor .scope{display:block}
+ .repair pre,.repair .clip{--inset:8px;--hang:2ch}
+ .repair .clip{font-size:clamp(13px,3.85cqw,16px);line-height:1.4}
+ .nightlog li{padding:5px 0}
+ .front-notes .blotter header{gap:12px}
+ .names dd{margin-bottom:10px}
+}
+@media(max-width:720px){
+ .lead figure{margin-top:17px}
+}
 `;
 }
 
@@ -359,6 +423,42 @@ export function fixSizeSentence(c: GazetteCase): string | undefined {
   return `Tirion changed ${counted(c.fix.files, "file")} (+${c.fix.additions} ${c.fix.additions === 1 ? "line" : "lines"}, −${c.fix.deletions}).`;
 }
 
+/** The culprit→victim row with the most recorded runs; on a tie, the shorter order (the chat cards' choice). */
+export function strongestRun(c: GazetteCase): GazetteCase["evidence"][number] | undefined {
+  let best: GazetteCase["evidence"][number] | undefined;
+  let most = 0;
+  for (const row of c.evidence) {
+    const runs = row.label === "culprit→victim" ? (parseResult(row.result)?.runs ?? 0) : 0;
+    if (runs > most || (runs === most && runs > 0 && best && row.order.length < best.order.length)) [best, most] = [row, runs];
+  }
+  return best;
+}
+
+/** "failed all 5 times", "failed 3 of 5 times", "failed the one time it ran" (never "1 of 1 times"). */
+export function timesWords(failures: number, runs: number): string {
+  if (runs === 1) return `${failures ? "failed" : "passed"} the one time it ran`;
+  if (failures === 0) return `passed all ${runs} times`;
+  return failures === runs ? `failed all ${runs} times` : `failed ${failures} of ${runs} times`;
+}
+
+/**
+ * The story's sentence about the strongest run: "In a run of 349 tests with the subdirectories test
+ * ahead of it, it failed all 5 times.", or "Run right after the subdirectories test, it …" for the
+ * culprits and the failing test alone.
+ */
+export function strongestRunSentence(c: GazetteCase): string | undefined {
+  const row = strongestRun(c);
+  const result = row ? parseResult(row.result) : undefined;
+  if (!row || !result || !c.victim) return undefined;
+  const names = caseNames(c);
+  const at = row.order.lastIndexOf(c.victim);
+  const ahead = (at >= 0 ? row.order.slice(0, at) : row.order).filter((id) => c.culprits.includes(id));
+  const tests = ahead.length ? theTests(ahead.map((id) => names.get(id) as string)).replace(/^The/, "the") : "";
+  const words = timesWords(result.failures, result.runs);
+  if (tests && at === ahead.length && row.order.length === ahead.length + 1) return `Run right after ${tests}, it ${words}.`;
+  return `In a run of ${counted(row.order.length, "test")}${tests ? ` with ${tests} ahead of it` : ""}, it ${words}.`;
+}
+
 /** The offline story of a proven case: only facts, in short sentences. */
 function offlineStory(c: GazetteCase, kill: boolean): string[] {
   const proof = proofOf(c);
@@ -370,12 +470,14 @@ function offlineStory(c: GazetteCase, kill: boolean): string[] {
   const alone = proof?.alone ? parseResult(proof.alone.result) : undefined;
   if (alone) {
     first.push(
-      alone.failures === 0 ? `Run alone, the test passed ${alone.runs} of ${alone.runs} times.` : `Run alone, the test failed ${alone.failures} of ${alone.runs} times.`,
+      alone.runs === 1
+        ? `Run alone, the test ${alone.failures ? "failed" : "passed"} the one time it ran.`
+        : alone.failures === 0
+          ? `Run alone, the test passed ${alone.runs} of ${alone.runs} times.`
+          : `Run alone, the test failed ${alone.failures} of ${alone.runs} times.`,
     );
   }
-  const reduced = proof ? parseResult(proof.reduced.result) : undefined;
-  if (reduced) first.push(`Run right after ${culprits}, it failed ${reduced.failures} of ${reduced.runs} times.`);
-  else first.push(`It failed after ${culprits} ran first.`);
+  first.push(strongestRunSentence(c) ?? `It failed after ${culprits} ran first.`);
   paragraphs.push(first.join(" "));
   const reverse = proof ? parseResult(proof.reverse.result) : undefined;
   if (reverse) paragraphs.push(reverse.failures === 0 ? "With the order swapped, both passed." : "With the order swapped, it still failed.");

@@ -33,6 +33,8 @@ import { caseRecordPath } from "../../src/workflow/steps.js";
 import { buildGazette, patchFix, type GazetteCase, type GazetteFacts } from "../../src/report/gazette.js";
 import type { CaseRecord } from "../../src/workflow/night.js";
 import { NIGHT } from "./fixtures.js";
+import { CC_DIFF } from "./cookiecutter-night.js";
+import { renderCasePage } from "../../src/report/case-page.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mafia-cards-"));
 const EMPTY_ASSETS = join(ROOT, "no-art");
@@ -132,9 +134,8 @@ const cookiecutter = (): GazetteCase => cookiecutterFacts().cases[0] as GazetteC
 
 const DISCORD_TEXT = 4000;
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[\\d+m`, "g");
-const cut70 = (line: string) => (line.length <= 70 ? line : `${line.slice(0, 69)}…`);
-// The biggest hunk that changes more than imports: from the context line before its first change.
-const EXCERPT = DIFF.split("\n").slice(9, 13).map(cut70);
+// The hunk with the most added lines that changes more than imports: its window with the most added lines, whole.
+const EXCERPT = DIFF.split("\n").slice(10, 13);
 const children = (m: DiscordMessage) => m.components[0]?.components ?? [];
 const contents = (m: DiscordMessage) =>
   children(m).flatMap((c) => (c.type === 10 ? [c.content] : c.type === 9 ? c.components.map((t) => t.content) : []));
@@ -159,17 +160,48 @@ describe("the GazetteCase fix and check list", () => {
     expect(facts.cases[0]?.fix).toBeUndefined();
   });
 
-  it("picks the hunk with the most changed lines and caps the excerpt at 8 lines", () => {
+  it("picks the hunk with the most added lines and caps the excerpt at 8 lines", () => {
     const hunk = ["@@ -1,2 +1,2 @@", "-a = 1", "+a = 2", "@@ -10,20 +10,20 @@", " context", ...Array.from({ length: 12 }, (_, i) => `+line ${i}`), "@@ -40,1 +40,1 @@", "-later"].join("\n");
     const fix = patchFix(hunk);
-    expect(fix.excerpt.split("\n")).toHaveLength(8);
-    expect(fix.excerpt.split("\n")[0]).toBe(" context");
+    expect(fix.excerpt.split("\n")).toEqual(Array.from({ length: 8 }, (_, i) => `+line ${i}`));
     expect(fix).toMatchObject({ files: 1, additions: 13, deletions: 2 });
+  });
+
+  it("prefers the hunk with more added lines over one with more changed lines", () => {
+    const diff = ["@@ -1,6 +1,2 @@", "-a", "-b", "-c", "-d", "+e", "+f", "@@ -20,1 +16,4 @@", " ctx", "+g", "+h", "+i"].join("\n");
+    expect(patchFix(diff).excerpt).toBe(["+g", "+h", "+i"].join("\n"));
+  });
+
+  it("shows the cookiecutter fix's yield and cleanup, the window with the most added lines", () => {
+    expect(patchFix(CC_DIFF).excerpt.split("\n")).toEqual([
+      "-    return subdir_template_path",
+      "+    yield subdir_template_path",
+      "+",
+      "+    if created_template_path:",
+      "+        shutil.rmtree(cloned_template_path, ignore_errors=True)",
+      "+    elif created_subdir_path:",
+      "+        shutil.rmtree(subdir_template_path, ignore_errors=True)",
+    ]);
+  });
+
+  it("gives the case page's clipping the same lines as the chat cards' diff", () => {
+    const html = renderCasePage({ case: cookiecutter(), night: NIGHT });
+    const from = html.indexOf('<pre class="clip"');
+    const clip = html.slice(from, html.indexOf("</pre>", from));
+    const unescape = (s: string) => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    expect([...clip.matchAll(/<span[^>]*>([^<]*)<\/span>/g)].map((m) => unescape(m[1] as string))).toEqual(EXCERPT);
+    expect([...clip.matchAll(/<span( class="(add|del)")?>/g)].map((m) => m[2] ?? "")).toEqual(["del", "add", "add"]);
+  });
+
+  it("keeps long lines whole: no line of the excerpt is cut", () => {
+    const long = `+${"x".repeat(150)}`;
+    expect(patchFix(["@@ -1 +1 @@", "-y", long].join("\n")).excerpt).toBe(["-y", long].join("\n"));
+    expect(patchFix(CC_DIFF).excerpt).not.toContain("…");
   });
 
   it("leaves out hunks that only change imports, even the biggest", () => {
     const diff = ["@@ -1,3 +1,5 @@", " import os", "+import shutil", "+from pathlib import Path", "+", "@@ -9,2 +11,2 @@", " def f():", "-    pass", "+    return 1"].join("\n");
-    expect(patchFix(diff).excerpt).toBe([" def f():", "-    pass", "+    return 1"].join("\n"));
+    expect(patchFix(diff).excerpt).toBe(["-    pass", "+    return 1"].join("\n"));
     expect(patchFix(["@@ -1 +1,2 @@", " import os", "+import shutil"].join("\n")).excerpt).toBe("");
   });
 });

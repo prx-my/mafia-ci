@@ -4,13 +4,14 @@
  * from the night's facts or from the model's checked prose. The shared helpers here (safe file names,
  * escaping, dates, proofs) serve the case pages, the chat cards and the PR body too.
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EvidenceRow } from "../detective/investigate.js";
 import { plainWords } from "../notify/cards.js";
 import { offlineLead, shortReason, verdictCopy } from "./copy.js";
-import { AWAITING_REVIEW, awaitsReview, checkProse, type GazetteCase, type GazetteCounts, type GazetteFacts, type GazetteProse } from "./gazette.js";
+import { AWAITING_REVIEW, awaitsReview, checkProse, type GazetteCase, type GazetteCounts, type GazetteFacts, type GazetteProse, type MissedTest } from "./gazette.js";
+import { clockTime } from "./night-log.js";
 import {
   CREASE_FILTER,
   FONT_LICENCES,
@@ -21,8 +22,11 @@ import {
   caseWords,
   counted,
   humanSentence,
+  joinAnd,
   longDate,
+  numberWord,
   paperStyle,
+  plainNames,
   repoTitle,
   scoreSentence,
   statusSentence,
@@ -72,9 +76,16 @@ export function defaultAssetsDir(): string {
   return join(dir, "assets", "report");
 }
 
-/** Copies the shared art and fonts once into `<nightDir>/assets/`; returns the files present there. Missing art is skipped. */
+/** What the old design left in a night's `assets/`; removed when the night is rendered again. */
+export const STALE_ASSETS = ["case.css", "case.js"] as const;
+
+/**
+ * Copies the shared art and fonts once into `<nightDir>/assets/` and removes the old design's stale
+ * files; returns the files present there. Missing art is skipped.
+ */
 export function copyNightAssets(nightDir: string, from: string = defaultAssetsDir()): string[] {
   const to = join(nightDir, "assets");
+  for (const name of STALE_ASSETS) rmSync(join(to, name), { force: true });
   const present = REPORT_ART.map((name) => join(to, name)).filter((target, i) => copyOnce(join(from, REPORT_ART[i] as string), target));
   present.push(...copyNightFonts(nightDir, join(from, "fonts")));
   return present;
@@ -203,6 +214,8 @@ export function normaliseCase(raw: Partial<GazetteCase>): GazetteCase {
     ...(raw.pr ? { pr: raw.pr } : {}),
     ...(raw.gate ? { gate: raw.gate } : {}),
     reasons: list(raw.reasons).filter((r) => typeof r === "string"),
+    ...(typeof raw.why === "string" && raw.why ? { why: raw.why } : {}),
+    ...(Array.isArray(raw.log) ? { log: raw.log.filter((l) => typeof l?.at === "string" && typeof l.text === "string" && typeof l.kind === "string") } : {}),
   };
 }
 
@@ -339,6 +352,123 @@ function blotterSentences(c: GazetteCase): string {
   return out.slice(0, 2).join(" ");
 }
 
+type Need = { reason: string; pr?: { number: number; url: string } | undefined; entry?: Entry | undefined };
+
+/**
+ * The line under the edition line: what needs a human, from the chat cards' attention list (pull
+ * requests to approve, rejected fixes, stopped runs) and the local patches to review; a bold lead-in
+ * linked to the first case that needs a human, then plain sentences about that case.
+ */
+function editorLine(entries: readonly Entry[], attention: readonly Need[]): string {
+  const prs = attention.filter((item) => item.reason === AWAITING_REVIEW || item.pr);
+  const rest = attention.filter((item) => !prs.includes(item));
+  const local = entries.filter((e) => e.c.verdict === "verified-locally:no-gate");
+  const rejected = rest.filter((item) => item.entry && isRejected(item.entry.c));
+  const stopped = rest.filter((item) => item.entry && isStopped(item.entry.c));
+  const phrases = [
+    prs.length ? `approve or reject ${counted(prs.length, "pull request")}` : "",
+    local.length ? `review ${counted(local.length, "local patch", "local patches")}` : "",
+    rejected.length ? `read why ${rejected.length === 1 ? "one fix was" : `${numberWord(rejected.length)} fixes were`} rejected` : "",
+    stopped.length ? `check ${counted(stopped.length, "run")} that stopped early` : "",
+  ].filter(Boolean);
+  if (!phrases.length) return `<p class="editor"><strong>Nothing needs you this morning.</strong></p>`;
+  const lead = esc(`${capitalise(joinAnd(phrases))}.`);
+
+  const first: { entry?: Entry | undefined; item?: Need } = prs[0] ? { entry: prs[0].entry, item: prs[0] } : local[0] ? { entry: local[0] } : { entry: (rejected[0] ?? stopped[0])?.entry, item: rejected[0] ?? stopped[0] };
+  const c = first.entry?.c;
+  const fullPage = c && isProven(c) && !c.verdict.startsWith("skipped");
+  const href = first.entry?.href ? `${first.entry.href}${fullPage ? "#fix" : ""}` : first.item?.pr?.url;
+  const words: string[] = [];
+  let scope = "";
+  if (first.item && prs.includes(first.item)) {
+    if (first.item.pr) words.push(`Pull request #${first.item.pr.number} is waiting for review.`);
+    if (c?.gate === "OK") words.push("SonarQube approved it.");
+  } else if (c?.verdict === "verified-locally:no-gate") {
+    const total = c.checkList?.length || c.checks?.total;
+    const passed = c.checkList?.length ? c.checkList.filter((ch) => ch.pass).length : c.checks?.passed;
+    if (total && passed !== undefined) words.push(passed === total ? `${capitalise(numberWord(total))} local checks passed.` : `${passed} of ${total} local checks passed.`);
+    if (!c.pr) scope = "No SonarQube gate. No upstream PR.";
+  } else if (c) {
+    const reason = shortReason(first.item?.reason || c.reasons[0], verdictCopy(c.verdict).explanation);
+    if (reason) words.push(asSentence(reason));
+  }
+  const bold = href ? `<a href="${esc(href)}">${lead}</a>` : lead;
+  return `<p class="editor"><strong>${bold}</strong>${words.length ? ` ${esc(words.join(" "))}` : ""}${scope ? ` <span class="scope">${esc(scope)}</span>` : ""}</p>`;
+}
+
+/** "once", "twice", "3 times". */
+const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
+/** A reason as a clause after a colon: no capital, no full stop. */
+const clause = (text: string) => {
+  const t = text.trim().replace(/\.$/, "");
+  return t && /^[A-Z][a-z]/.test(t) ? `${t.charAt(0).toLowerCase()}${t.slice(1)}` : t;
+};
+
+/**
+ * "What went wrong": failed installs, cases that went cold, runs that stopped, rejected fixes, the
+ * known failing tests a scored night missed and the knock-outs, each only when the night's data has
+ * it; a clean night says so. Escaped HTML paragraphs.
+ */
+function setbacks(cases: readonly GazetteCase[], counts: Partial<GazetteCounts>, score: ScoreLike | undefined, missed: readonly MissedTest[] | undefined): string[] {
+  const out: string[] = [];
+  const who = (c: GazetteCase) => `<strong>${esc(repoTitle(c))}</strong>`;
+  for (const c of cases) {
+    if (c.verdict.startsWith("skipped: won't install")) {
+      out.push(`<p>${who(c)} wouldn’t install${c.why ? `: ${esc(clause(c.why))}` : ", so its tests never ran"}.</p>`);
+    } else if (c.verdict.startsWith("skipped: won't collect")) {
+      out.push(`<p>${who(c)}’s tests wouldn’t start${c.why ? `: ${esc(clause(c.why))}` : ""}.</p>`);
+    }
+  }
+  for (const c of cases) if (c.verdict.startsWith("inconclusive")) out.push(`<p>${who(c)} went cold. ${esc(verdictCopy(c.verdict).explanation)}</p>`);
+  for (const c of cases) {
+    if (!isStopped(c)) continue;
+    const reason = shortReason(c.reasons[0], "");
+    out.push(`<p>${who(c)}’s run stopped early.${reason ? ` ${esc(asSentence(reason))}` : ""}</p>`);
+  }
+  for (const c of cases) {
+    if (!isRejected(c)) continue;
+    const reason = shortReason(c.reasons[0], verdictCopy(c.verdict).explanation);
+    out.push(`<p>${who(c)} had its fix rejected.${reason ? ` ${esc(asSentence(reason))}` : ""}</p>`);
+  }
+  if (score && score.victims > 0 && typeof score.missed === "number" && score.missed > 0) {
+    const parts = [`found ${score.found}`, `missed ${score.missed}`, ...(score.wrongCulprit > 0 ? [`blamed the wrong test for ${score.wrongCulprit}`] : [])];
+    let text = `Of ${score.victims} known failing tests, the night ${joinAnd(parts)}.`;
+    const named = (missed ?? []).slice(0, 3);
+    if (named.length) {
+      const names = plainNames(named.map((m) => m.victim));
+      const title = (caseId: string) => {
+        const c = cases.find((x) => x.caseId === caseId);
+        return c ? repoTitle(c) : caseId;
+      };
+      const more = score.missed - named.length;
+      const list = named.map((m, i) => `the ${names[i] as string} test in ${title(m.caseId)}`);
+      text += ` Missed: ${joinAnd([...list, ...(more > 0 ? [`${more} more`] : [])])}.`;
+    }
+    out.push(`<p>${esc(text)}</p>`);
+  }
+  const knocks = counts.crashRecoveries ?? 0;
+  if (knocks > 0) {
+    const at = cases
+      .flatMap((c) => c.log ?? [])
+      .filter((line) => line.kind === "knocked-out")
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+      .map((line) => clockTime(line.at))
+      .filter((t): t is string => Boolean(t));
+    const when = at.length === knocks ? `, at ${joinAnd(at)},` : "";
+    out.push(`<p><strong>The night shift</strong> was knocked out ${times(knocks)}${esc(when)} and picked up where it left off.</p>`);
+  }
+  if (out.length) return out;
+
+  // A clean night.
+  const parts: string[] = [];
+  if (cases.length === 1) parts.push(`${repoTitle(cases[0] as GazetteCase)} installed`);
+  else if (cases.length > 1) parts.push("every project installed");
+  if (cases.length && cases.every(isProven)) parts.push(cases.length === 1 ? "the case was solved" : "every case was solved");
+  if (counts.crashRecoveries === 0) parts.push("the shift ran without interruption");
+  const sentence = parts.length ? ` ${capitalise(joinAnd(parts))}.` : cases.length ? "" : " No project was checked.";
+  return [`<p>No setbacks to report.${esc(sentence)}</p>`];
+}
+
 /** Page A1: the nameplate, the lead story, the police blotter and the box score; a complete static HTML document. */
 export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: GazetteProse, opts: GazettePageOptions = {}): string {
   const loose = facts as LooseFacts;
@@ -392,7 +522,9 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
   if (dateLine && date) edition.push(`<time datetime="${esc(date.iso)}">${esc(dateLine)}</time>`);
   edition.push(`<span>Late City Final</span>`);
   if (counts.costUsd !== undefined) edition.push(`<span>$${esc(counts.costUsd.toFixed(2))}</span>`);
-  html.push(`<div class="edition">${edition.join(" <i>·</i> ")}</div>`, `</header>`);
+  html.push(`<div class="edition">${edition.join(" <i>·</i> ")}</div>`);
+  if (cases) html.push(editorLine(entries, attention));
+  html.push(`</header>`);
 
   // The lead story: the featured case, or the night itself.
   const count = countSentence(counts.cases, counts.experiments);
@@ -445,6 +577,7 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
   const waiting = new Map(attention.filter((item) => item.entry).map((item) => [item.entry as Entry, item]));
   const ordered = [...waiting.keys(), ...entries.filter((entry) => !waiting.has(entry))];
   html.push(
+    `<div class="front-notes">`,
     `<section class="blotter" aria-labelledby="blotter">`,
     `<header>`,
     `<div class="cat"><img src="assets/cat.webp" width="192" height="192" alt="Mafia CI’s black cat"></div>`,
@@ -468,8 +601,19 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
   }
   html.push(`</div>`, `</section>`);
 
-  // The box score, when the night was scored.
+  // What went wrong, from the night's data only.
   const score = loose.score as ScoreLike | undefined;
+  if (cases) {
+    html.push(
+      `<section class="corrections" aria-labelledby="wrong">`,
+      `<h3 id="wrong">What went wrong</h3>`,
+      ...setbacks(cases, counts, score && typeof score.victims === "number" ? score : undefined, Array.isArray(loose.missed) ? loose.missed : undefined),
+      `</section>`,
+    );
+  }
+  html.push(`</div>`);
+
+  // The box score, when the night was scored.
   if (score && typeof score.victims === "number") {
     html.push(`<aside class="score" aria-labelledby="score"><h3 id="score">Box score</h3><p>${esc(scoreSentence(score))}</p></aside>`);
   }
@@ -486,7 +630,7 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
   return html.join("\n");
 }
 
-type ScoreLike = { victims: number; found: number; wrongCulprit: number; falsePositive: number };
+type ScoreLike = { victims: number; found: number; wrongCulprit: number; falsePositive: number; missed?: number };
 
 const COUNT_WORDS: Readonly<Record<string, string>> = {
   cases: "projects checked",

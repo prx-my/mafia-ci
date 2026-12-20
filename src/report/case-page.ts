@@ -10,6 +10,7 @@ import type { CaseRecord } from "../workflow/night.js";
 import { shortReason, verdictCopy } from "./copy.js";
 import { escapeHtml as esc, isProven, nightDate, parseResult, proofOf, repoName, safeExternalUrl, type Proof } from "./gazette-page.js";
 import type { GazetteCase, GazetteCounts, GazetteProse } from "./gazette.js";
+import { clockTime } from "./night-log.js";
 import {
   CREASE_FILTER,
   asSentence,
@@ -172,7 +173,58 @@ function detective(c: GazetteCase, proof: Proof | undefined, names: Map<string, 
     .join("\n");
 }
 
-/** The Judge's ruling: "8 of 8 passed", one sentence and every check in a disclosure. */
+/** "5/5" in a check's detail, as numbers. */
+function fraction(detail: string): { n: number; of: number } | undefined {
+  const match = /(?<!\d)(\d+)\s*\/\s*(\d+)/.exec(detail);
+  return match ? { n: Number(match[1]), of: Number(match[2]) } : undefined;
+}
+
+/** "all 5 times", "3 of 5 times", "the one time it ran". */
+const allTimes = (n: number, of: number) => (of === 1 ? "the one time it ran" : n === of ? `all ${of} times` : `${n} of ${of} times`);
+
+/**
+ * One plain sentence for a check of the fix, from its name, result and numbers: no node ids, no
+ * seeds, no lists ("The pair failed all 5 times before the fix.").
+ */
+export function checkSentence(check: { name: string; pass: boolean; detail: string }, c?: Pick<GazetteCase, "culprits">): string {
+  const pair = !c || c.culprits.length <= 1 ? "The pair" : "The failing order";
+  const counts = fraction(check.detail);
+  switch (check.name) {
+    case "integrity":
+      return check.pass ? "The patch didn’t skip or weaken any tests." : "The patch skipped or weakened a test.";
+    case "repro-before":
+      if (check.pass && counts && counts.of > 0) return `${pair} failed ${allTimes(counts.n, counts.of)} before the fix.`;
+      return check.pass ? `${pair} failed before the fix.` : `${pair} didn’t fail reliably before the fix.`;
+    case "baseline": {
+      const n = /(?<!\d)(\d+)\s+failures?/.exec(check.detail)?.[1];
+      if (n === undefined) return check.pass ? "The usual order was recorded before the fix." : "The usual order couldn’t be run before the fix.";
+      const k = Number(n);
+      return k === 0 ? "No test failed in the usual order before the fix." : `${k === 1 ? "One test" : `${k} tests`} already failed in the usual order before the fix.`;
+    }
+    case "repro-after": {
+      const same = pair === "The pair" ? "The same pair" : "The same order";
+      if (counts && counts.of > 0) {
+        return counts.n === 0 ? `${same} passed ${allTimes(counts.of, counts.of)} after the fix.` : `${same} still failed ${allTimes(counts.n, counts.of)} after the fix.`;
+      }
+      return check.pass ? `${same} passed after the fix.` : `${same} still failed after the fix.`;
+    }
+    case "alone":
+      return check.pass ? "The affected test passed on its own." : "A test failed on its own after the fix.";
+    case "reverse":
+      return check.pass ? "Both tests passed in reverse order." : "A test failed in reverse order after the fix.";
+    case "full-suite":
+      return check.pass ? "The full suite had no new failures." : "The full suite had new failures after the fix.";
+    case "fresh-orders":
+      if (counts && counts.of > 0) return `${check.pass ? "" : "Only "}${counts.n} of ${counts.of} fresh orders had no new failures.`;
+      return check.pass ? "Fresh random orders had no new failures." : "Fresh random orders had new failures.";
+    case "gate":
+      return check.pass ? "SonarQube approved the pull request." : "SonarQube didn’t approve the pull request.";
+    default:
+      return `The ${checkWords(check)} check ${check.pass ? "passed" : "failed"}.`;
+  }
+}
+
+/** The Judge's ruling: "8 of 8 passed", one sentence and every check, in plain sentences, in a disclosure. */
 function judge(c: GazetteCase): string {
   const list = c.checkList ?? [];
   const passed = list.length ? list.filter((ch) => ch.pass).length : c.checks?.passed;
@@ -180,42 +232,57 @@ function judge(c: GazetteCase): string {
   if (!total || passed === undefined) return "";
   const failed = list.filter((ch) => !ch.pass);
   const fresh = list.find((ch) => ch.name === "fresh-orders" && ch.pass);
-  const orders = fresh ? /^\s*(\d+)\s*\//.exec(fresh.detail)?.[1] : undefined;
+  const orders = fresh ? fraction(fresh.detail)?.of : undefined;
+  const base = list.find((ch) => ch.name === "baseline");
+  const already = base ? Number(/(?<!\d)(\d+)\s+failures?/.exec(base.detail)?.[1] ?? 0) : 0;
   const sentence =
     passed === total
       ? orders
-        ? `All ${orders} fresh random orders finished without new failures.`
+        ? `No new failures in ${orders} fresh random orders.${already > 0 ? ` There ${already === 1 ? "was already one failing test" : `were already ${already} failing tests`}.` : ""}`
         : "Every check of the fix passed on this machine."
       : failed.length
         ? `Failed: ${joinAnd(failed.map(checkWords))}.`
         : `${total - passed} of ${total} checks failed.`;
-  const items = list.map(
-    (ch) => {
-      const detail = ch.detail.replace(/\s+/g, " ").trim();
-      const cut = Array.from(detail).length > 120 ? `${Array.from(detail).slice(0, 119).join("")}…` : detail;
-      return `<li>${ch.pass ? "✓" : "✕"} ${esc(capitalise(checkWords(ch)))}${cut ? ` <i>(${esc(cut)})</i>` : ""}</li>`;
-    },
-  );
+  const items = list.map((ch) => `<li${ch.pass ? "" : ' class="fail"'}>${esc(checkSentence(ch, c))}</li>`);
   return [
     `<section class="facts" aria-labelledby="judge">`,
     `<h3 id="judge">The Judge’s ruling</h3>`,
     `<h4>${passed} of ${total} passed</h4>`,
-    `<p class="role">The Judge tested Tirion’s fix on this machine before anyone saw it.</p>`,
+    `<p class="role">The Judge checked Tirion’s fix on this machine.</p>`,
     `<p>${esc(sentence)}</p>`,
-    items.length ? `<details><summary>See all ${total} local checks</summary><ol>${items.join("")}</ol></details>` : "",
+    items.length ? `<details><summary>See all ${total} local checks</summary><ol role="list">${items.join("")}</ol></details>` : "",
     `</section>`,
   ]
     .filter(Boolean)
     .join("\n");
 }
 
-/** The excerpt as a printed clipping, each line coloured as added or removed. */
-function clipping(excerpt: string): string {
-  const lines = excerpt.split("\n").map((line) => {
-    const cls = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "";
+/** A diff line's class: `add` for an added line, `del` for a removed one, none for context and headers. */
+export function diffClass(line: string): "add" | "del" | "" {
+  if (line.startsWith("+++ ") || line.startsWith("--- ")) return "";
+  return line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "";
+}
+
+/** Diff lines as whole spans (long lines wrap with a hanging indent in CSS; none is cut). */
+const diffSpans = (lines: readonly string[]) =>
+  lines.map((line) => {
+    const cls = diffClass(line);
     return `<span${cls ? ` class="${cls}"` : ""}>${esc(line) || " "}</span>`;
   });
-  return `<pre class="clip" aria-label="Excerpt from the patch">${lines.join("")}</pre>`;
+
+/** The excerpt as a printed clipping, each line coloured as added or removed. */
+function clipping(excerpt: string): string {
+  return `<pre class="clip" aria-label="Excerpt from the patch">${diffSpans(excerpt.split("\n")).join("")}</pre>`;
+}
+
+/** The night's log: one timed line per step that ran (the machine's clock); empty without one. */
+function nightLogSection(c: GazetteCase): string {
+  const lines = (c.log ?? []).flatMap((line) => {
+    const time = clockTime(line.at);
+    return time ? [`<li><time datetime="${esc(line.at)}">${time}</time><i aria-hidden="true">·</i><span>${esc(line.text)}</span></li>`] : [];
+  });
+  if (!lines.length) return "";
+  return [`<section class="nightlog" aria-labelledby="log">`, `<h3 id="log">The night’s log</h3>`, `<div class="plain"><ol>`, ...lines, `</ol></div>`, `</section>`].join("\n");
 }
 
 /** The Doctor's save (or why the Doctor couldn't save it). */
@@ -234,11 +301,8 @@ function doctor(c: GazetteCase, fixWords: string | undefined, diff: string | und
   else out.push(`<p>${esc([size, why].filter(Boolean).join(" "))}</p>`);
   if (c.fix?.excerpt) out.push(clipping(c.fix.excerpt));
   if (diff) {
-    const lines = diff.split("\n").map((line) => {
-      const cls = line.startsWith("+") && !line.startsWith("+++") ? "add" : line.startsWith("-") && !line.startsWith("---") ? "del" : "";
-      return cls ? `<span class="${cls}">${esc(line)}</span>` : esc(line);
-    });
-    out.push(`<details><summary>Read the complete patch</summary><pre class="full" tabindex="0" aria-label="The complete patch">${lines.join("\n")}</pre></details>`);
+    const lines = diff.replace(/\n$/, "").split("\n");
+    out.push(`<details><summary>Read the complete patch</summary><pre class="full" tabindex="0" aria-label="The complete patch">${diffSpans(lines).join("\n")}</pre></details>`);
   }
   out.push(`</section>`);
   return out.join("\n");
@@ -331,18 +395,21 @@ export function renderCasePage(input: CasePageInput): string {
     `When ${culpritWords} ran first, the ${names.get(victim) as string} test failed.`,
   )}</figcaption></figure>`;
   const ruling = judge(c);
+  // The sidebar floats right; the Detective's case, the night's log and the Doctor's save flow beside
+  // it and take back the full width below it (one column under the 825px container breakpoint).
   html.push(
     `<div class="record">`,
-    `<div>`,
-    people,
-    detective(c, proof, names, input.shrink ?? []),
-    `</div>`,
     `<aside>`,
     photo,
     ruling,
     `</aside>`,
+    `<div class="investigation">`,
+    people,
+    detective(c, proof, names, input.shrink ?? []),
     `</div>`,
+    nightLogSection(c),
     doctor(c, words.fix, input.diff),
+    `</div>`,
   );
   const notes = footnotes(c, names, input.runData ?? false, numbered);
   if (notes) html.push(notes);

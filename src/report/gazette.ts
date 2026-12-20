@@ -23,6 +23,7 @@ import {
 } from "./copy.js";
 import { refreshCasePages } from "./evidence-page.js";
 import { caseFileNames, copyNightAssets, renderGazettePage } from "./gazette-page.js";
+import { nightLog, readRunTimes, repeatsByCase, type LogLine, type RunTimes } from "./night-log.js";
 import type { NightScore, ScoreTotals } from "./score.js";
 
 /** Everything recorded about one night, as `loadNight` reads it from disk. */
@@ -40,6 +41,18 @@ export interface NightData {
   spendUsd: number;
   /** The benchmark score totals, once `npm run score` wrote `runs/<night>/score.json`. */
   score?: ScoreTotals;
+  /** The known failing tests the scored night missed (from score.json). */
+  missed?: MissedTest[];
+  /** The night's case runs from the workflow run store (times only), for each case's night log. */
+  runs?: RunTimes[];
+  /** Repeated experiments by `repo@commit` (`repeatKey`). */
+  repeats?: Record<string, number>;
+}
+
+/** A known failing test the scored night did not find. */
+export interface MissedTest {
+  caseId: string;
+  victim: string;
 }
 
 export interface GazetteCounts {
@@ -83,13 +96,20 @@ export interface GazetteCase {
   gate?: GateStatus;
   /** Why the case was rejected or failed. */
   reasons: string[];
+  /** Why the project couldn't be installed or its tests couldn't start, in a few words. */
+  why?: string;
+  /** The night's log of the case: one timed line per step that ran (see night-log.ts). */
+  log?: LogLine[];
 }
 
 export interface GazetteFix {
   files: number;
   additions: number;
   deletions: number;
-  /** At most 8 lines of the biggest hunk that changes more than imports (one context line, then the changes), each cut at 70 characters. */
+  /**
+   * At most 8 whole lines (never cut) of the hunk with the most added lines that changes more than
+   * imports: the window there with the most added lines (see `excerptWindow`).
+   */
   excerpt: string;
 }
 
@@ -100,6 +120,8 @@ export interface GazetteFacts {
   needsAttention: AttentionItem[];
   /** The benchmark score totals, if the night was scored. */
   score?: ScoreTotals;
+  /** The known failing tests the scored night missed. */
+  missed?: MissedTest[];
 }
 
 /** A case a person should look at; `pr` is set when the case waits on its open pull request. */
@@ -162,11 +184,6 @@ function caseIdsOf(log: readonly Record<string, unknown>[]): string[] {
 }
 
 const EXCERPT_LINES = 8;
-const EXCERPT_WIDTH = 70;
-const cut = (text: string, max: number) => {
-  const chars = Array.from(text);
-  return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
-};
 
 const IMPORT_LINE = /^(?:import\s|from\s+\S+\s+import\s)/;
 const isChanged = (line: string) => line.startsWith("+") || line.startsWith("-");
@@ -176,10 +193,36 @@ const isImport = (line: string) => {
   return !code || IMPORT_LINE.test(code);
 };
 
+const isAdded = (line: string) => line.startsWith("+");
+
 /**
- * A unified diff's size and its excerpt: the hunk with the most changed lines (hunks that only
- * change imports left out), from one context line before its first change, at most 8 lines.
+ * The excerpt the case page's clipping and the chat cards both show: of the hunks that change more
+ * than imports, the one with the most added lines (the first on a tie); in it, the window of at most
+ * 8 lines that starts at a changed line and holds the most added lines (the first on a tie), its
+ * trailing context dropped. Lines are kept whole.
  */
+export function excerptWindow(hunks: readonly (readonly string[])[]): string[] {
+  let best: readonly string[] | undefined;
+  let most = 0;
+  for (const h of hunks) {
+    const changed = h.filter(isChanged);
+    const added = h.filter(isAdded).length;
+    if (changed.length && !changed.every(isImport) && (!best || added > most)) [best, most] = [h, added];
+  }
+  if (!best) return [];
+  let window: string[] = [];
+  let score = -1;
+  for (const [start, line] of best.entries()) {
+    if (!isChanged(line)) continue;
+    const lines = best.slice(start, start + EXCERPT_LINES);
+    while (lines.length && !isChanged(lines.at(-1) as string)) lines.pop();
+    const added = lines.filter(isAdded).length;
+    if (added > score) [window, score] = [lines, added];
+  }
+  return window;
+}
+
+/** A unified diff's size and its excerpt (`excerptWindow`). */
 export function patchFix(diff: string): GazetteFix {
   const lines = diff.split("\n").map((line) => line.replace(/\r$/, ""));
   let files = 0;
@@ -203,20 +246,7 @@ export function patchFix(diff: string): GazetteFix {
     }
   }
   if (!files) files = lines.filter((line) => line.startsWith("+++ ")).length || (hunks.length ? 1 : 0);
-  let best: string[] | undefined;
-  let most = 0;
-  for (const h of hunks) {
-    const changed = h.filter(isChanged);
-    if (changed.length > most && !changed.every(isImport)) [best, most] = [h, changed.length];
-  }
-  let excerpt: string[] = [];
-  if (best) {
-    const from = best.findIndex(isChanged);
-    const to = best.length - [...best].reverse().findIndex(isChanged);
-    const start = from > 0 && best[from - 1]?.startsWith(" ") ? from - 1 : from;
-    excerpt = best.slice(start, to).slice(0, EXCERPT_LINES).map((line) => cut(line, EXCERPT_WIDTH));
-  }
-  return { files, additions, deletions, excerpt: excerpt.join("\n") };
+  return { files, additions, deletions, excerpt: excerptWindow(hunks).join("\n") };
 }
 
 /** The last succeeded repair attempt's fix, or undefined when there is none or its patch file is gone. */
@@ -259,8 +289,12 @@ export function caseFromRecord(record: CaseRecord): GazetteCase {
     ...(withPr?.pr ? { pr: { number: withPr.pr.number, url: withPr.pr.url } } : {}),
     ...(withPr?.gate ? { gate: withPr.gate } : {}),
     reasons: record.verdict.startsWith("repair-rejected") ? (last?.reasons ?? []) : [],
+    ...(isSetup(record.verdict) && shortReason(record.reason) ? { why: shortReason(record.reason) } : {}),
   };
 }
+
+/** A verdict of a project that couldn't be installed or whose tests couldn't start. */
+const isSetup = (verdict: string) => verdict.startsWith("skipped: won't install") || verdict.startsWith("skipped: won't collect");
 
 /** A case the log names that did not finish this night: its last status and error. */
 function unfinishedCase(caseId: string, log: readonly Record<string, unknown>[]): GazetteCase {
@@ -289,7 +323,9 @@ export function buildGazette(night: NightData): GazetteFacts {
   const records = new Map(night.cases.map((record) => [record.caseId, record]));
   const cases = caseIdsOf(night.log).map((caseId) => {
     const record = records.get(caseId);
-    return record && finished.has(caseId) ? caseFromRecord(record) : unfinishedCase(caseId, night.log);
+    const c = record && finished.has(caseId) ? caseFromRecord(record) : unfinishedCase(caseId, night.log);
+    const log = nightLog(c, night.log, night.runs ?? [], night.repeats);
+    return log.length ? { ...c, log } : c;
   });
   const count = (test: (c: GazetteCase) => boolean) => cases.filter(test).length;
   const counts: GazetteCounts = {
@@ -312,7 +348,13 @@ export function buildGazette(night: NightData): GazetteFacts {
     if (c.verdict.startsWith("repair-rejected") || c.verdict === "failed" || c.verdict === "open") return [{ caseId: c.caseId, reason: c.reasons[0] ?? c.verdict }];
     return awaitsReview(c, reviewed) && c.pr ? [{ caseId: c.caseId, reason: AWAITING_REVIEW, pr: { number: c.pr.number, url: c.pr.url } }] : [];
   });
-  return { night: night.night, counts, cases, needsAttention, ...(night.score ? { score: night.score } : {}) };
+  return {
+    night: night.night,
+    counts,
+    cases,
+    needsAttention,
+    ...(night.score ? { score: night.score, ...(night.missed ? { missed: night.missed } : {}) } : {}),
+  };
 }
 
 /** Every number in `text`: integers and decimals, as written. */
@@ -322,7 +364,8 @@ export function numbersIn(text: string): string[] {
 
 /** The numbers of `text` that the facts do not contain (compared by value; each listed once). */
 export function unknownNumbers(text: string, facts: GazetteFacts | GazetteCase): string[] {
-  const known = new Set(numbersIn(JSON.stringify(facts)).map(Number));
+  // The night's log holds clock times, not facts the prose may quote.
+  const known = new Set(numbersIn(JSON.stringify(facts, (key, value: unknown) => (key === "log" ? undefined : value))).map(Number));
   return [...new Set(numbersIn(text).filter((n) => !known.has(Number(n))))];
 }
 
@@ -605,6 +648,8 @@ export function loadNight(paths: NightPaths, night: string): NightData {
   const store = new ExperimentStore(join(paths.stateDir, "experiments.jsonl"));
   const stamps = log.map((line) => str(line.at)).filter((at): at is string => Boolean(at));
   const experiments = stamps.length ? experimentsRun(paths.stateDir, store, stamps[0] as string, stamps.at(-1) as string) : 0;
+  const runIds = new Set(log.flatMap((line) => [line.runId, line.resumed_from]).filter((id): id is string => typeof id === "string"));
+  const runs = readRunTimes(paths.stateDir, runIds);
   return {
     night,
     log,
@@ -613,6 +658,8 @@ export function loadNight(paths: NightPaths, night: string): NightData {
     repeated: store.counters().repeated,
     spendUsd: new NightBudget(join(paths.stateDir, "spend.jsonl"), night).spent(),
     ...readScoreTotals(paths.runsDir, night),
+    ...(runs.length ? { runs } : {}),
+    repeats: repeatsByCase(join(paths.stateDir, "experiments.jsonl")),
   };
 }
 
@@ -621,9 +668,14 @@ export function scorePaths(runsDir: string, night: string): { json: string; mark
   return { json: join(runsDir, night, "score.json"), markdown: join(runsDir, night, "score.md") };
 }
 
-function readScoreTotals(runsDir: string, night: string): { score?: ScoreTotals } {
+function readScoreTotals(runsDir: string, night: string): { score?: ScoreTotals; missed?: MissedTest[] } {
   const { json } = scorePaths(runsDir, night);
-  return existsSync(json) ? { score: (JSON.parse(readFileSync(json, "utf8")) as NightScore).totals } : {};
+  if (!existsSync(json)) return {};
+  const score = JSON.parse(readFileSync(json, "utf8")) as NightScore;
+  const missed = (Array.isArray(score.cases) ? score.cases : []).flatMap((c) =>
+    (Array.isArray(c.victims) ? c.victims : []).filter((v) => v.result === "missed").map((v) => ({ caseId: c.caseId, victim: v.victim })),
+  );
+  return { score: score.totals, missed };
 }
 
 /** What `runs/<night>/gazette.json` keeps: the facts, and the prose once a model wrote it (never twice). */

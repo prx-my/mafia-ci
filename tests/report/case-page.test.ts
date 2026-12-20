@@ -29,12 +29,14 @@ describe("page A2: the cookiecutter case", () => {
             '<div class="folio">',
             '<div class="case-title">',
             '<p class="continued">',
+            '<div class="record">',
+            'src="../assets/wall.webp"',
+            '<h3 id="judge">The Judge’s ruling</h3>',
+            '<div class="investigation">',
             "<h3>Who did it",
             "<h3>Who got hurt",
             '<h3 id="detective">The Detective’s case</h3>',
             "<table",
-            'src="../assets/wall.webp"',
-            '<h3 id="judge">The Judge’s ruling</h3>',
             '<h3 id="doctor">The Doctor’s save</h3>',
             '<pre class="clip"',
             "<summary>Read the complete patch</summary>",
@@ -79,17 +81,37 @@ describe("page A2: the cookiecutter case", () => {
 
   it("gives the Judge's ruling: 8 of 8 passed, and every check in a disclosure", () => {
     expect(offline).toContain("<h4>8 of 8 passed</h4>");
-    expect(offline).toContain("<p>All 10 fresh random orders finished without new failures.</p>");
-    expect(offline).toContain("<details><summary>See all 8 local checks</summary><ol><li>✓ Fix doesn&#39;t skip or weaken any test <i>(clean)</i></li>");
-    expect(offline).toContain("<li>✓ Gone after it <i>(0/5 failed after the patch)</i></li>");
+    expect(offline).toContain("<p class=\"role\">The Judge checked Tirion’s fix on this machine.</p>");
+    expect(offline).toContain("<p>No new failures in 10 fresh random orders. There were already 107 failing tests.</p>");
+    expect(offline).toContain(
+      '<details><summary>See all 8 local checks</summary><ol role="list">' +
+        [
+          "The patch didn’t skip or weaken any tests.",
+          "The pair failed all 5 times before the fix.",
+          "107 tests already failed in the usual order before the fix.",
+          "The same pair passed all 5 times after the fix.",
+          "The affected test passed on its own.",
+          "Both tests passed in reverse order.",
+          "The full suite had no new failures.",
+          "10 of 10 fresh orders had no new failures.",
+        ]
+          .map((s) => `<li>${s}</li>`)
+          .join("") +
+        "</ol></details>",
+    );
   });
 
   it("prints the Doctor's save: the size, the change, the clipping and the complete patch", () => {
     expect(offline).toContain("<p>Tirion changed one file (+11 lines, −3). The change cleans up after the test.</p>");
     expect(prose).toContain("<p>Tirion changed one file (+11 lines, −3). The fixture now removes only the directories it created.</p>");
     for (const html of [offline, prose]) {
-      expect(html).toContain('<span class="del">-    if not os.path.exists(cloned_template_path):</span><span class="add">+    created_template_path = not os.path.exists(cloned_template_path)</span>');
-      expect(html).toContain('<span class="add">+        shutil.rmtree(cloned_template_path, ignore_errors=True)</span>');
+      expect(html).toContain(
+        '<pre class="clip" aria-label="Excerpt from the patch"><span class="del">-    return subdir_template_path</span><span class="add">+    yield subdir_template_path</span><span class="add">+</span>',
+      );
+      expect(html).toContain('<span class="add">+        shutil.rmtree(subdir_template_path, ignore_errors=True)</span></pre>');
+      expect(html).toContain('<span class="del">-    if not os.path.exists(cloned_template_path):</span>\n<span class="add">+    created_template_path = not os.path.exists(cloned_template_path)</span>');
+      expect(html).toContain("<span>--- a/tests/repository/test_determine_repo_dir_finds_subdirectories.py</span>");
+      expect(html).not.toContain("…");
     }
   });
 

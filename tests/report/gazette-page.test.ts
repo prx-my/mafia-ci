@@ -68,7 +68,7 @@ describe("page A1: the cookiecutter night", () => {
     expect(offline).toContain('<p class="deck">16 runs proved which test broke which. The fix is ready for local review.</p>');
     expect(offline).toContain('<div class="byline">By the Night Shift · found by the Scout</div>');
     expect(offline).toContain(
-      '<div class="copy"><p>Last night, a test in Cookiecutter was killed. Run alone, the test passed 5 of 5 times. Run right after the subdirectories test, it failed 5 of 5 times.</p><p>With the order swapped, both passed.</p><p>Tirion wrote a fix that changed one file (+11, −3).</p></div>',
+      '<div class="copy"><p>Last night, a test in Cookiecutter was killed. Run alone, the test passed 5 of 5 times. Run right after the subdirectories test, it failed all 5 times.</p><p>With the order swapped, both passed.</p><p>Tirion wrote a fix that changed one file (+11, −3).</p></div>',
     );
     expect(offline).toContain("<figcaption><strong>On the night shift.</strong> Mafia CI worked through one project. The night’s AI bill came to 33 cents.</figcaption>");
     expect(offline).toContain("<p class=\"bottom\">Filed by the night shift.");
