@@ -8,6 +8,19 @@ A crew of Omega agents that works overnight on one chore: **order-dependent test
 
 Read each morning's Gazette on the web: [prx-my.github.io/mafia-ci](https://prx-my.github.io/mafia-ci/). `npm run pages` builds that site from the nights committed under `runs/` (never their `raw/` folders), and [pages.yml](.github/workflows/pages.yml) publishes it when a push to main changes `runs/`.
 
+## Try it in 2 minutes
+
+With nothing but Docker installed (Docker Desktop, colima or Docker on Linux):
+
+```sh
+git clone https://github.com/prx-my/mafia-ci && cd mafia-ci
+docker compose run --rm mafia-ci investigate --case mdutils
+```
+
+No keys needed. The first run builds the image, clones `didix21/mdutils` at a pinned commit, runs its suite in shuffled orders and proves an order-dependent test by experiment. It ends with `Case mdutils: proven` and the evidence table: the victim alone, the pair in order, the pair reversed. Run it again and every experiment is served from the record (`0 repeated`). The case state lands in `./state`, the night's runs and Gazette in `./runs`, the cloned project in `~/.mafia-ci/work`, and Omega's store key in `~/.mafia-ci/omega` (keep it, or the saved state can't be read). With colima, clone under your home folder.
+
+To keep Mafia CI always on, fill in `.env` (from `.env.example`) and start the bots with `docker compose --profile bots up -d bots`. There is no Tirion in the container, so it proves culprits but makes no repairs. See [docs/docker.md](docs/docker.md).
+
 ## Why this chore
 
 Order-dependent tests stay hidden while the order is fixed, then break CI the day someone adds `pytest-xdist`, `pytest-randomly`, test sharding or a new test file. The failing test is rarely the broken one, so people lose hours blaming the wrong code. Finding the culprit means re-running the suite in many orders, which is slow, boring and well suited to a machine with a whole night.
