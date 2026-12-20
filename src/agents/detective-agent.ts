@@ -86,6 +86,8 @@ export interface CaseFacts {
   victim: string;
   evidence: EvidenceRow[];
   experiments: number;
+  /** Culprits case memory recalls for this victim from an earlier night: tested first, never a verdict. */
+  priorCulprits?: string[];
 }
 
 export interface DetectiveDecision {
@@ -160,6 +162,9 @@ export async function decideCase(facts: CaseFacts, deps: ModelDeps = {}): Promis
     "",
     `Victim: ${facts.victim}`,
     `Experiments run: ${facts.experiments} of at most ${MAX_CASE_EXPERIMENTS}`,
+    ...(facts.priorCulprits?.length
+      ? [`Prior culprits (case memory, an earlier night; tested first tonight, not a verdict): ${facts.priorCulprits.join(", ")}`]
+      : []),
     "Evidence (experiment | order | victim result):",
     ...facts.evidence.map((row) => `- ${row.label} | ${row.order.join(" → ")} | ${row.result}`),
   ].join("\n");

@@ -23,6 +23,7 @@ import type { ModelDeps } from "../agents/crew.js";
 import { MDUTILS_TARGET, checkTarget, type GhRun, type GitRun, type PrTarget } from "../judge/github.js";
 import type { SonarDeps } from "../judge/sonar.js";
 import { listTests, prepareRepo, runOrder, workRoot, workdirName } from "../sandbox/runner.js";
+import { CaseMemory } from "../store/case-memory.js";
 import { EffectJournal } from "../store/effects.js";
 import { ExperimentStore } from "../store/experiments.js";
 import { readRecords } from "../store/records.js";
@@ -212,6 +213,8 @@ export class Night {
   readonly store: ExperimentStore;
   readonly journal: EffectJournal;
   readonly runs: FileWorkflowRunStore;
+  /** Solved cases of earlier nights (`state/case-memory/`): hints for discovery and ddmin. */
+  readonly caseMemory: CaseMemory;
   private readonly sandbox: SandboxDeps;
   private readonly removeContainers: (workdir: string) => Promise<void>;
   /** Each target repo's existence check, once per Night (every case of the night shares it). */
@@ -224,6 +227,7 @@ export class Night {
     this.store = new ExperimentStore(join(paths.stateDir, "experiments.jsonl"));
     this.journal = new EffectJournal(join(paths.stateDir, "effects.jsonl"));
     this.runs = new FileWorkflowRunStore(join(paths.stateDir, "runs.json"));
+    this.caseMemory = new CaseMemory(paths.stateDir);
     this.sandbox = deps.sandbox ?? { prepareRepo, listTests, runOrder };
     // A fake sandbox starts no containers.
     this.removeContainers = deps.removeContainers ?? (deps.sandbox ? async () => {} : dockerRemoveContainers);
@@ -349,6 +353,7 @@ export class Night {
       runsDir: this.paths.runsDir,
       store: this.store,
       journal: this.journal,
+      caseMemory: this.caseMemory,
       budget: new NightBudget(join(this.paths.stateDir, "spend.jsonl"), spec.night),
       sandbox: this.sandbox,
       model: this.deps.model ?? {},

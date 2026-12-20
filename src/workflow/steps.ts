@@ -4,9 +4,9 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeF
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { AgentModelError, SKIPPED_NO_KEY, resolveProvider, type ModelDeps } from "../agents/crew.js";
-import { classifyLeak, decideCase, type LeakClassification } from "../agents/detective-agent.js";
+import { LEAK_CLASSES, classifyLeak, decideCase, type LeakClassification } from "../agents/detective-agent.js";
 import { doctor } from "../agents/doctor.js";
-import { MAX_DISCOVERY_ORDERS, scout, type ScoutResult } from "../agents/scout-agent.js";
+import { MAX_DISCOVERY_ORDERS, rankSuspects, scout, type KnownVictim, type ScoutResult } from "../agents/scout-agent.js";
 import { investigate, type EvidenceRow, type Investigation, type Verdict } from "../detective/investigate.js";
 import type { GhRun, GitRun, PrTarget } from "../judge/github.js";
 import type { SonarDeps } from "../judge/sonar.js";
@@ -14,6 +14,7 @@ import { byCodeUnits } from "../strings.js";
 import { judgeCase, shuffledOrder, type CaseJudgement, type JudgeCase } from "../judge/verify.js";
 import { installNote, workRoot, type Collection, type PreparedRepo } from "../sandbox/runner.js";
 import { testDepsNote } from "../sandbox/test-deps.js";
+import type { CaseFact, CaseMemory, KnownCase } from "../store/case-memory.js";
 import type { EffectJournal } from "../store/effects.js";
 import {
   experimentKey,
@@ -170,6 +171,8 @@ export interface StepContext {
   runsDir: string;
   store: ExperimentStore;
   journal: EffectJournal;
+  /** Solved cases of earlier nights: hints for the Scout and ddmin, never verdicts (none: no memory). */
+  caseMemory?: CaseMemory;
   budget: NightBudget;
   sandbox: SandboxDeps;
   model: ModelDeps;
@@ -359,6 +362,46 @@ function experiments(ctx: StepContext, state: CaseState) {
     );
 }
 
+/** The repo's known cases from case memory; none without a memory or when recall fails (a hint is never required). */
+async function recallCases(ctx: StepContext, state: CaseState): Promise<KnownCase[]> {
+  if (!ctx.caseMemory) return [];
+  try {
+    return await ctx.caseMemory.recall(state.input.repo);
+  } catch (error) {
+    appendRunsLog(ctx.runsDir, state.input.night, { event: "case-memory-error", caseId: state.input.caseId, error: (error as Error).message });
+    return [];
+  }
+}
+
+/** What case memory keeps of a case with a final verdict, or undefined without a proven victim. */
+export function caseFactOf(state: CaseState): CaseFact | undefined {
+  const primary = state.primary === undefined ? undefined : state.investigations?.[state.primary];
+  if (!primary || state.verdict === undefined) return undefined;
+  const last = state.judgement?.attempts.at(-1);
+  const leak = state.leak?.leak;
+  return {
+    night: state.input.night,
+    commit: state.input.commit,
+    victim: primary.victim,
+    culprits: primary.culprits,
+    leak: leak !== undefined && (LEAK_CLASSES as readonly string[]).includes(leak) ? (leak as CaseFact["leak"]) : "unclassified",
+    verdict: state.verdict,
+    gate: last?.gate ?? "none",
+    ...(last?.pr ? { pr: last.pr.url } : {}),
+  };
+}
+
+/** Writes the case's record to case memory (only verdicts that prove something are kept). */
+async function rememberCase(ctx: StepContext, state: CaseState): Promise<void> {
+  const fact = caseFactOf(state);
+  if (!ctx.caseMemory || !fact) return;
+  try {
+    await ctx.caseMemory.remember(state.input.repo, fact);
+  } catch (error) {
+    appendRunsLog(ctx.runsDir, state.input.night, { event: "case-memory-error", caseId: state.input.caseId, error: (error as Error).message });
+  }
+}
+
 /** Runs a new experiment, unless the night was called in (then throws `NightStopped`). */
 function guarded<T>(ctx: Pick<StepContext, "stop">, run: () => Promise<T>): Promise<T> {
   return ctx.stop ? ctx.stop.guard(run) : run();
@@ -399,6 +442,12 @@ export async function discoverStep(state: CaseState, ctx: StepContext): Promise<
   if (finished(state) || !state.prepared) return state;
   const prepared = state.prepared;
   const exp = experiments(ctx, state);
+  const knownCases: KnownVictim[] = (await recallCases(ctx, state)).map(({ victim, verdict, gate, pr }) => ({
+    victim,
+    verdict,
+    gate,
+    ...(pr ? { pr } : {}),
+  }));
   const decisions = [...state.decisions];
   const runs: { order: string[]; outcomes: Record<string, Outcome> }[] = [];
   const seeds: number[] = [];
@@ -412,6 +461,7 @@ export async function discoverStep(state: CaseState, ctx: StepContext): Promise<
       testCount: prepared.suite.length,
       ordersRun: seeds.length,
       suspects: found.suspects,
+      ...(knownCases.length ? { knownCases } : {}),
     };
     const { value, note } = await underBudget(ctx, "scout", (deps) =>
       span("agent.scout", { caseId: state.input.caseId }, () => scout(facts, deps), agentOutcome, "llm"),
@@ -428,7 +478,8 @@ export async function discoverStep(state: CaseState, ctx: StepContext): Promise<
     }
     found = findSuspects(runs);
   }
-  const discovery: Discovery = { seeds, ...found, handoffChain: last?.handoffChain ?? [] };
+  // New victims first: a known victim whose fix passed the gate (or whose PR is open) comes last.
+  const discovery: Discovery = { seeds, ...found, suspects: rankSuspects(found.suspects, knownCases), handoffChain: last?.handoffChain ?? [] };
   const decision = last?.decision;
   if (decision?.action === "skip" || found.suspects.length === 0) {
     const verdict = found.suspects.length === 0 && seeds.length > 0 ? "no victims" : `skipped: ${decision?.action === "skip" ? decision.reason : "no suspects"}`;
@@ -453,9 +504,11 @@ export async function investigateStep(state: CaseState, ctx: StepContext): Promi
   const exp = experiments(ctx, state);
   const decisions = [...state.decisions];
   const investigations: SuspectInvestigation[] = [];
+  const knownCases = await recallCases(ctx, state);
   let total = 0;
   for (const victim of discovery.suspects) {
-    const facts = { caseId: state.input.caseId, victim, evidence: [], experiments: total };
+    const prior = knownCases.find((known) => known.victim === victim)?.culprits ?? [];
+    const facts = { caseId: state.input.caseId, victim, evidence: [], experiments: total, ...(prior.length ? { priorCulprits: prior } : {}) };
     const { value, note } = await underBudget(ctx, "detective", (deps) =>
       span("agent.decideCase", { caseId: state.input.caseId, victim }, () => decideCase(facts, deps), agentOutcome, "llm"),
     );
@@ -465,7 +518,8 @@ export async function investigateStep(state: CaseState, ctx: StepContext): Promi
       continue;
     }
     const known = [...new Set(investigations.filter((p) => p.verdict === "proven").flatMap((p) => [...p.culprits, ...p.accomplices]))];
-    const inv = await investigate(victim, discovery.failingOrders[victim] as string[], exp, { known });
+    // Recalled culprits are only ddmin's first candidate set: tonight's experiments decide.
+    const inv = await investigate(victim, discovery.failingOrders[victim] as string[], exp, { known, prior });
     total += inv.experiments;
     investigations.push({ victim, ...inv });
   }
@@ -473,6 +527,8 @@ export async function investigateStep(state: CaseState, ctx: StepContext): Promi
   let next: CaseState = { ...state, decisions, investigations, verdict, ...(primary === undefined ? {} : { primary }) };
   if (primary !== undefined) next = { ...next, leak: await classify(ctx, next, investigations[primary] as SuspectInvestigation) };
   writeCaseRecord(ctx, next);
+  // `npm run investigate` ends here, so this is the case's final verdict; `run` remembers it at `record`.
+  if (state.input.mode === "investigate") await rememberCase(ctx, next);
   return next;
 }
 
@@ -637,6 +693,7 @@ export async function recordStep(state: CaseState, ctx: StepContext): Promise<Ca
     leak: record.leak?.leak,
     repair: state.repair?.status === "attempted" ? "attempted" : `not attempted (${state.repair?.reason ?? "not proven"})`,
   });
+  await rememberCase(ctx, state);
   return state;
 }
 

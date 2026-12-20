@@ -1,6 +1,6 @@
 import { priceTokensUsd } from "@future-agi/omega-core";
 import { describe, expect, it } from "vitest";
-import { MAX_DISCOVERY_ORDERS, type RepoFacts, scout } from "../../src/agents/scout-agent.js";
+import { MAX_DISCOVERY_ORDERS, type RepoFacts, rankSuspects, scout } from "../../src/agents/scout-agent.js";
 import { MOCK_MODEL_ID, MOCK_USAGE, mockModel } from "./mock-model.js";
 
 const VICTIM = "tests/test_mdutils.py::TestMdUtils::test_new_header";
@@ -89,6 +89,40 @@ describe("scout with a mocked model", () => {
     expect(result.handoffChain).toEqual(["scout", "detective"]);
     expect(result.detective).toEqual({ action: "inconclusive", reason: "fails alone" });
     expect(result.costUsd).toBeCloseTo(2 * ONE_CALL_USD, 10);
+  });
+
+  it("ranks a known victim whose fix passed the gate below new victims, and tells the model", async () => {
+    const NEW_A = "tests/test_a.py::test_new";
+    const NEW_B = "tests/test_z.py::test_new";
+    const OPEN = "tests/test_m.py::test_open";
+    const { provider, requests } = mockModel((agent) =>
+      agent === "scout"
+        ? { handoff: { toAgentId: "detective", reason: "suspects" } }
+        : { content: JSON.stringify({ action: "continue", orders: 0, reason: "new victims first" }) },
+    );
+
+    const result = await scout(
+      facts({
+        ordersRun: 8 - 1,
+        suspects: [NEW_A, VICTIM, OPEN, NEW_B],
+        knownCases: [
+          { victim: VICTIM, verdict: "repaired", gate: "OK", pr: "https://github.com/t/mdutils/pull/3" },
+          { victim: OPEN, verdict: "proven", gate: "none" },
+        ],
+      }),
+      { provider },
+    );
+
+    expect(result.decision).toMatchObject({ action: "handoff", suspects: [NEW_A, NEW_B, OPEN, VICTIM] });
+    const scoutPrompt = requests.find((r) => r.agent === "scout")?.text ?? "";
+    expect(scoutPrompt).toContain(`${VICTIM} | repaired | OK`);
+    expect(scoutPrompt).toContain("(low priority)");
+    expect(scoutPrompt).toContain("spend the night's budget on new victims first");
+  });
+
+  it("keeps the suspects' order when nothing is known", () => {
+    expect(rankSuspects(["b", "a"], [])).toEqual(["b", "a"]);
+    expect(rankSuspects(["b", "a"], [{ victim: "b", verdict: "repair-rejected:x", gate: "ERROR", pr: "u" }])).toEqual(["a", "b"]);
   });
 
   it("does not accept a handoff when there are no suspects", async () => {

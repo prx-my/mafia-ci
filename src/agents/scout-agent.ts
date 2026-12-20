@@ -28,6 +28,33 @@ export interface RepoFacts {
   ordersRun: number;
   /** Tests whose outcome depended on the order so far (suspected victims). */
   suspects: string[];
+  /** Victims solved on earlier nights (case memory), with their last verdict and gate. Facts, not verdicts. */
+  knownCases?: KnownVictim[];
+}
+
+/** A victim case memory recalls: its last verdict, the gate its fix met (`none`: no gate) and its PR. */
+export interface KnownVictim {
+  victim: string;
+  verdict: string;
+  gate: string;
+  pr?: string;
+}
+
+/** A known victim whose fix passed the gate, or whose PR is open, needs no night's budget. */
+export function settled(known: KnownVictim): boolean {
+  return known.gate === "OK" || (known.pr !== undefined && !known.verdict.startsWith("repair-rejected"));
+}
+
+/**
+ * The suspects in the order the night should spend its budget on them: new victims first, then
+ * known victims still open, then settled ones (fix passed the gate or PR open). Stable otherwise.
+ */
+export function rankSuspects(suspects: readonly string[], knownCases: readonly KnownVictim[] = []): string[] {
+  const rank = (victim: string) => {
+    const known = knownCases.find((k) => k.victim === victim);
+    return known === undefined ? 0 : settled(known) ? 2 : 1;
+  };
+  return suspects.map((victim, i) => ({ victim, i, r: rank(victim) })).sort((a, b) => a.r - b.r || a.i - b.i).map((s) => s.victim);
 }
 
 export type ScoutDecision =
@@ -60,13 +87,16 @@ const CREW_SCHEMA: JsonObject = {
 
 const handoff = (suspects: string[], reason: string): ScoutDecision => ({ action: "handoff", suspects, reason });
 
+/** The handoff of `facts`' suspects, new victims first. */
+const handoffOf = (facts: RepoFacts, reason: string): ScoutDecision => handoff(rankSuspects(facts.suspects, facts.knownCases), reason);
+
 /** Rules that need no model: an uninstallable or trivial repo is skipped, and S orders are the most. */
 function ruleDecision(facts: RepoFacts): ScoutDecision | undefined {
   if (!facts.installed) return { action: "skip", reason: "skipped: won't install" };
   if (facts.testCount < 2) return { action: "skip", reason: "fewer than two tests: no order to shuffle" };
   if (facts.ordersRun >= MAX_DISCOVERY_ORDERS) {
     return facts.suspects.length
-      ? handoff(facts.suspects, `${facts.suspects.length} suspected victim(s) after ${facts.ordersRun} orders`)
+      ? handoffOf(facts, `${facts.suspects.length} suspected victim(s) after ${facts.ordersRun} orders`)
       : { action: "skip", reason: `no order-dependent victims in ${facts.ordersRun} orders` };
   }
   return undefined;
@@ -74,7 +104,7 @@ function ruleDecision(facts: RepoFacts): ScoutDecision | undefined {
 
 /** The deterministic default once no rule applies: hand off any suspects, else run the remaining orders. */
 function defaultDecision(facts: RepoFacts): ScoutDecision {
-  if (facts.suspects.length) return handoff(facts.suspects, `${facts.suspects.length} suspected victim(s)`);
+  if (facts.suspects.length) return handoffOf(facts, `${facts.suspects.length} suspected victim(s)`);
   const orders = MAX_DISCOVERY_ORDERS - facts.ordersRun;
   return { action: "shuffle", orders, reason: `default: run the remaining ${orders} of ${MAX_DISCOVERY_ORDERS} orders` };
 }
@@ -112,6 +142,11 @@ export async function scout(facts: RepoFacts, deps: ModelDeps = {}): Promise<Sco
     facts.suspects.length
       ? `Suspected victims (outcome depended on the order):\n${facts.suspects.map((t) => `- ${t}`).join("\n")}`
       : "No suspected victims yet.",
+    facts.knownCases?.length
+      ? `Known cases from earlier nights (victim | last verdict | SonarQube gate | PR):\n${facts.knownCases
+          .map((k) => `- ${k.victim} | ${k.verdict} | ${k.gate} | ${k.pr ?? "none"}${settled(k) ? " (low priority)" : ""}`)
+          .join("\n")}`
+      : "No known cases from earlier nights.",
     `If you hand off, the Detective answers with action "continue" or "inconclusive" for the case, orders 0.`,
   ].join("\n");
   const meter = costMeter();
@@ -145,7 +180,7 @@ export async function scout(facts: RepoFacts, deps: ModelDeps = {}): Promise<Sco
       answer.action === "continue" || answer.action === "inconclusive"
         ? { action: answer.action, reason: answer.reason }
         : DEFAULT_DETECTIVE;
-    return paid(handoff(facts.suspects, "the Scout handed the suspects to the Detective"), detective);
+    return paid(handoffOf(facts, "the Scout handed the suspects to the Detective"), detective);
   }
   if (answer.action === "skip") return paid({ action: "skip", reason: answer.reason });
   if (answer.action === "shuffle") {

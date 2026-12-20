@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GhRun } from "../../src/judge/github.js";
+import { CaseMemory } from "../../src/store/case-memory.js";
 import type { TirionExec } from "../../src/tirion/worker.js";
 import { NightBudget } from "../../src/workflow/budget.js";
 import { type CaseSpec, Night, isStale, readRunsLog } from "../../src/workflow/night.js";
@@ -58,6 +59,23 @@ describe("Night: the investigate workflow", () => {
     const log = readRunsLog(paths.runsDir, NIGHT);
     expect(log.map((line) => line.event)).toEqual(["started", "finished"]);
     expect(log[1]).toMatchObject({ runId: result.runId, status: "succeeded", verdict: "proven" });
+  });
+
+  it("remembers the proven case in case memory, and a second night at a new commit proves it again", async () => {
+    await new Night(paths, { sandbox: fakeOdrepo().sandbox, model: { env: {} } }).start(odrepo());
+
+    const known = await new CaseMemory(paths.stateDir).recall("file:///fixtures/odrepo");
+    expect(known).toEqual([
+      expect.objectContaining({ victim: VICTIM, culprits: [LEAK], verdict: "proven", gate: "none", night: NIGHT, commit: "abc123" }),
+    ]);
+
+    // Memory is a hint, never a verdict: tonight's commit runs its own experiments.
+    const second = fakeOdrepo();
+    const result = await new Night(paths, { sandbox: second.sandbox, model: { env: {} } }).start({ ...odrepo(), commit: "def456" });
+    expect(result.state.verdict).toBe("proven");
+    expect(second.runs.length).toBeGreaterThan(0);
+    const latest = await new CaseMemory(paths.stateDir).recall("file:///fixtures/odrepo");
+    expect(latest).toEqual([expect.objectContaining({ culprits: [LEAK], commit: "def456" })]);
   });
 
   it("serves every experiment from the store on a second run", async () => {

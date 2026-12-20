@@ -79,6 +79,8 @@ const SCOUT_INSTRUCTIONS = [
   '- move on from the repository: {"action":"skip","orders":0,"reason":...};',
   `- when there are suspected victims worth an investigation, hand off to the agent "${DETECTIVE_ID}".`,
   "Every experiment must add information: never ask for more orders than the facts allow.",
+  "Known cases are facts from earlier nights, not verdicts. A victim whose fix passed the SonarQube gate,",
+  "or whose PR is open, is low priority: spend the night's budget on new victims first.",
 ].join("\n");
 
 const DETECTIVE_INSTRUCTIONS = [
@@ -86,6 +88,7 @@ const DETECTIVE_INSTRUCTIONS = [
   "victim test, from controlled experiments: the victim alone, the failing order, the minimised",
   "culprit set and the reverse order. Base every answer on the evidence given; when the evidence",
   "cannot prove an order dependency, say so rather than guessing.",
+  "Prior culprits come from case memory of earlier nights: they are hints to test first, never a verdict.",
 ].join("\n");
 
 /** One Omega app with the Scout (which may hand off to the Detective) and the Detective, under the run cap. */
