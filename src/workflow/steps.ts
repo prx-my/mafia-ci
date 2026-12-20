@@ -22,6 +22,7 @@ import {
   type Outcome,
 } from "../store/experiments.js";
 import { appendRecord } from "../store/records.js";
+import { SKIPPED_TIRION_NOT_SIGNED_IN, repairReady } from "../tirion/auth.js";
 import type { TirionExec, TirionResult } from "../tirion/worker.js";
 import type { NightBudget } from "./budget.js";
 
@@ -170,6 +171,8 @@ export interface StepContext {
   model: ModelDeps;
   worktrees: WorktreeDeps;
   tirionExec?: TirionExec;
+  /** Whether the Doctor may run: Tirion is signed in or `MAFIA_REPAIR=on` (default: {@link repairReady}). */
+  tirionReady?: () => Promise<boolean>;
   gh?: GhRun;
   git?: GitRun;
   sonar?: SonarDeps;
@@ -411,7 +414,8 @@ export async function discoverStep(state: CaseState, ctx: StepContext): Promise<
 /**
  * `investigate`: per suspect, the Detective decides whether to go on (stop rules first, e.g. the
  * per-case experiment cap), then runs alibi, repro, ddmin, the reverse control and accomplice
- * pairs. Every experiment goes through the store, so a re-run after a crash costs only what was
+ * pairs. Culprits and accomplices proven for earlier suspects of the case are tried first, one
+ * pair each, so a shared culprit skips ddmin and the full accomplice scan. Every experiment goes through the store, so a re-run after a crash costs only what was
  * not recorded yet. A proven case gets its leak classified.
  */
 export async function investigateStep(state: CaseState, ctx: StepContext): Promise<CaseState> {
@@ -429,7 +433,8 @@ export async function investigateStep(state: CaseState, ctx: StepContext): Promi
       investigations.push({ victim, verdict: "inconclusive:detective", reason: value.decision.reason, culprits: [], accomplices: [], evidence: [], experiments: 0 });
       continue;
     }
-    const inv = await investigate(victim, discovery.failingOrders[victim] as string[], exp);
+    const known = [...new Set(investigations.filter((p) => p.verdict === "proven").flatMap((p) => [...p.culprits, ...p.accomplices]))];
+    const inv = await investigate(victim, discovery.failingOrders[victim] as string[], exp, { known });
     total += inv.experiments;
     investigations.push({ victim, ...inv });
   }
@@ -490,17 +495,21 @@ async function repairAttempt(ctx: StepContext, state: CaseState, attempt: number
   return result;
 }
 
-/** Why a repair cannot start now, or undefined when it can. */
-function repairBlocked(ctx: StepContext): string | undefined {
-  if (!resolveProvider(ctx.model)) return SKIPPED_NO_KEY;
+/**
+ * Why a repair cannot start now, or undefined when it can. Tirion authenticates on its own (e.g. a
+ * Claude plan), so the Doctor needs no `ANTHROPIC_API_KEY`: only a signed-in Tirion (or
+ * `MAFIA_REPAIR=on`) and budget.
+ */
+async function repairBlocked(ctx: StepContext): Promise<string | undefined> {
+  if (!(await (ctx.tirionReady ?? (() => repairReady(process.env)))())) return SKIPPED_TIRION_NOT_SIGNED_IN;
   if (ctx.budget.exhausted()) return "skipped: night budget reached";
   return undefined;
 }
 
-/** `doctor`: the first Tirion repair attempt for a proven case (needs a key and budget). */
+/** `doctor`: the first Tirion repair attempt for a proven case (needs a signed-in Tirion and budget). */
 export async function doctorStep(state: CaseState, ctx: StepContext): Promise<CaseState> {
   if (state.verdict !== "proven" || state.primary === undefined) return state;
-  const blocked = repairBlocked(ctx);
+  const blocked = await repairBlocked(ctx);
   if (blocked) return { ...state, repair: { status: "not attempted", reason: blocked } };
   return { ...state, repair: { status: "attempted", attempts: [await repairAttempt(ctx, state, 1)] } };
 }
@@ -537,7 +546,7 @@ export async function judgeStep(state: CaseState, ctx: StepContext): Promise<Cas
     async (attempt, reasons) => {
       const known = attempts[attempt - 1];
       if (known) return known;
-      if (repairBlocked(ctx)) return { outcome: "failed", reused: false };
+      if (await repairBlocked(ctx)) return { outcome: "failed", reused: false };
       const result = remember(await repairAttempt(ctx, state, attempt, reasons));
       attempts.push(result);
       return result;

@@ -90,7 +90,7 @@ describe("Night: the investigate workflow", () => {
   it("records a collection fallback in the case's evidence", async () => {
     const note = 'pytest plugin autoload disabled (PYTEST_DISABLE_PLUGIN_AUTOLOAD=1, -p mafia_runner kept): Error while loading plugin "pytest11".';
     const { sandbox } = fakeOdrepo({ collectNotes: [note] });
-    const result = await new Night(paths, { sandbox, model: { env: {} } }).start(odrepo("full"));
+    const result = await new Night(paths, { sandbox, model: { env: {} }, tirionSignedIn: async () => undefined }).start(odrepo("full"));
 
     expect(result.state.notes).toEqual([note]);
     const record = JSON.parse(readFileSync(join(paths.stateDir, "cases", "odrepo", "case.json"), "utf8"));
@@ -175,14 +175,68 @@ describe("Night: the investigate workflow", () => {
   });
 });
 
+/** Repair worktrees as small git repos holding odrepo's leaking culprit. */
+function repoWorktrees(): WorktreeDeps {
+  return {
+    async repairWorktree(_workdir, caseId, attempt) {
+      const wt = join(dir, "wt", `${caseId}-${attempt}`);
+      if (existsSync(wt)) return wt;
+      mkdirSync(wt, { recursive: true });
+      writeFileSync(join(wt, "test_a.py"), 'import os\n\n\ndef test_leak():\n    os.environ["MAFIA"] = "1"\n');
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-c", "user.name=m", "-c", "user.email=m@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: wt });
+      git("init", "-q");
+      git("add", "-A");
+      git("commit", "-q", "-m", "init");
+      return wt;
+    },
+    async patchedWorkdir(_workdir, caseId, _patchPath, patchHash) {
+      return `/fake/patched/${caseId}-${patchHash.slice(0, 12)}`;
+    },
+  };
+}
+
 describe("Night: the full workflow", () => {
-  it("proves the culprit and records the repair as not attempted without a key", async () => {
+  it("repairs without ANTHROPIC_API_KEY when Tirion is signed in, with the leak class unknown", async () => {
     const { sandbox } = fakeOdrepo();
-    const result = await new Night(paths, { sandbox, model: { env: {} } }).start(odrepo("full"));
+    const briefs: string[] = [];
+    const tirionExec: TirionExec = async (task, resultFile) => {
+      briefs.push(task.brief);
+      writeFileSync(join(task.worktree, "test_a.py"), 'import os\n\n\ndef test_leak(monkeypatch):\n    monkeypatch.setenv("MAFIA", "1")\n');
+      writeFileSync(resultFile, JSON.stringify({ session_id: "sess_1" }));
+      return 0;
+    };
+    const night = new Night(paths, { sandbox, model: { env: {} }, worktrees: repoWorktrees(), tirionExec, tirionSignedIn: async () => "claude-plan" });
+    const result = await night.start(odrepo("full"));
+
+    expect(result.state.leak?.leak).toBe("skipped: no key");
+    expect(result.state.repair).toMatchObject({ status: "attempted" });
+    expect(briefs[0]).toContain("Leak class: unknown");
+    expect(result.state.verdict).toBe("verified-locally:no-gate");
+  });
+
+  it("runs the Doctor when MAFIA_REPAIR=on without asking Tirion", async () => {
+    const { sandbox } = fakeOdrepo();
+    let asked = 0;
+    const tirionExec: TirionExec = async (task, resultFile) => {
+      writeFileSync(join(task.worktree, "test_a.py"), 'import os\n\n\ndef test_leak(monkeypatch):\n    monkeypatch.setenv("MAFIA", "1")\n');
+      writeFileSync(resultFile, JSON.stringify({ session_id: "sess_1" }));
+      return 0;
+    };
+    const deps = { sandbox, model: { env: {} }, env: { MAFIA_REPAIR: "on" }, worktrees: repoWorktrees(), tirionExec, tirionSignedIn: async () => (asked++, undefined) };
+    const result = await new Night(paths, deps).start(odrepo("full"));
+
+    expect(asked).toBe(0);
+    expect(result.state.repair).toMatchObject({ status: "attempted" });
+  });
+
+  it("proves the culprit and records the repair as not attempted when Tirion is not signed in", async () => {
+    const { sandbox } = fakeOdrepo();
+    const result = await new Night(paths, { sandbox, model: { env: {} }, tirionSignedIn: async () => undefined }).start(odrepo("full"));
 
     expect(result.steps).toEqual(["prepare", "discover", "investigate", "doctor", "judge", "record"]);
     expect(result.state.verdict).toBe("proven");
-    expect(result.state.repair).toEqual({ status: "not attempted", reason: "skipped: no key" });
+    expect(result.state.repair).toEqual({ status: "not attempted", reason: "skipped: tirion not signed in" });
     const log = readRunsLog(paths.runsDir, NIGHT);
     expect(log.find((line) => line.event === "case")).toMatchObject({ caseId: "odrepo", verdict: "proven" });
   });
@@ -219,7 +273,7 @@ describe("Night: the full workflow", () => {
       return { content: JSON.stringify({ action: "continue", reason: "go on" }) };
     });
 
-    const night = new Night(paths, { sandbox, model: { provider }, worktrees, tirionExec });
+    const night = new Night(paths, { sandbox, model: { provider }, worktrees, tirionExec, tirionSignedIn: async () => "claude-plan" });
     const result = await night.start(odrepo("full"));
 
     expect(result.status).toBe("succeeded");
@@ -273,7 +327,9 @@ describe("Night: the Doctor's second attempt", () => {
       return { content: JSON.stringify({ action: "continue", reason: "go on" }) };
     });
 
-    const result = await new Night(paths, { sandbox, model: { provider }, worktrees, tirionExec }).start(odrepo("full"));
+    const result = await new Night(paths, { sandbox, model: { provider }, worktrees, tirionExec, tirionSignedIn: async () => "claude-plan" }).start(
+      odrepo("full"),
+    );
 
     expect(result.state.judgement?.attempts.map((a) => a.verdict)).toEqual(["repair-rejected:integrity", "verified-locally:no-gate"]);
     expect(briefs).toHaveLength(2);
@@ -289,7 +345,7 @@ describe("Night: the $15 night budget", () => {
     const { provider, requests } = mockModel(() => ({ content: JSON.stringify({ action: "shuffle", orders: 8, reason: "x" }) }));
     const { sandbox } = fakeOdrepo();
 
-    const result = await new Night(paths, { sandbox, model: { provider } }).start(odrepo("full"));
+    const result = await new Night(paths, { sandbox, model: { provider }, tirionSignedIn: async () => "claude-plan" }).start(odrepo("full"));
 
     expect(requests).toHaveLength(0);
     expect(result.state.verdict).toBe("proven");

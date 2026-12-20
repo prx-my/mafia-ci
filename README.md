@@ -30,6 +30,10 @@ Runs are Omega workflows (`defineWorkflow` + `AgentWorkflowRunner`), checkpointe
 
 Docker tests live in `tests/sandbox/` and `tests/**/*.docker.test.ts`; without Docker run `npx vitest run --exclude "tests/sandbox/**" --exclude "**/*.docker.test.ts"`.
 
+## Repair (the Doctor)
+
+The Doctor repairs through Tirion, which authenticates on its own (e.g. a Claude plan); it needs no `ANTHROPIC_API_KEY`. It runs when `tirion auth status` reports a provider with status `ok`, or when `MAFIA_REPAIR=on`; otherwise the case records `skipped: tirion not signed in`. Only the leak classification (`classifyLeak`, an Omega agent) needs `ANTHROPIC_API_KEY`: without it the leak class is `skipped: no key` and the Doctor's brief says the leak class is unknown. Cases without a gate repo end as `verified-locally:no-gate`.
+
 ## Tirion headless spike
 
 `scripts/spike-tirion.sh` (run from a normal shell) builds a two-file pytest fixture in a temp dir, runs Tirion headless on it with the brief "make test_leak restore the environment" and prints the result JSON and `git diff --stat`.

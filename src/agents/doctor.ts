@@ -42,7 +42,7 @@ export function buildBrief(c: DoctorCase): string {
   const list = (items: string[]) => (items.length ? items.map((t) => `- ${t}`).join("\n") : "- (none)");
   const leak =
     c.leak === "skipped: no key"
-      ? "Leak class: not classified (skipped: no key)"
+      ? "Leak class: unknown (not classified: skipped: no key). Find the leaked state from the culprit's source."
       : `Leak class: ${c.leak}${c.leakExplanation ? `: ${c.leakExplanation}` : ""}`;
   return [
     "Repair an order-dependent pytest failure.",

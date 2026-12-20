@@ -77,9 +77,9 @@ describe("buildBrief", () => {
     expect(brief).toContain("- reverse: victim fails");
   });
 
-  it("says when the leak was not classified", () => {
+  it("says the leak class is unknown when it was not classified (no key)", () => {
     expect(buildBrief(caseRecord({ leak: "skipped: no key", leakExplanation: undefined }))).toContain(
-      "Leak class: not classified (skipped: no key)",
+      "Leak class: unknown (not classified: skipped: no key)",
     );
   });
 });

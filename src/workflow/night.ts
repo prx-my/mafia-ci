@@ -25,6 +25,7 @@ import { listTests, prepareRepo, runOrder, workRoot, workdirName } from "../sand
 import { EffectJournal } from "../store/effects.js";
 import { ExperimentStore } from "../store/experiments.js";
 import { readRecords } from "../store/records.js";
+import { repairReady, tirionSignedIn } from "../tirion/auth.js";
 import type { TirionExec } from "../tirion/worker.js";
 import { NightBudget } from "./budget.js";
 import {
@@ -47,6 +48,12 @@ export type { CaseRecord, CaseSpec, CaseState, WorkflowMode } from "./steps.js";
 
 const execFileAsync = promisify(execFile);
 
+/** `fn`'s first result, reused by every later call. */
+function once<T>(fn: () => Promise<T>): () => Promise<T> {
+  let result: Promise<T> | undefined;
+  return () => (result ??= fn());
+}
+
 /** Workflow ids by mode; stored runs are found by them. */
 export const WORKFLOW_IDS: Readonly<Record<WorkflowMode, string>> = { investigate: "mafia-investigate", full: "mafia-case" };
 /** A running run with no checkpoint or heartbeat for this long is stale (as is one whose pid is dead). */
@@ -66,6 +73,10 @@ export interface NightDeps {
   model?: ModelDeps;
   worktrees?: WorktreeDeps;
   tirionExec?: TirionExec;
+  /** The provider Tirion can send with, or undefined (default: `tirion auth status --json`). */
+  tirionSignedIn?: () => Promise<string | undefined>;
+  /** Environment for `MAFIA_REPAIR` (default: `process.env`). */
+  env?: Readonly<Record<string, string | undefined>>;
   gh?: GhRun;
   git?: GitRun;
   sonar?: SonarDeps;
@@ -326,6 +337,7 @@ export class Night {
       model: this.deps.model ?? {},
       worktrees: this.deps.worktrees ?? gitWorktrees(),
       tirionExec: this.deps.tirionExec,
+      tirionReady: once(() => repairReady(this.deps.env ?? process.env, this.deps.tirionSignedIn ?? (() => tirionSignedIn()))),
       gh: this.deps.gh,
       git: this.deps.git,
       sonar: this.deps.sonar,

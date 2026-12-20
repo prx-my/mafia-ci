@@ -289,7 +289,7 @@ describe("runNightly", () => {
 
   it("runs real case workflows two at a time on one Night without repeating an experiment", async () => {
     const { sandbox } = fakeOdrepo({ delayMs: 2 });
-    const night = new Night(paths, { sandbox, model: { env: {} } });
+    const night = new Night(paths, { sandbox, model: { env: {} }, tirionSignedIn: async () => undefined });
     const result = await runNightly(base({ queue: listQueue(["a", "b", "c"]), runner: night }));
 
     expect(result.finished.map((f) => [f.caseId, f.status, f.verdict]).sort()).toEqual([
