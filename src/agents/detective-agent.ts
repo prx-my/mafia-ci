@@ -94,7 +94,7 @@ export interface DetectiveDecision {
 }
 
 /** No case runs more experiments than this; past it the case is inconclusive. */
-export const MAX_CASE_EXPERIMENTS = 150;
+export const MAX_CASE_EXPERIMENTS = 600;
 
 /** The chain of a case once the Scout has handed it to the Detective. */
 const CASE_CHAIN = [SCOUT_ID, DETECTIVE_ID];

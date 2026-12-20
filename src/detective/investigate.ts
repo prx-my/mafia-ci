@@ -24,6 +24,26 @@ export type Exec = (order: string[], replicate: number) => Promise<ExperimentRes
 /** Reproduction count N (plan defaults). */
 const N = 5;
 
+/** How many other prefix tests the accomplice scan samples when a known suspect already failed the victim. */
+export const ACCOMPLICE_SAMPLE = 16;
+
+export interface InvestigateOptions {
+  /**
+   * Culprits and accomplices already proven for other victims of the same case. Each one in the
+   * prefix is tried as a pair with the victim first; if one alone fails it, ddmin is skipped.
+   */
+  known?: readonly string[];
+  /** How many other prefix tests the shortcut's accomplice scan samples (default {@link ACCOMPLICE_SAMPLE}). */
+  sample?: number;
+}
+
+/** At most `max` items of `items`, evenly spaced and in order (deterministic). */
+export function evenSample<T>(items: readonly T[], max: number): T[] {
+  if (items.length <= max) return [...items];
+  if (max <= 0) return [];
+  return Array.from({ length: max }, (_, i) => items[Math.floor((i * items.length) / max)] as T);
+}
+
 /** A victim outcome that counts as the victim failing. */
 function isFailure(outcome: Outcome | undefined): boolean {
   return outcome === "failed" || outcome === "error";
@@ -36,10 +56,21 @@ function isFailure(outcome: Outcome | undefined): boolean {
  * (victim then culprits), and pairs of every other prefix test with the
  * victim to find independent culprits (accomplices).
  *
+ * With `known` suspects (culprits and accomplices already proven in this
+ * case), each one in the prefix is first paired with the victim after the
+ * alibi and repro. The first that fails the victim alone is the culprit: the
+ * reverse control runs with it, ddmin is skipped, and the accomplice scan
+ * covers only the other known suspects plus a capped sample of the rest.
+ *
  * Every distinct (order, replicate) is run at most once; `exec` is expected
  * to go through the experiment store, so a re-run after a crash is served.
  */
-export async function investigate(victim: string, failingOrder: string[], exec: Exec): Promise<Investigation> {
+export async function investigate(
+  victim: string,
+  failingOrder: string[],
+  exec: Exec,
+  options: InvestigateOptions = {},
+): Promise<Investigation> {
   const at = failingOrder.indexOf(victim);
   if (at < 0) throw new Error(`investigate: the failing order does not contain the victim ${victim}`);
   const prefix = failingOrder.slice(0, at);
@@ -84,10 +115,25 @@ export async function investigate(victim: string, failingOrder: string[], exec: 
   evidence.push({ label: "culprit→victim", order: failingOrder, result: `${reproFailures}/${N} failed` });
   if (reproFailures < N) return done("inconclusive:no-repro");
 
-  // Minimise: ddmin needs the prefix alone (without later tests) to fail.
-  const fails = (subset: string[]) => victimFails([...subset, victim], 0);
-  if (!(await fails(prefix))) return done("inconclusive:no-repro");
-  const culprits = await ddmin(prefix, fails);
+  // Known suspects of this case first: one pair each, in prefix order.
+  const known = prefix.filter((test) => test !== victim && options.known?.includes(test));
+  let shortcut: string | undefined;
+  for (const test of known) {
+    if (await victimFails([test, victim], 0)) {
+      shortcut = test;
+      break;
+    }
+  }
+
+  let culprits: string[];
+  if (shortcut !== undefined) {
+    culprits = [shortcut];
+  } else {
+    // Minimise: ddmin needs the prefix alone (without later tests) to fail.
+    const fails = (subset: string[]) => victimFails([...subset, victim], 0);
+    if (!(await fails(prefix))) return done("inconclusive:no-repro");
+    culprits = await ddmin(prefix, fails);
+  }
   evidence.push({ label: "culprit→victim", order: [...culprits, victim], result: "1/1 failed" });
 
   // Reverse control: the victim first, then the culprits; every test must pass.
@@ -101,10 +147,21 @@ export async function investigate(victim: string, failingOrder: string[], exec: 
   });
   if (!reversePassed) return done("inconclusive:no-repro");
 
-  // Accomplices: other prefix tests that fail the victim on their own.
+  // Accomplices: other prefix tests that fail the victim on their own. After a known-suspect
+  // shortcut, only the known suspects and a capped sample of the rest are scanned.
+  const others = prefix.filter((test) => !culprits.includes(test));
+  const scan =
+    shortcut === undefined
+      ? others
+      : (() => {
+          const picked = new Set([
+            ...known.filter((test) => test !== shortcut),
+            ...evenSample(others.filter((test) => !known.includes(test)), options.sample ?? ACCOMPLICE_SAMPLE),
+          ]);
+          return others.filter((test) => picked.has(test));
+        })();
   const accomplices: string[] = [];
-  for (const test of prefix) {
-    if (culprits.includes(test)) continue;
+  for (const test of scan) {
     const pair = [test, victim];
     if (await victimFails(pair, 0)) {
       accomplices.push(test);

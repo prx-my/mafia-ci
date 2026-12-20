@@ -39,6 +39,11 @@ describe("ruleDecision", () => {
     expect(ruleDecision(f)?.reason).toContain("does not reproduce");
   });
 
+  it("has a default per-case cap of 600 experiments", () => {
+    expect(MAX_CASE_EXPERIMENTS).toBe(600);
+    expect(ruleDecision(facts({ experiments: 599 }))).toBeUndefined();
+  });
+
   it("stops at the per-case experiment cap", () => {
     expect(ruleDecision(facts({ experiments: MAX_CASE_EXPERIMENTS }))?.action).toBe("inconclusive");
   });
