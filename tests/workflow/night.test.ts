@@ -109,6 +109,20 @@ describe("Night: the investigate workflow", () => {
     expect(record.notes).toEqual(notes);
   });
 
+  it("records the test dependencies installed in the case's evidence, after the install step", async () => {
+    const testDeps = { installed: [".[test]", "pytest-cov"], failed: ["requirements/docs.txt"], undeclared: [] };
+    const { sandbox } = fakeOdrepo({ installStep: "editable", testDeps });
+    const result = await new Night(paths, { sandbox, model: { env: {} } }).start(odrepo());
+
+    const notes = [
+      "install: editable (uv pip install -e .)",
+      "test dependencies: installed .[test], pytest-cov; failed (best effort): requirements/docs.txt",
+    ];
+    expect(result.state.notes).toEqual(notes);
+    const record = JSON.parse(readFileSync(join(paths.stateDir, "cases", "odrepo", "case.json"), "utf8"));
+    expect(record.notes).toEqual(notes);
+  });
+
   it("records a repo that will not install as skipped, without experiments", async () => {
     const { sandbox, runs } = fakeOdrepo({ installOk: false });
     const result = await new Night(paths, { sandbox, model: { env: {} } }).start(odrepo("full"));
@@ -120,6 +134,20 @@ describe("Night: the investigate workflow", () => {
     expect(record).toMatchObject({ verdict: "skipped: won't install", reason: "install failed" });
     const line = readRunsLog(paths.runsDir, NIGHT).find((l) => l.event === "case");
     expect(line).toMatchObject({ verdict: "skipped: won't install", reason: "install failed" });
+  });
+
+  it("records a repo whose tests will not collect as skipped with the reason, not as a failed run", async () => {
+    const reason = "test collection failed (exit 4): ModuleNotFoundError: No module named 'typing_extensions'\n--- last 20 lines of the collection log ---\nE   ModuleNotFoundError: No module named 'typing_extensions'";
+    const { sandbox, runs } = fakeOdrepo({ collectError: reason, installStep: "editable" });
+    const result = await new Night(paths, { sandbox, model: { env: {} } }).start(odrepo("full"));
+
+    expect(result.status).toBe("succeeded");
+    expect(result.state.verdict).toBe("skipped: won't collect");
+    expect(runs).toHaveLength(0);
+    const record = JSON.parse(readFileSync(join(paths.stateDir, "cases", "odrepo", "case.json"), "utf8"));
+    expect(record).toMatchObject({ verdict: "skipped: won't collect", reason, notes: ["install: editable (uv pip install -e .)"] });
+    const line = readRunsLog(paths.runsDir, NIGHT).find((l) => l.event === "case");
+    expect(line).toMatchObject({ verdict: "skipped: won't collect", reason });
   });
 
   it("closes a run that ended failed, so it is neither open nor resumed by default", async () => {

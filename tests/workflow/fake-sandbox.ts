@@ -1,4 +1,5 @@
 import type { InstallStep } from "../../src/sandbox/runner.js";
+import type { TestDeps } from "../../src/sandbox/test-deps.js";
 import type { SandboxDeps } from "../../src/workflow/steps.js";
 import type { ExperimentResult, Outcome } from "../../src/store/experiments.js";
 
@@ -14,7 +15,16 @@ export const ODREPO_SUITE = [LEAK, VICTIM, OK, PARAM];
  * so a test can kill the process mid-investigation.
  */
 export function fakeOdrepo(
-  opts: { delayMs?: number; failAfter?: number; installOk?: boolean; collectNotes?: string[]; installStep?: InstallStep } = {},
+  opts: {
+    delayMs?: number;
+    failAfter?: number;
+    installOk?: boolean;
+    collectNotes?: string[];
+    /** Collection fails in the repo (e.g. a missing test dependency): the reason. */
+    collectError?: string;
+    installStep?: InstallStep;
+    testDeps?: TestDeps;
+  } = {},
 ) {
   const runs: string[][] = [];
   const sandbox: SandboxDeps = {
@@ -26,9 +36,11 @@ export function fakeOdrepo(
         image,
         installOk: true,
         ...(opts.installStep ? { installStep: opts.installStep } : {}),
+        ...(opts.testDeps ? { testDeps: opts.testDeps } : {}),
       };
     },
     async listTests() {
+      if (opts.collectError) return { tests: [], error: opts.collectError, ...(opts.collectNotes ? { notes: opts.collectNotes } : {}) };
       return { tests: [...ODREPO_SUITE], ...(opts.collectNotes ? { notes: opts.collectNotes } : {}) };
     },
     async runOrder(workdir, _image, order): Promise<ExperimentResult> {

@@ -69,7 +69,8 @@ describe("prepareRepo", () => {
 
   it("reuses an already prepared workdir", async () => {
     const again = await prepareRepo(source, commit, "3.12");
-    expect(again).toEqual({ workdir, image, installOk: true });
+    // odrepo is a plain test folder: no extras or test requirements files, just pytest-cov.
+    expect(again).toEqual({ workdir, image, installOk: true, testDeps: { installed: ["pytest-cov"], failed: [], undeclared: [] } });
   }, 120_000);
 });
 
@@ -138,6 +139,24 @@ describe("the install fallback chain", () => {
     const result = await runOrder(prepared.workdir, prepared.image, ["tests_pkg/test_import.py::test_import"]);
     expect(result.outcomes, result.errorTail).toEqual({ "tests_pkg/test_import.py::test_import": "passed" });
     expect(result.errorTail).toBeUndefined();
+  }, 900_000);
+});
+
+describe("a repo whose tests will not collect", () => {
+  it("returns the collection error and its reason instead of throwing", async () => {
+    writeFileSync(join(source, "conftest.py"), "import mafia_missing_test_dependency\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "missing test dependency");
+    const broken = await prepareRepo(source, git("rev-parse", "HEAD"), "3.12");
+    expect(broken.installOk).toBe(true);
+
+    const collection = await listTests(broken.workdir, broken.image);
+    expect(collection.tests).toEqual([]);
+    expect(collection.error?.split("\n")[0]).toMatch(
+      /^test collection failed \(exit \d\): ModuleNotFoundError: No module named 'mafia_missing_test_dependency'$/,
+    );
+    git("rm", "-q", "conftest.py");
+    git("commit", "-q", "-m", "drop the missing test dependency");
   }, 900_000);
 });
 

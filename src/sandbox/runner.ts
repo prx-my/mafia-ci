@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { bin } from "../bin.js";
 import type { ExperimentResult, Outcome } from "../store/experiments.js";
+import { collectionFailureReason, isPytestExit } from "./collection.js";
+import { declaredTestExtras, testDepsFromLog, testDepsScript, testRequirementFiles, type TestDeps } from "./test-deps.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -29,6 +31,11 @@ const KILL_GRACE_MS = 15_000;
 export interface Collection {
   tests: string[];
   notes?: string[];
+  /**
+   * Set when pytest itself could not collect the suite (a property of the repo, e.g. a missing
+   * test dependency): why, see {@link collectionFailureReason}. `tests` is then empty.
+   */
+  error?: string;
 }
 
 export interface PreparedRepo {
@@ -38,6 +45,8 @@ export interface PreparedRepo {
   reason?: string;
   /** For a package: the install step that worked, for the case evidence. */
   installStep?: InstallStep;
+  /** The best-effort test dependency steps (extras, test requirements, pytest-cov), for the case evidence. */
+  testDeps?: TestDeps;
 }
 
 /** Where case workdirs live. Colima shares only the home directory, hence the default. */
@@ -142,13 +151,17 @@ const INSTALL_STEPS: readonly InstallStep[] = ["editable", "non-editable", "requ
 const INSTALL_STEP_OK = "[mafia-ci] install step ok: ";
 /** Written after a successful install of a package; its content is the {@link InstallStep} that worked. */
 const INSTALL_STEP_FILE = join(".mafia", "install-step");
+/** Written after a successful install; the {@link TestDeps} as JSON. */
+const TEST_DEPS_FILE = join(".mafia", "test-deps.json");
 
 /**
  * The install command: `uv venv`, then `uv pip install` of pytest and the requirements files with
  * the package editable, else non-editable, else without the package (see {@link InstallStep}). It
- * logs `[mafia-ci] install step ok: <step>` for the step that worked.
+ * logs `[mafia-ci] install step ok: <step>` for the step that worked. Then, best effort and never
+ * failing the install, the test `extras` (installed the way the package was), the
+ * `testRequirements` files and pytest-cov (see `testDepsScript`).
  */
-export function installArgs(repo: { installable: boolean; requirements: string[] }): string[] {
+export function installArgs(repo: { installable: boolean; requirements: string[]; extras?: string[]; testRequirements?: string[] }): string[] {
   const pip = `uv pip install --quiet --python ${VENV_PYTHON}`;
   const steps: [InstallStep, string][] = [
     ...(repo.installable ? ([["editable", "-e . "], ["non-editable", ". "]] as [InstallStep, string][]) : []),
@@ -156,12 +169,15 @@ export function installArgs(repo: { installable: boolean; requirements: string[]
   ];
   const script = [
     `uv venv --quiet --python /usr/local/bin/python3 ${MOUNT}/.venv`,
+    "ok=",
     ...steps.map(
       ([step, pkg]) =>
-        `if ${pip} ${pkg}pytest "$@"; then echo '${INSTALL_STEP_OK}${step}'; exit 0; fi; ` +
-        `echo '[mafia-ci] install step failed: ${step}'`,
+        `if [ -z "$ok" ]; then if ${pip} ${pkg}pytest "$@"; then ok=${step}; echo '${INSTALL_STEP_OK}${step}'; ` +
+        `else echo '[mafia-ci] install step failed: ${step}'; fi; fi`,
     ),
-    "exit 1",
+    '[ -n "$ok" ] || exit 1',
+    ...testDepsScript(VENV_PYTHON, { extras: repo.extras ?? [], files: repo.testRequirements ?? [] }),
+    "exit 0",
   ].join("\n");
   return ["sh", "-ec", script, "sh", ...repo.requirements.flatMap((file) => ["-r", file])];
 }
@@ -203,6 +219,24 @@ export function installNote(step: InstallStep): string {
 function recordedInstallStep(workdir: string): InstallStep | undefined {
   const step = readText(join(workdir, INSTALL_STEP_FILE)).trim();
   return INSTALL_STEPS.find((s) => s === step);
+}
+
+/** The test dependencies recorded in a prepared workdir, if any. */
+function recordedTestDeps(workdir: string): TestDeps | undefined {
+  try {
+    return JSON.parse(readText(join(workdir, TEST_DEPS_FILE))) as TestDeps;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The entries of `dir`, or none if it is not a readable directory. */
+function entriesOf(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
 }
 
 /** What pytest prints when a third-party plugin (an entry point) fails to import. */
@@ -282,6 +316,8 @@ function readText(file: string): string {
  * Clones `url` at `commit` into the work root, builds or reuses `mafia-py:<python>`, and
  * installs the repo into `<workdir>/.venv` inside the container (network on, 300 s limit); with
  * `subdir`, the package and requirements files of that subdirectory are installed, from there.
+ * After the package, the declared test dependencies are installed best effort in the same 300 s
+ * (see `testDepsScript`); what they did is in `testDeps`.
  * A workdir already installed at this commit with this image (and subdir) is reused as is.
  */
 export async function prepareRepo(url: string, commit: string, python: string, subdir?: string): Promise<PreparedRepo> {
@@ -292,10 +328,12 @@ export async function prepareRepo(url: string, commit: string, python: string, s
   await ensureImage(image, python);
 
   const marker = join(workdir, INSTALL_MARKER);
-  const installed = sub ? `${image}\n${sub}` : image;
+  // `test-deps`: a workdir installed before the test dependency steps existed is installed again.
+  const installed = [image, ...(sub ? [sub] : []), "test-deps"].join("\n");
   if (existsSync(marker) && readFileSync(marker, "utf8") === installed && (await headIs(workdir, commit))) {
     const installStep = recordedInstallStep(workdir);
-    return { workdir, image, installOk: true, ...(installStep ? { installStep } : {}) };
+    const testDeps = recordedTestDeps(workdir);
+    return { workdir, image, installOk: true, ...(installStep ? { installStep } : {}), ...(testDeps ? { testDeps } : {}) };
   }
 
   rmSync(workdir, { recursive: true, force: true });
@@ -317,6 +355,14 @@ export async function prepareRepo(url: string, commit: string, python: string, s
   const entries = readdirSync(packageDir);
   const installable = ["pyproject.toml", "setup.py", "setup.cfg"].some((f) => entries.includes(f));
   const requirements = requirementsFiles(entries);
+  const extras = installable
+    ? declaredTestExtras({
+        pyproject: readText(join(packageDir, "pyproject.toml")),
+        setupCfg: readText(join(packageDir, "setup.cfg")),
+        setupPy: readText(join(packageDir, "setup.py")),
+      })
+    : [];
+  const testRequirements = testRequirementFiles(entries, entriesOf(join(packageDir, "requirements")));
   const logFile = join(workdir, ".mafia", "install.log");
   const run = await runContainer({
     image,
@@ -325,7 +371,7 @@ export async function prepareRepo(url: string, commit: string, python: string, s
     network: true,
     timeoutMs: INSTALL_TIMEOUT_MS,
     logFile,
-    command: installArgs({ installable, requirements }),
+    command: installArgs({ installable, requirements, extras, testRequirements }),
   });
   if (run.timedOut) {
     return { workdir, image, installOk: false, reason: `install timed out after ${INSTALL_TIMEOUT_MS / 1000} s` };
@@ -333,10 +379,13 @@ export async function prepareRepo(url: string, commit: string, python: string, s
   if (run.code !== 0) {
     return { workdir, image, installOk: false, reason: installFailureReason(run.code, readText(logFile)) };
   }
-  const installStep = installable ? installStepFromLog(readText(logFile)) : undefined;
+  const log = readText(logFile);
+  const installStep = installable ? installStepFromLog(log) : undefined;
   if (installStep) writeFileSync(join(workdir, INSTALL_STEP_FILE), installStep);
+  const testDeps = testDepsFromLog(log);
+  writeFileSync(join(workdir, TEST_DEPS_FILE), JSON.stringify(testDeps));
   writeFileSync(marker, installed);
-  return { workdir, image, installOk: true, ...(installStep ? { installStep } : {}) };
+  return { workdir, image, installOk: true, ...(installStep ? { installStep } : {}), testDeps };
 }
 
 /**
@@ -392,7 +441,9 @@ export async function runOrder(
 /**
  * Every test pytest collects (`pytest --collect-only -q`, from `subdir` if given), as node ids
  * relative to the repo root; with plugin autoload off (and a note saying so) if a third-party
- * plugin would not load.
+ * plugin would not load. When pytest ran but could not collect (one of its own exit codes, e.g. a
+ * conftest importing a missing test dependency), returns no tests and the `error`; a timeout or
+ * any other exit (Docker's, a killed container) still throws, as a crash.
  */
 export async function listTests(workdir: string, image: string, subdir?: string): Promise<Collection> {
   const { value, fallback } = await withPluginFallback(workdir, async (env, extra) => {
@@ -420,11 +471,15 @@ export async function listTests(workdir: string, image: string, subdir?: string)
     const collected = join(hostRun, "collected.json");
     return { value: { collected, code: run.code, logPath }, failed: !existsSync(collected), logPath };
   });
+  const notes = fallback ? { notes: [fallback] } : {};
   if (!existsSync(value.collected)) {
+    if (isPytestExit(value.code)) {
+      return { tests: [], ...notes, error: collectionFailureReason(value.code, readText(value.logPath)) };
+    }
     throw new Error(`test collection failed (exit ${value.code})${fallback ? ` with ${AUTOLOAD_OFF}` : ""}: ${tail(value.logPath)}`);
   }
   const tests = JSON.parse(readFileSync(value.collected, "utf8")) as string[];
-  return fallback ? { tests, notes: [fallback] } : { tests };
+  return { tests, ...notes };
 }
 
 interface ContainerRun {

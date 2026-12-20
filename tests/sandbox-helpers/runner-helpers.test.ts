@@ -22,6 +22,7 @@ import {
   workRoot,
   workdirName,
 } from "../../src/sandbox/runner.js";
+import { declaredTestExtras, testDepsFromLog, testDepsNote, testRequirementFiles } from "../../src/sandbox/test-deps.js";
 
 const saved = process.env.MAFIA_WORK_ROOT;
 afterEach(() => {
@@ -62,6 +63,79 @@ describe("requirementsFiles", () => {
   it("keeps requirements*.txt in code unit order, as the default sort did", () => {
     const entries = ["requirements.txt", "setup.py", "requirements_b.txt", "requirements-dev.txt", "requirements-Z.txt", "requirements.in"];
     expect(requirementsFiles(entries)).toEqual(["requirements-Z.txt", "requirements-dev.txt", "requirements.txt", "requirements_b.txt"]);
+  });
+});
+
+describe("testRequirementFiles", () => {
+  it("finds *test*.txt, *dev*.txt and requirements/*.txt not already in the package install", () => {
+    const entries = ["requirements.txt", "requirements-dev.txt", "test-requirements.txt", "dev.txt", "docs.txt", "tests.in", "setup.py", "bad name test.txt"];
+    expect(testRequirementFiles(entries, ["test.txt", "base.txt", "README.md"])).toEqual([
+      "dev.txt",
+      "requirements/base.txt",
+      "requirements/test.txt",
+      "test-requirements.txt",
+    ]);
+    expect(testRequirementFiles(["setup.py"], [])).toEqual([]);
+  });
+});
+
+describe("declaredTestExtras", () => {
+  it("reads [project.optional-dependencies] in pyproject.toml", () => {
+    const pyproject = [
+      "[project]",
+      'name = "typeguard"',
+      'dependencies = ["typing_extensions>=4.10.0"]',
+      "[project.optional-dependencies]",
+      'doc = ["sphinx"]',
+      "test = [",
+      '  "coverage[toml] >= 7",',
+      '  "pytest==7.4",',
+      "]",
+      '"Dev" = ["mypy"]',
+      "[tool.testing]",
+      'tests = ["not an extra"]',
+    ].join("\n");
+    expect(declaredTestExtras({ pyproject })).toEqual(["test", "dev"]);
+  });
+
+  it("reads [options.extras_require] in setup.cfg", () => {
+    const setupCfg = "[options]\ninstall_requires =\n    six\n[options.extras_require]\ntesting =\n    pytest\n    pytest-cov\ndocs = sphinx\n[flake8]\ntest = x\n";
+    expect(declaredTestExtras({ setupCfg })).toEqual(["testing"]);
+  });
+
+  it("guesses from setup.py's extras_require without running it, else tries test", () => {
+    expect(declaredTestExtras({ setupPy: "setup(extras_require={'tests': ['pytest'], 'docs': []})" })).toEqual(["tests"]);
+    expect(declaredTestExtras({ setupPy: "setup(extras_require=dict(dev=['black']))" })).toEqual(["dev"]);
+    expect(declaredTestExtras({ setupPy: "setup(extras_require=EXTRAS)" })).toEqual(["test"]);
+    expect(declaredTestExtras({ setupPy: "setup(name='x', tests_require=['pytest'])" })).toEqual([]);
+  });
+
+  it("is empty without declared extras", () => {
+    expect(declaredTestExtras({})).toEqual([]);
+    expect(declaredTestExtras({ pyproject: '[project]\nname = "x"\n' })).toEqual([]);
+  });
+});
+
+describe("test dependencies in the install log", () => {
+  const log = [
+    "[mafia-ci] install step ok: editable",
+    "[mafia-ci] test deps ok: .[test]",
+    "[mafia-ci] test deps not declared: .[dev]",
+    "[mafia-ci] test deps failed: requirements/docs.txt",
+    "[mafia-ci] test deps ok: pytest-cov",
+  ].join("\n");
+
+  it("are read back from the log", () => {
+    expect(testDepsFromLog(log)).toEqual({ installed: [".[test]", "pytest-cov"], failed: ["requirements/docs.txt"], undeclared: [".[dev]"] });
+    expect(testDepsFromLog("")).toEqual({ installed: [], failed: [], undeclared: [] });
+  });
+
+  it("say what was installed, for the case evidence", () => {
+    expect(testDepsNote(testDepsFromLog(log))).toBe(
+      "test dependencies: installed .[test], pytest-cov; failed (best effort): requirements/docs.txt; extra not declared: .[dev]",
+    );
+    expect(testDepsNote({ installed: ["pytest-cov"], failed: [], undeclared: [] })).toBe("test dependencies: installed pytest-cov");
+    expect(testDepsNote({ installed: [], failed: [], undeclared: [] })).toBeUndefined();
   });
 });
 
@@ -230,13 +304,19 @@ describe("installArgs", () => {
 
   /**
    * Runs the install script on the host with a fake `uv` that logs its arguments and fails
-   * `uv pip install` whose arguments match `fails` (a grep -E pattern).
+   * `uv pip install` whose arguments match `fails` (a grep -E pattern); one matching `warns` warns,
+   * as uv does, that the package has no such extra, and succeeds.
    */
-  function install(repo: { installable: boolean; requirements: string[] }, fails = "^$") {
+  function install(
+    repo: { installable: boolean; requirements: string[]; extras?: string[]; testRequirements?: string[] },
+    fails = "^$",
+    warns = "^$",
+  ) {
     writeFileSync(
       join(bin, "uv"),
       `#!/bin/sh\necho "uv $*" >> "${join(bin, "calls.txt")}"\n` +
-        `if [ "$1" = pip ] && echo "$*" | grep -Eq -- '${fails}'; then echo "  × build failed"; exit 1; fi\n`,
+        `if [ "$1" = pip ] && echo "$*" | grep -Eq -- '${fails}'; then echo "  × build failed"; exit 1; fi\n` +
+        `if [ "$1" = pip ] && echo "$*" | grep -Eq -- '${warns}'; then echo "warning: The package \\\`x\\\` does not have an extra named \\\`dev\\\`"; fi\n`,
     );
     chmodSync(join(bin, "uv"), 0o755);
     const [cmd, ...args] = installArgs(repo);
@@ -246,6 +326,8 @@ describe("installArgs", () => {
   }
 
   const PIP = "uv pip install --quiet --python /work/.venv/bin/python";
+  /** A best-effort test-dependency step: not quiet, so uv's "no extra named" warning shows. */
+  const TRY = "uv pip install --python /work/.venv/bin/python";
 
   it("installs the package editable, plus pytest and requirements files", () => {
     const result = install({ installable: true, requirements: ["requirements-dev.txt", "requirements.txt"] });
@@ -254,21 +336,54 @@ describe("installArgs", () => {
     expect(result.calls).toEqual([
       "uv venv --quiet --python /usr/local/bin/python3 /work/.venv",
       `${PIP} -e . pytest -r requirements-dev.txt -r requirements.txt`,
+      `${TRY} pytest-cov`,
     ]);
+  });
+
+  it("then installs the test extras, test requirements files and pytest-cov, each logged", () => {
+    const result = install({ installable: true, requirements: [], extras: ["test", "dev"], testRequirements: ["requirements/test.txt"] });
+    expect(result.code).toBe(0);
+    expect(result.step).toBe("editable");
+    expect(result.calls.slice(2)).toEqual([`${TRY} -e .[test]`, `${TRY} -e .[dev]`, `${TRY} -r requirements/test.txt`, `${TRY} pytest-cov`]);
+    expect(testDepsFromLog(result.log)).toEqual({ installed: [".[test]", ".[dev]", "requirements/test.txt", "pytest-cov"], failed: [], undeclared: [] });
+  });
+
+  it("installs extras the way the package was installed, and none without the package", () => {
+    const nonEditable = install({ installable: true, requirements: [], extras: ["test"] }, " -e \\. ");
+    expect(nonEditable.step).toBe("non-editable");
+    expect(nonEditable.calls.slice(3)).toEqual([`${TRY} .[test]`, `${TRY} pytest-cov`]);
+    rmSync(join(bin, "calls.txt"));
+
+    const none = install({ installable: true, requirements: [], extras: ["test"] }, " \\. pytest");
+    expect(none.step).toBe("requirements-only");
+    expect(none.calls.slice(4)).toEqual([`${TRY} pytest-cov`]);
+    expect(none.log).toContain("[mafia-ci] test deps skipped: .[test] (the package is not installed)");
+  });
+
+  it("never fails the install for a test dependency, and tells a missing extra apart", () => {
+    const result = install(
+      { installable: true, requirements: [], extras: ["test", "dev"], testRequirements: ["dev.txt"] },
+      "dev\\.txt|pytest-cov",
+      "\\[dev\\]",
+    );
+    expect(result.code).toBe(0);
+    expect(result.step).toBe("editable");
+    expect(testDepsFromLog(result.log)).toEqual({ installed: [".[test]"], failed: ["dev.txt", "pytest-cov"], undeclared: [".[dev]"] });
+    expect(result.log).toContain("× build failed");
   });
 
   it("falls back to a non-editable install when the build backend cannot build editable (pygraph)", () => {
     const result = install({ installable: true, requirements: ["requirements.txt"] }, " -e \\. ");
     expect(result.code).toBe(0);
     expect(result.step).toBe("non-editable");
-    expect(result.calls.slice(1)).toEqual([`${PIP} -e . pytest -r requirements.txt`, `${PIP} . pytest -r requirements.txt`]);
+    expect(result.calls.slice(1, 3)).toEqual([`${PIP} -e . pytest -r requirements.txt`, `${PIP} . pytest -r requirements.txt`]);
   });
 
   it("falls back to the requirements files only when the package will not build at all", () => {
     const result = install({ installable: true, requirements: ["requirements.txt"] }, " \\. pytest");
     expect(result.code).toBe(0);
     expect(result.step).toBe("requirements-only");
-    expect(result.calls.at(-1)).toBe(`${PIP} pytest -r requirements.txt`);
+    expect(result.calls.slice(-2)).toEqual([`${PIP} pytest -r requirements.txt`, `${TRY} pytest-cov`]);
   });
 
   it("fails when every step fails, keeping the first step's error in the log", () => {
@@ -283,7 +398,7 @@ describe("installArgs", () => {
     const result = install({ installable: false, requirements: [] });
     expect(result.code).toBe(0);
     expect(result.step).toBe("requirements-only");
-    expect(result.calls.slice(1)).toEqual([`${PIP} pytest`]);
+    expect(result.calls.slice(1)).toEqual([`${PIP} pytest`, `${TRY} pytest-cov`]);
   });
 });
 

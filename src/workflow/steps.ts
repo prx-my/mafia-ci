@@ -12,6 +12,7 @@ import type { GhRun, GitRun, PrTarget } from "../judge/github.js";
 import type { SonarDeps } from "../judge/sonar.js";
 import { judgeCase, shuffledOrder, type CaseJudgement, type JudgeCase } from "../judge/verify.js";
 import { installNote, workRoot, type Collection, type PreparedRepo } from "../sandbox/runner.js";
+import { testDepsNote } from "../sandbox/test-deps.js";
 import type { EffectJournal } from "../store/effects.js";
 import {
   experimentKey,
@@ -361,12 +362,20 @@ export async function prepareStep(state: CaseState, ctx: StepContext): Promise<C
   const { repo, commit, python, subdir } = state.input;
   const prepared = await ctx.sandbox.prepareRepo(repo, commit, python, subdir);
   if (!prepared.installOk) return { ...state, verdict: "skipped: won't install", reason: prepared.reason };
-  const { tests: suite, notes: collectNotes } = await ctx.sandbox.listTests(prepared.workdir, prepared.image, subdir);
-  const notes = [...(prepared.installStep ? [installNote(prepared.installStep)] : []), ...(collectNotes ?? [])];
+  const { tests: suite, notes: collectNotes, error } = await ctx.sandbox.listTests(prepared.workdir, prepared.image, subdir);
+  const depsNote = prepared.testDeps ? testDepsNote(prepared.testDeps) : undefined;
+  const notes = [
+    ...(prepared.installStep ? [installNote(prepared.installStep)] : []),
+    ...(depsNote ? [depsNote] : []),
+    ...(collectNotes ?? []),
+  ];
+  const withNotes = notes.length ? { notes: [...(state.notes ?? []), ...notes] } : {};
+  // A suite pytest cannot collect is the repo's state, not a crash: the case ends skipped.
+  if (error !== undefined) return { ...state, ...withNotes, verdict: "skipped: won't collect", reason: error };
   return {
     ...state,
     prepared: { workdir: prepared.workdir, image: prepared.image, envHash: envHashOf(prepared.image, python, subdir), suite },
-    ...(notes.length ? { notes: [...(state.notes ?? []), ...notes] } : {}),
+    ...withNotes,
   };
 }
 
