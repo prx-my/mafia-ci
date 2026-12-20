@@ -1,7 +1,37 @@
-import { verdictCopy } from "../report/copy.js";
-import { leadOf, type GazetteCase, type GazetteFacts, type GazetteProse } from "../report/gazette.js";
-import { importModule, type ModuleLoader } from "./discord.js";
-import { SLACK, attentionHeading, attentionList, caseFacts, caseTitle, clip, gazetteTitle, plainSafe, prUrl, projectLine, spendLine } from "./format.js";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { defaultAssetsDir, safeExternalUrl } from "../report/gazette-page.js";
+import type { GazetteCase, GazetteFacts, GazetteProse } from "../report/gazette.js";
+import {
+  cardStatus,
+  caseHeader,
+  checksHeadline,
+  checksSummary,
+  checkLines,
+  EVIDENCE_LEVELS,
+  evidenceTests,
+  evidenceTitle,
+  fitReply,
+  FIX_SUMMARY,
+  PRIVATE_PAGE,
+  runLines,
+  type EvidenceReport,
+  type NodeId,
+  fixStat,
+  footerLine,
+  frontDate,
+  frontLead,
+  proofRows,
+  proofTable,
+  reasonsLine,
+  tallyLine,
+  tellsStory,
+  testUrl,
+  whoDidIt,
+  whoText,
+} from "./cards.js";
+import { gazettePagesUrl, importModule, type ModuleLoader } from "./discord.js";
+import { SLACK, attentionHeading, attentionList, clip, gazetteTitle, plainSafe, prUrl } from "./format.js";
 import type { ReviewAction, Reviewer, ReviewOutcome } from "./review.js";
 
 export interface SlackConfig {
@@ -45,8 +75,34 @@ export const ACTION_IDS: Readonly<Record<ReviewAction, string>> = {
 };
 export const REJECT_VIEW_ID = "mafia_reject";
 
-/** The same case report as Discord, with the same three buttons. */
-export function caseBlocks(c: GazetteCase, night: string): SlackMessage {
+const mrkdwn = (text: string) => ({ type: "mrkdwn", text: clamp(text, SLACK_LIMITS.text) });
+const context = (...texts: string[]): SlackBlock => ({ type: "context", elements: texts.map(mrkdwn) });
+const divider = (): SlackBlock => ({ type: "divider" });
+/** A bold heading, then a preformatted block (Slack has no colour: the ✔/✘ marks carry the meaning). */
+const preformatted = (heading: string, rest: string, body: string): SlackBlock => ({
+  type: "rich_text",
+  elements: [
+    {
+      type: "rich_text_section",
+      elements: [{ type: "text", text: plainSafe(heading), style: { bold: true } }, ...(rest ? [{ type: "text", text: clamp(plainSafe(rest), SLACK_LIMITS.text) }] : [])],
+    },
+    ...(body ? [{ type: "rich_text_preformatted", elements: [{ type: "text", text: clamp(plainSafe(body), SLACK_LIMITS.text) }] }] : []),
+  ],
+});
+const urlButton = (text: string, url: string) => ({ type: "button", text: plain(text), url });
+
+/** Image ids from `files.uploadV2`; a missing one means the block is posted without its image. */
+export interface SlackImages {
+  title?: string;
+  cat?: string;
+}
+
+/**
+ * The same case card as Discord in Block Kit: the title, CASE #n and the status, who did it and who
+ * got hurt beside the cat, how we know and the fix as preformatted text, the checks, the same
+ * buttons (`ACTION_IDS`) with the pull request or the culprit's file, and where the fix stands.
+ */
+export function caseBlocks(c: GazetteCase, night: string, opts: { n?: number; images?: SlackImages } = {}): SlackMessage {
   const value = JSON.stringify({ night, caseId: c.caseId });
   const button = (action: ReviewAction, text: string, style?: "primary" | "danger") => ({
     type: "button",
@@ -55,47 +111,100 @@ export function caseBlocks(c: GazetteCase, night: string): SlackMessage {
     value,
     ...(style ? { style } : {}),
   });
+  const pr = prUrl(c);
+  const file = c.culprits[0] ? testUrl(c, c.culprits[0]) : undefined;
   const elements = [
     ...(c.pr ? [button("approve", "✅ Approve", "primary"), button("reject", "❌ Reject", "danger")] : []),
-    button("evidence", "🔁 Evidence"),
+    button("evidence", "🔎 Show evidence", "primary"),
+    ...(pr ? [urlButton("View pull request", pr)] : file ? [urlButton("View on GitHub", file)] : []),
   ];
-  const project = projectLine(c);
-  const url = prUrl(c);
-  const lines = [
-    SLACK.text(verdictCopy(c.verdict).explanation),
-    ...(project ? [SLACK.text(project)] : []),
-    ...caseFacts(c, SLACK).map(([name, value]) => `${SLACK.bold(`${name}:`)} ${value}`),
-    ...(c.pr && url ? [`${SLACK.bold("Pull request:")} <${url}|#${c.pr.number}>`] : []),
-  ];
-  const blocks: SlackBlock[] = [{ type: "header", text: plain(caseTitle(c)) }, section(lines.join("\n"))];
+  const status = cardStatus(c);
+  const story = tellsStory(c, status);
+  const stat = story ? fixStat(c) : undefined;
+  const header = SLACK.text(caseHeader(c, opts.n ?? 1));
+  const statusLine = `${status.emoji} ${SLACK.bold(SLACK.text(status.label))}${stat ? ` · ${stat.files} \`${stat.lines}\`` : ""}`;
+  const blocks: SlackBlock[] = [{ type: "header", text: plain(status.title) }, context(header, statusLine)];
+  const who = story ? whoDidIt(c) : undefined;
+  if (who) {
+    const accessory = opts.images?.cat ? { accessory: { type: "image", slack_file: { id: opts.images.cat }, alt_text: "Mafia CI cat" } } : {};
+    blocks.push(divider(), { ...section(whoText(who, SLACK)), ...accessory });
+    const rows = proofRows(c);
+    if (rows.length) blocks.push(preformatted("🔬 How we know", "", proofTable(rows, false)));
+    if (c.fix) blocks.push(preformatted("🛠️ The fix", ` · ${FIX_SUMMARY}`, c.fix.excerpt));
+    const checks = checksSummary(c);
+    blocks.push(divider());
+    if (checks) blocks.push(context(checksHeadline(checks, SLACK), ...(checks.names.length ? [SLACK.text(checks.names.join(" · "))] : [])));
+  } else {
+    const reasons = reasonsLine(c);
+    if (reasons) blocks.push(divider(), context(SLACK.text(reasons)));
+  }
   blocks.push({ type: "actions", block_id: `mafia_case_${c.caseId}`.slice(0, 255), elements });
-  return message(caseTitle(c, SLACK), blocks);
+  const footer = footerLine(c);
+  if (footer) blocks.push(context(SLACK.text(footer)));
+  return message(`${header}: ${SLACK.text(status.label)}`, blocks);
 }
 
 /**
- * The Gazette's header: a plain-text header with the dated title, the bold headline and intro, one
- * "Needs a human" section and the spend and score as context. The fallback text names the date,
- * the headline and how many cases need a human.
+ * The front page: the title art, "The Night Shift Gazette" and the date, the headline and one
+ * sentence, the tally, "Needs a human" and a link to the full Gazette. The fallback text names the
+ * date, the headline and how many cases need a human.
  */
-export function totalsBlocks(facts: GazetteFacts, prose?: GazetteProse): SlackMessage {
-  const title = gazetteTitle(facts.night);
-  const lead = leadOf(facts, prose);
-  const blocks: SlackBlock[] = [{ type: "header", text: plain(title) }, section(`${SLACK.bold(SLACK.text(lead.headline))}\n${SLACK.text(lead.intro)}`)];
+export function totalsBlocks(facts: GazetteFacts, prose?: GazetteProse, opts: { images?: SlackImages; pagesUrl?: string } = {}): SlackMessage {
+  const lead = frontLead(facts, prose, SLACK);
+  const date = frontDate(facts.night);
+  const blocks: SlackBlock[] = [
+    ...(opts.images?.title ? [{ type: "image", slack_file: { id: opts.images.title }, alt_text: "The Night Shift Gazette" }] : []),
+    { type: "header", text: plain("The Night Shift Gazette") },
+    ...(date ? [context(date)] : []),
+    section(`${SLACK.bold(`🕵️ ${lead.headline}`)}\n${lead.sentence}`),
+    { type: "section", text: plain(tallyLine(facts, false), SECTION_MAX) },
+  ];
   const heading = attentionHeading(facts);
-  if (heading) blocks.push(section([SLACK.bold(heading), ...attentionList(facts, SLACK).map((line) => `• ${line}`)].join("\n")));
-  blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: clamp(SLACK.text(spendLine(facts)), SECTION_MAX) }] });
-  const fallback = `${title}: ${SLACK.text(lead.headline)} ${heading ?? "No case needs a human."}`;
+  if (heading) blocks.push(section([SLACK.bold("👀 Needs a human"), ...attentionList(facts, SLACK).map((line) => `• ${line}`)].join("\n")));
+  const url = safeExternalUrl(opts.pagesUrl ?? gazettePagesUrl(facts.night));
+  if (url) blocks.push({ type: "actions", elements: [urlButton("📰 Read the full Gazette", url)] });
+  const fallback = `${gazetteTitle(facts.night)}: ${lead.headline} ${heading ?? "No case needs a human."}`;
   return message(fallback, blocks);
 }
 
 export interface SlackPoster {
   postMessage(args: { channel: string } & SlackMessage): Promise<{ ts?: string }>;
+  /** Uploads an image privately (`files.uploadV2`, no channel) and returns its file id. */
+  uploadImage?(file: string, filename: string): Promise<string | undefined>;
 }
 
-/** Posts the header, then one message per case; returns the message timestamps. */
-export async function postGazetteToSlack(facts: GazetteFacts, poster: SlackPoster, channel: string, prose?: GazetteProse): Promise<string[]> {
-  const stamps = [(await poster.postMessage({ channel, ...totalsBlocks(facts, prose) })).ts ?? ""];
-  for (const c of facts.cases) stamps.push((await poster.postMessage({ channel, ...caseBlocks(c, facts.night) })).ts ?? "");
+/** The art as PNG (Slack does not take webp), uploaded once per post; a missing file or a failed upload is skipped. */
+export async function uploadImages(poster: SlackPoster, assetsDir: string = defaultAssetsDir()): Promise<SlackImages> {
+  const images: SlackImages = {};
+  if (!poster.uploadImage) return images;
+  for (const [key, name] of [
+    ["title", "title.png"],
+    ["cat", "cat-avatar.png"],
+  ] as const) {
+    const file = join(assetsDir, name);
+    if (!existsSync(file)) continue;
+    try {
+      const id = await poster.uploadImage(file, name);
+      if (id) images[key] = id;
+    } catch {
+      // Posted without the image.
+    }
+  }
+  return images;
+}
+
+/** Posts the front page, then one card per case (CASE #1, #2…); returns the message timestamps. */
+export async function postGazetteToSlack(
+  facts: GazetteFacts,
+  poster: SlackPoster,
+  channel: string,
+  prose?: GazetteProse,
+  opts: { assetsDir?: string; pagesUrl?: string } = {},
+): Promise<string[]> {
+  const images = await uploadImages(poster, opts.assetsDir);
+  const front = totalsBlocks(facts, prose, { images, ...(opts.pagesUrl ? { pagesUrl: opts.pagesUrl } : {}) });
+  const stamps = [(await poster.postMessage({ channel, ...front })).ts ?? ""];
+  for (const [i, c] of facts.cases.entries()) stamps.push((await poster.postMessage({ channel, ...caseBlocks(c, facts.night, { n: i + 1, images }) })).ts ?? "");
   return stamps;
 }
 
@@ -128,8 +237,45 @@ export interface SlackApp {
 }
 
 const nameOf = (user: SlackUser) => user.username ?? user.name ?? user.id;
-const text = (outcome: ReviewOutcome) =>
-  [`${outcome.ok ? "✅" : "⛔"} ${outcome.message}`, ...(outcome.evidencePath ? [`Evidence page: ${outcome.evidencePath}`] : [])].join("\n");
+const text = (outcome: ReviewOutcome) => (outcome.evidence ? slackEvidenceReply(outcome.evidence) : `${outcome.ok ? "✅" : "⛔"} ${outcome.message}`);
+
+/** Text inside a Slack code block: entities for `& < >` and no fence that closes early. */
+const codeBlock = (lines: readonly string[]) => [
+  "```",
+  ...lines.map((line) => line.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/```/g, "`\u200b`\u200b`").replace(/@/g, "@\u200b")),
+  "```",
+];
+const nodeLink = (t: NodeId) => (t.url ? `${SLACK.link(t.path, t.url)}${t.rest ? ` ${SLACK.code(t.rest)}` : ""}` : SLACK.code(t.id));
+
+function evidenceText(report: EvidenceReport, level: (typeof EVIDENCE_LEVELS)[number]): string {
+  const c = report.case;
+  const status = cardStatus(c);
+  const lines = [`🔎 ${SLACK.bold(SLACK.text(evidenceTitle(c, report.n)))}`, `${status.emoji} ${SLACK.text(status.label)}`];
+  const tests = evidenceTests(c);
+  if (tests.culprits.length) {
+    lines.push("", `🔪 ${SLACK.bold("Who did it")}`, ...tests.culprits.map(nodeLink), ...(tests.more > 0 ? [`and ${tests.more} more`] : []));
+  }
+  if (tests.victim) lines.push("", `🩸 ${SLACK.bold("Who got hurt")}`, nodeLink(tests.victim));
+  const runs = runLines(c, level.rows);
+  if (runs.length) lines.push("", `🔬 ${SLACK.bold("Every run we did")}`, ...codeBlock(runs));
+  const checks = checkLines(c, level.details);
+  if (checks.length) lines.push("", `🧪 ${SLACK.bold("Every check of the fix")}`, ...codeBlock(checks));
+  lines.push("", report.pageUrl ? `📄 <${report.pageUrl}|Full evidence page>` : PRIVATE_PAGE);
+  return lines.join("\n");
+}
+
+/**
+ * The Evidence button's private reply in Slack mrkdwn: the same story as Discord's, and the public
+ * evidence page or a pointer to the night's report folder (never a local path). Within 3000
+ * characters: the check details go first, then the rows beyond six.
+ */
+export function slackEvidenceReply(report: EvidenceReport): string {
+  for (const level of EVIDENCE_LEVELS) {
+    const reply = evidenceText(report, level);
+    if (Array.from(reply).length <= SLACK_LIMITS.text) return reply;
+  }
+  return fitReply(evidenceText(report, EVIDENCE_LEVELS[EVIDENCE_LEVELS.length - 1] as (typeof EVIDENCE_LEVELS)[number]), SLACK_LIMITS.text);
+}
 
 function caseOf(value: string | undefined): { night: string; caseId: string } | undefined {
   try {
@@ -200,7 +346,10 @@ export interface BoltModule {
   App: new (options: { token: string; appToken: string; socketMode: true }) => BoltApp;
 }
 export interface BoltApp extends SlackApp {
-  client: { chat: { postMessage(args: { channel: string } & SlackMessage): Promise<{ ts?: string }> } };
+  client: {
+    chat: { postMessage(args: { channel: string } & SlackMessage): Promise<{ ts?: string }> };
+    files?: { uploadV2(args: { file: string; filename: string; title?: string }): Promise<unknown> };
+  };
   start(): Promise<unknown>;
   stop(): Promise<unknown>;
 }
@@ -213,7 +362,18 @@ async function boltApp(config: SlackConfig, load: ModuleLoader): Promise<BoltApp
 /** A poster for the configured workspace (Web API through the app's client; no socket is opened). */
 export async function connectSlack(config: SlackConfig, load: ModuleLoader = importModule): Promise<SlackPoster> {
   const app = await boltApp(config, load);
-  return { postMessage: (args) => app.client.chat.postMessage(args) };
+  const files = app.client.files;
+  return {
+    postMessage: (args) => app.client.chat.postMessage(args),
+    ...(files
+      ? {
+          uploadImage: async (file: string, filename: string) => {
+            const result = (await files.uploadV2({ file, filename, title: filename })) as { files?: { files?: { id?: string }[] }[] };
+            return result.files?.[0]?.files?.[0]?.id;
+          },
+        }
+      : {}),
+  };
 }
 
 /** Runs the Slack app over Socket Mode: answers the Gazette's buttons until stopped. */

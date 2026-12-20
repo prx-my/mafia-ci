@@ -1,8 +1,38 @@
 import { existsSync } from "node:fs";
-import { basename } from "node:path";
-import { verdictCopy } from "../report/copy.js";
-import { leadOf, type GazetteCase, type GazetteFacts, type GazetteProse } from "../report/gazette.js";
-import { DISCORD, attentionHeading, attentionList, caseFacts, caseTitle, clip, gazetteTitle, prUrl, projectLine, spendLine } from "./format.js";
+import { basename, join } from "node:path";
+import { GAZETTE_PAGES_URL } from "../judge/github.js";
+import { defaultAssetsDir, safeExternalUrl } from "../report/gazette-page.js";
+import type { GazetteCase, GazetteFacts, GazetteProse } from "../report/gazette.js";
+import {
+  cardStatus,
+  caseHeader,
+  checksHeadline,
+  checksSummary,
+  checkLines,
+  EVIDENCE_LEVELS,
+  evidenceTests,
+  evidenceTitle,
+  fitReply,
+  FIX_SUMMARY,
+  PRIVATE_PAGE,
+  runLines,
+  type EvidenceReport,
+  type NodeId,
+  fixStat,
+  footerLine,
+  frontDate,
+  frontLead,
+  proofRows,
+  proofTable,
+  reasonsLine,
+  safeExcerpt,
+  tallyLine,
+  tellsStory,
+  testUrl,
+  whoDidIt,
+  whoText,
+} from "./cards.js";
+import { DISCORD, attentionList, clip, prUrl } from "./format.js";
 import { REVIEW_ACTIONS, type ReviewAction, type Reviewer, type ReviewOutcome } from "./review.js";
 
 export interface DiscordConfig {
@@ -18,68 +48,122 @@ export function discordConfig(env: Readonly<Record<string, string | undefined>> 
   return { token: (env.DISCORD_BOT_TOKEN as string).trim(), channelId: (env.DISCORD_CHANNEL_ID as string).trim() };
 }
 
-/** Discord API JSON (discord.js accepts it as is). */
+/** Discord API JSON for Components V2 (discord.js passes it through as is). */
 export interface DiscordButton {
   type: 2;
-  style: 1 | 2 | 3 | 4;
+  /** 1 primary, 2 secondary, 3 success, 4 danger, 5 link. */
+  style: 1 | 2 | 3 | 4 | 5;
   label: string;
-  emoji: { name: string };
-  custom_id: string;
+  emoji?: { name: string };
+  custom_id?: string;
+  url?: string;
 }
 export interface DiscordRow {
   type: 1;
   components: DiscordButton[];
 }
-export interface DiscordEmbed {
-  title: string;
+export interface DiscordText {
+  type: 10;
+  content: string;
+}
+export interface DiscordSeparator {
+  type: 14;
+  divider: boolean;
+  spacing: 1 | 2;
+}
+export interface DiscordMedia {
+  media: { url: string };
   description?: string;
-  color: number;
-  fields: { name: string; value: string; inline?: boolean }[];
-  url?: string;
-  footer?: { text: string };
+}
+export interface DiscordSection {
+  type: 9;
+  components: DiscordText[];
+  accessory: { type: 11 } & DiscordMedia;
+}
+export interface DiscordGallery {
+  type: 12;
+  items: DiscordMedia[];
+}
+export type DiscordChild = DiscordText | DiscordSeparator | DiscordSection | DiscordGallery | DiscordRow;
+export interface DiscordContainer {
+  type: 17;
+  accent_color: number;
+  components: DiscordChild[];
+}
+export interface DiscordFile {
+  attachment: string;
+  name: string;
 }
 export interface DiscordMessage {
-  embeds: DiscordEmbed[];
-  components: DiscordRow[];
+  /** `MessageFlags.IsComponentsV2`: no content or embeds, only components. */
+  flags: number;
+  components: DiscordContainer[];
+  /** The art the components show as `attachment://<name>`; left out when the file is missing. */
+  files?: DiscordFile[];
   /** discord.js send option: no message of the Gazette may ping anyone. */
   allowedMentions: { parse: [] };
 }
 
 const EPHEMERAL = 64;
-/** Discord's embed limits. */
-export const DISCORD_LIMITS = { title: 256, description: 4096, fieldName: 256, fieldValue: 1024, fields: 25, footer: 2048, embed: 6000, embeds: 10 } as const;
-const FIELD_MAX = DISCORD_LIMITS.fieldValue;
+/** `MessageFlags.IsComponentsV2`. */
+export const IS_COMPONENTS_V2 = 1 << 15;
+/** Components V2 limits: components across the message (nested ones count) and text across its text displays. */
+export const DISCORD_LIMITS = { components: 40, text: 4000 } as const;
 const clamp = clip;
 
-/** The Gazette's embed colour (brand cobalt). */
+/** The Gazette's front-page accent (brand cobalt). */
 export const GAZETTE_COLOR = 0x2056b8;
-export const CASE_COLORS = { approved: 0xbeff46, awaiting: 0x8bc7ff, rejected: 0xff9f97, other: 0xa7c3ef } as const;
 
-/** Fixed and approved by SonarQube: lime; fixed, awaiting review or cause proven: sky; fix rejected or run failed: coral; else grey-blue. */
-export function colorOf(verdict: string): number {
-  if (verdict === "repaired") return CASE_COLORS.approved;
-  if (verdict.startsWith("repair-rejected") || verdict === "failed") return CASE_COLORS.rejected;
-  if (verdict === "verified-locally:no-gate" || verdict === "proven") return CASE_COLORS.awaiting;
-  return CASE_COLORS.other;
+const text = (content: string): DiscordText => ({ type: 10, content: clamp(content, DISCORD_LIMITS.text) });
+const separator = (): DiscordSeparator => ({ type: 14, divider: true, spacing: 1 });
+
+function* walk(components: readonly DiscordChild[] | readonly DiscordContainer[] | readonly DiscordButton[]): Generator<DiscordChild | DiscordContainer | DiscordButton | DiscordSection["accessory"]> {
+  for (const component of components) {
+    yield component;
+    if (component.type === 9) {
+      yield* walk(component.components);
+      yield component.accessory;
+    } else if (component.type === 17 || component.type === 1) yield* walk(component.components);
+  }
 }
 
-const embedSize = (e: DiscordEmbed) =>
-  [e.title, e.description ?? "", e.footer?.text ?? "", ...e.fields.flatMap((f) => [f.name, f.value])].reduce((n, s) => n + Array.from(s).length, 0);
+/** Every component of the message, nested ones included. */
+export const componentCount = (m: Pick<DiscordMessage, "components">) => [...walk(m.components)].length;
 
-/** Every Discord limit applied: each part clipped, at most 25 fields, and fields dropped from the end past 6000 characters. */
-export function withinLimits(embed: DiscordEmbed): DiscordEmbed {
-  const e: DiscordEmbed = {
-    ...embed,
-    title: clamp(embed.title, DISCORD_LIMITS.title),
-    ...(embed.description !== undefined ? { description: clamp(embed.description, DISCORD_LIMITS.description) } : {}),
-    ...(embed.footer ? { footer: { text: clamp(embed.footer.text, DISCORD_LIMITS.footer) } } : {}),
-    fields: embed.fields
-      .slice(0, DISCORD_LIMITS.fields)
-      .map((f) => ({ ...f, name: clamp(f.name, DISCORD_LIMITS.fieldName), value: clamp(f.value || "\u200b", FIELD_MAX) })),
-  };
-  while (e.fields.length && embedSize(e) > DISCORD_LIMITS.embed) e.fields.pop();
-  if (embedSize(e) > DISCORD_LIMITS.embed && e.description) e.description = clamp(e.description, Math.max(1, DISCORD_LIMITS.embed - embedSize({ ...e, description: "" })));
-  return e;
+const texts = (m: Pick<DiscordMessage, "components">) => [...walk(m.components)].filter((c): c is DiscordText => c.type === 10);
+
+/** Characters across the message's text displays. */
+export const textLength = (m: Pick<DiscordMessage, "components">) => texts(m).reduce((n, t) => n + Array.from(t.content).length, 0);
+
+const fits = (m: DiscordMessage) => componentCount(m) <= DISCORD_LIMITS.components && textLength(m) <= DISCORD_LIMITS.text;
+
+/** The longest texts clipped until the message holds at most 4000 characters (after the optional parts were dropped). */
+function clipTexts(m: DiscordMessage): DiscordMessage {
+  for (let guard = 0; guard < 50 && textLength(m) > DISCORD_LIMITS.text; guard++) {
+    const longest = texts(m).reduce((a, b) => (Array.from(b.content).length > Array.from(a.content).length ? b : a));
+    const over = textLength(m) - DISCORD_LIMITS.text;
+    longest.content = clamp(longest.content, Math.max(1, Array.from(longest.content).length - over));
+  }
+  return m;
+}
+
+/** The art file under `dir`, or undefined when it is missing (the message is posted without it). */
+function art(dir: string, name: string): DiscordFile | undefined {
+  const file = join(dir, name);
+  return existsSync(file) ? { attachment: file, name } : undefined;
+}
+
+export interface CardOptions {
+  /** The case's number on the night (CASE #n). */
+  n?: number;
+  /** Where the art lives (default: the project's `assets/report`). */
+  assetsDir?: string;
+}
+
+export interface FrontOptions {
+  assetsDir?: string;
+  /** The public Gazette (default: `GAZETTE_PAGES_URL/<night>/`). */
+  pagesUrl?: string;
 }
 
 /** `mafia:<action>:<night>:<caseId>`: the id of a button and of the Reject reason modal. */
@@ -94,66 +178,135 @@ export function parseCustomId(id: string): { action: ReviewAction; night: string
   return { action: action as ReviewAction, night, caseId };
 }
 
-const button = (style: DiscordButton["style"], emoji: string, label: string, id: string): DiscordButton => ({
+const button = (style: 1 | 2 | 3 | 4, emoji: string, label: string, id: string): DiscordButton => ({
   type: 2,
   style,
   label,
   emoji: { name: emoji },
   custom_id: id,
 });
+const linkButton = (label: string, url: string, emoji?: string): DiscordButton => ({
+  type: 2,
+  style: 5,
+  label,
+  url,
+  ...(emoji ? { emoji: { name: emoji } } : {}),
+});
 
-/**
- * One embed per case, coloured by outcome, with the friendly label, one compact proof line and the
- * checks line (never a full order or a traceback); ✅ Approve and ❌ Reject when it has a PR, and always 🔁 Evidence.
- */
-export function caseMessage(c: GazetteCase, night: string): DiscordMessage {
-  const fields: DiscordEmbed["fields"] = caseFacts(c, DISCORD).map(([name, value]) => ({ name, value }));
-  const url = prUrl(c);
-  if (c.pr && url) fields.push({ name: "Pull request", value: `[#${c.pr.number}](${url})` });
+/** The case's buttons: ✅ Approve and ❌ Reject with a PR, always 🔎 Show evidence, and the PR or the culprit's file on GitHub. */
+function caseButtons(c: GazetteCase, night: string): DiscordRow {
   const buttons: DiscordButton[] = [];
   if (c.pr) {
     buttons.push(button(3, "✅", "Approve", customId("approve", night, c.caseId)));
     buttons.push(button(4, "❌", "Reject", customId("reject", night, c.caseId)));
   }
-  buttons.push(button(2, "🔁", "Evidence", customId("evidence", night, c.caseId)));
-  const project = projectLine(c);
-  const embed = withinLimits({
-    title: caseTitle(c, DISCORD),
-    color: colorOf(c.verdict),
-    fields,
-    description: [DISCORD.text(verdictCopy(c.verdict).explanation), ...(project ? [DISCORD.text(project)] : [])].join("\n"),
-    ...(url ? { url } : {}),
-  });
-  return { embeds: [embed], components: [{ type: 1, components: buttons }], allowedMentions: { parse: [] } };
+  buttons.push(button(1, "🔎", "Show evidence", customId("evidence", night, c.caseId)));
+  const pr = prUrl(c);
+  const file = c.culprits[0] ? testUrl(c, c.culprits[0]) : undefined;
+  if (pr) buttons.push(linkButton("View pull request", pr));
+  else if (file) buttons.push(linkButton("View on GitHub", file));
+  return { type: 1, components: buttons };
+}
+
+function caseCard(c: GazetteCase, night: string, opts: CardOptions, keep: { diff: boolean; checkNames: boolean }): DiscordMessage {
+  const status = cardStatus(c);
+  const story = tellsStory(c, status);
+  const stat = story ? fixStat(c) : undefined;
+  const statusLine = `${status.emoji} ${DISCORD.bold(DISCORD.text(status.label))}${stat ? ` · ${stat.files} \`${stat.lines}\`` : ""}`;
+  const head = [`-# ${DISCORD.text(caseHeader(c, opts.n ?? 1))}`, `## ${DISCORD.text(status.title)}`, statusLine].join("\n");
+  const cat = art(opts.assetsDir ?? defaultAssetsDir(), "cat.webp");
+  const parts: DiscordChild[] = [
+    cat ? { type: 9, components: [text(head)], accessory: { type: 11, media: { url: `attachment://${cat.name}` }, description: "Mafia CI cat" } } : text(head),
+  ];
+  const who = story ? whoDidIt(c) : undefined;
+  if (who) {
+    parts.push(separator(), text(whoText(who, DISCORD)));
+    const rows = proofRows(c);
+    if (rows.length) parts.push(text(`🔬 ${DISCORD.bold("How we know")}\n\`\`\`ansi\n${proofTable(rows, true)}\n\`\`\``));
+    if (c.fix) {
+      const line = `🛠️ ${DISCORD.bold("The fix")} · ${FIX_SUMMARY}`;
+      parts.push(text(keep.diff && c.fix.excerpt ? `${line}\n\`\`\`diff\n${safeExcerpt(c.fix.excerpt)}\n\`\`\`` : line));
+    }
+    const checks = checksSummary(c);
+    if (checks) {
+      const names = keep.checkNames && checks.names.length ? `\n-# ${DISCORD.text(checks.names.join(" · "))}` : "";
+      parts.push(text(`${checksHeadline(checks, DISCORD)}${names}`));
+    }
+    parts.push(separator());
+  } else {
+    const reasons = reasonsLine(c);
+    if (reasons) parts.push(separator(), text(`-# ${DISCORD.text(reasons)}`));
+  }
+  const footer = footerLine(c);
+  parts.push(caseButtons(c, night), ...(footer ? [text(`-# ${DISCORD.text(footer)}`)] : []));
+  return {
+    flags: IS_COMPONENTS_V2,
+    components: [{ type: 17, accent_color: status.accent, components: parts }],
+    ...(cat ? { files: [cat] } : {}),
+    allowedMentions: { parse: [] },
+  };
 }
 
 /**
- * The Gazette embed: "The Night Shift Gazette · 20 Dec 2026" in cobalt, the bold headline then the
- * intro, one "Needs a human" field (five cases, then "and N more"), and the spend and score in the footer.
+ * One Components V2 card per case, coloured by its status label, in plain words: who did it and who
+ * got hurt, how we know, the fix and its checks, then the buttons and where the fix stands. Over the
+ * limits, the diff excerpt goes first, then the check list, then the longest texts are clipped.
  */
-export function totalsMessage(facts: GazetteFacts, prose?: GazetteProse): DiscordMessage {
-  const lead = leadOf(facts, prose);
-  const fields: DiscordEmbed["fields"] = [];
-  const heading = attentionHeading(facts);
-  if (heading) fields.push({ name: heading, value: attentionList(facts, DISCORD).join("\n") });
-  const embed = withinLimits({
-    title: gazetteTitle(facts.night),
-    description: `${DISCORD.bold(DISCORD.text(lead.headline))}\n${DISCORD.text(lead.intro)}`,
-    color: GAZETTE_COLOR,
-    fields,
-    footer: { text: spendLine(facts) },
-  });
-  return { embeds: [embed], components: [], allowedMentions: { parse: [] } };
+export function caseMessage(c: GazetteCase, night: string, opts: CardOptions = {}): DiscordMessage {
+  for (const keep of [
+    { diff: true, checkNames: true },
+    { diff: false, checkNames: true },
+  ]) {
+    const card = caseCard(c, night, opts, keep);
+    if (fits(card)) return card;
+  }
+  return clipTexts(caseCard(c, night, opts, { diff: false, checkNames: false }));
+}
+
+/** The public Gazette of the night. */
+export const gazettePagesUrl = (night: string) => `${GAZETTE_PAGES_URL}/${encodeURIComponent(night)}/`;
+
+/**
+ * The front page: the title art, "The Night Shift Gazette" and the date, the headline and one
+ * sentence, the tally, "Needs a human" (five cases, then "and N more") and a link to the full Gazette.
+ */
+export function totalsMessage(facts: GazetteFacts, prose?: GazetteProse, opts: FrontOptions = {}): DiscordMessage {
+  const title = art(opts.assetsDir ?? defaultAssetsDir(), "title.webp");
+  const date = frontDate(facts.night);
+  const lead = frontLead(facts, prose, DISCORD);
+  const parts: DiscordChild[] = [
+    ...(title ? [{ type: 12, items: [{ media: { url: `attachment://${title.name}` }, description: "The Night Shift Gazette" }] } satisfies DiscordGallery] : []),
+    text(`# The Night Shift Gazette${date ? `\n-# ${date}` : ""}`),
+    separator(),
+    text(`## 🕵️ ${lead.headline}\n${lead.sentence}`),
+    text(`\`\`\`ansi\n${tallyLine(facts, true)}\n\`\`\``),
+  ];
+  const attention = attentionList(facts, DISCORD);
+  if (attention.length) parts.push(text(`${DISCORD.bold("👀 Needs a human")}\n${attention.join("\n")}`));
+  const url = safeExternalUrl(opts.pagesUrl ?? gazettePagesUrl(facts.night));
+  if (url) parts.push({ type: 1, components: [linkButton("Read the full Gazette", url, "📰")] });
+  const message: DiscordMessage = {
+    flags: IS_COMPONENTS_V2,
+    components: [{ type: 17, accent_color: GAZETTE_COLOR, components: parts }],
+    ...(title ? { files: [title] } : {}),
+    allowedMentions: { parse: [] },
+  };
+  return clipTexts(message);
 }
 
 export interface DiscordChannel {
   send(message: DiscordMessage): Promise<{ id: string }>;
 }
 
-/** Posts the header, then one message per case; returns the message ids. */
-export async function postGazetteToDiscord(facts: GazetteFacts, channel: DiscordChannel, prose?: GazetteProse): Promise<string[]> {
-  const ids = [(await channel.send(totalsMessage(facts, prose))).id];
-  for (const c of facts.cases) ids.push((await channel.send(caseMessage(c, facts.night))).id);
+/** Posts the front page, then one card per case (CASE #1, #2…); returns the message ids. */
+export async function postGazetteToDiscord(
+  facts: GazetteFacts,
+  channel: DiscordChannel,
+  prose?: GazetteProse,
+  opts: FrontOptions = {},
+): Promise<string[]> {
+  const ids = [(await channel.send(totalsMessage(facts, prose, opts))).id];
+  for (const [i, c] of facts.cases.entries()) ids.push((await channel.send(caseMessage(c, facts.night, { n: i + 1, ...opts }))).id);
   return ids;
 }
 
@@ -183,12 +336,51 @@ function rejectModal(night: string, caseId: string): object {
   };
 }
 
+/** A private reply holds at most 2000 characters. */
+export const REPLY_MAX = 2000;
+
+/** The file part of a node id linked to GitHub, the rest in code; the whole id in code without a link. */
+const nodeLink = (t: NodeId) =>
+  t.url ? `[${DISCORD.code(t.path)}](${t.url.replace(/\(/g, "%28").replace(/\)/g, "%29")})${t.rest ? DISCORD.code(t.rest) : ""}` : DISCORD.code(t.id);
+
+const block = (lines: readonly string[]) => ["```", ...lines.map(safeExcerpt), "```"];
+
+function evidenceText(report: EvidenceReport, attached: boolean, level: (typeof EVIDENCE_LEVELS)[number]): string {
+  const c = report.case;
+  const status = cardStatus(c);
+  const lines = [`🔎 ${DISCORD.bold(DISCORD.text(evidenceTitle(c, report.n)))}`, `${status.emoji} ${DISCORD.text(status.label)}`];
+  const tests = evidenceTests(c);
+  if (tests.culprits.length) {
+    lines.push("", `🔪 ${DISCORD.bold("Who did it")}`, ...tests.culprits.map(nodeLink), ...(tests.more > 0 ? [`and ${tests.more} more`] : []));
+  }
+  if (tests.victim) lines.push("", `🩸 ${DISCORD.bold("Who got hurt")}`, nodeLink(tests.victim));
+  const runs = runLines(c, level.rows);
+  if (runs.length) lines.push("", `🔬 ${DISCORD.bold("Every run we did")}`, ...block(runs));
+  const checks = checkLines(c, level.details);
+  if (checks.length) lines.push("", `🧪 ${DISCORD.bold("Every check of the fix")}`, ...block(checks));
+  const page = report.pageUrl ? `📄 [Full evidence page](${report.pageUrl})` : attached ? "📎 The full evidence page is attached." : PRIVATE_PAGE;
+  lines.push("", page);
+  return lines.join("\n");
+}
+
+/**
+ * The Evidence button's private reply: the case's status label (never the raw verdict), the full
+ * node ids linked to GitHub, every run and every check in plain words, and the public evidence page,
+ * or the page attached when the night isn't public. Over 2000 characters, the check details go
+ * first, then the rows beyond six. Never a local path.
+ */
+export function evidenceReply(report: EvidenceReport, attached: boolean): string {
+  for (const level of EVIDENCE_LEVELS) {
+    const content = evidenceText(report, attached, level);
+    if (Array.from(content).length <= REPLY_MAX) return content;
+  }
+  return fitReply(evidenceText(report, attached, EVIDENCE_LEVELS[EVIDENCE_LEVELS.length - 1] as (typeof EVIDENCE_LEVELS)[number]), REPLY_MAX);
+}
+
 function answer(outcome: ReviewOutcome): object {
-  const lines = [`${outcome.ok ? "✅" : "⛔"} ${outcome.message}`];
-  if (outcome.evidencePath) lines.push(`Evidence page: ${outcome.evidencePath}`);
-  const files =
-    outcome.evidencePath && existsSync(outcome.evidencePath) ? [{ attachment: outcome.evidencePath, name: basename(outcome.evidencePath) }] : [];
-  return { content: lines.join("\n"), ...(files.length ? { files } : {}) };
+  const file = !outcome.evidence?.pageUrl && outcome.evidencePath && existsSync(outcome.evidencePath) ? outcome.evidencePath : undefined;
+  const content = outcome.evidence ? evidenceReply(outcome.evidence, Boolean(file)) : `${outcome.ok ? "✅" : "⛔"} ${outcome.message}`;
+  return { content, allowedMentions: { parse: [] }, ...(file ? { files: [{ attachment: file, name: basename(file) }] } : {}) };
 }
 
 /**

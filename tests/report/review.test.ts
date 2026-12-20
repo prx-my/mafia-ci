@@ -97,7 +97,8 @@ describe("approve", () => {
     const { reviewer: r, calls, gates } = reviewer();
     const outcome = await r.review("approve", NIGHT, "odrepo", {});
     expect(outcome.ok).toBe(false);
-    expect(outcome.message).toMatch(/repair-rejected:gate/);
+    expect(outcome.message).toContain("Fix rejected");
+    expect(outcome.message).not.toContain("repair-rejected");
     expect(gates).toEqual([]);
     expect(mutating(calls)).toEqual([]);
   });
@@ -147,7 +148,9 @@ describe("evidence", () => {
     const { reviewer: r } = reviewer();
     const outcome = await r.review("evidence", NIGHT, "mdutils", {});
     expect(outcome).toMatchObject({ ok: true, evidencePath: join(dir, "runs", NIGHT, "cases", "mdutils.html") });
-    expect(outcome.message).toContain("repaired");
+    expect(outcome.message).toContain("Fix approved by SonarQube");
+    expect(outcome.evidence?.case.caseId).toBe("mdutils");
+    expect(outcome.evidence?.pageUrl).toBeUndefined();
   });
 });
 

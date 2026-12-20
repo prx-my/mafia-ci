@@ -1,7 +1,11 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { execGh, MDUTILS_TARGET, type GhRun, type PrTarget } from "../judge/github.js";
+import { basename, join } from "node:path";
+import { execGh, GAZETTE_PAGES_URL, MDUTILS_TARGET, type GhRun, type PrTarget } from "../judge/github.js";
 import { waitForGate, type GateStatus, type SonarDeps } from "../judge/sonar.js";
 import { evidencePagePath } from "../report/evidence-page.js";
+import { caseFromRecord, readSavedGazette } from "../report/gazette.js";
+import { cardStatus, evidenceTitle, type EvidenceReport } from "./cards.js";
 import { Night, readRunsLog, type CaseRecord, type NightPaths } from "../workflow/night.js";
 import { appendRunsLog, caseRecordPath } from "../workflow/steps.js";
 
@@ -11,8 +15,10 @@ export const REVIEW_ACTIONS: readonly ReviewAction[] = ["approve", "reject", "ev
 export interface ReviewOutcome {
   ok: boolean;
   message: string;
-  /** The case's static evidence page (for the Evidence button). */
+  /** The case's local evidence page, to attach when the night isn't public; never shown as text. */
   evidencePath?: string;
+  /** The Evidence button's report (the reply is built from it). */
+  evidence?: EvidenceReport;
 }
 
 /** What the Discord and Slack bots call when a button is pressed. */
@@ -32,6 +38,25 @@ export interface ReviewerDeps {
   /** The PR's gate status now (default: one SonarQube query). */
   liveGate?: (projectKey: string, prNumber: number) => Promise<GateStatus>;
   sonar?: SonarDeps;
+  /** Whether the night's evidence page `cases/<file>` is on the public site (default: `isPublicNight`). */
+  isPublic?: (night: string, caseFile: string) => boolean;
+}
+
+/**
+ * Whether a night's evidence page is on the public site. The Pages workflow builds the site from the
+ * `runs/` committed to the repo, and `scripts/pages-site.ts` publishes a night only when it has an
+ * `index.html`; so the night's `index.html` and the case page must both exist and be tracked by git.
+ */
+export function isPublicNight(runsDir: string, night: string, caseFile: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(night)) return false;
+  const files = [join(night, "index.html"), join(night, "cases", caseFile)];
+  if (!files.every((file) => existsSync(join(runsDir, file)))) return false;
+  try {
+    execFileSync("git", ["-C", runsDir, "ls-files", "--error-unmatch", "--", ...files], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export const RUN_OPEN = "The night run is still open; the buttons work once it ends.";
@@ -58,6 +83,9 @@ function readCase(paths: NightPaths, caseId: string): CaseRecord | undefined {
 /** The last judged attempt that opened a PR. */
 const prAttempt = (record: CaseRecord) => [...(record.judgement?.attempts ?? [])].reverse().find((attempt) => attempt.pr);
 
+/** The case's status label, as its card shows it (never the raw verdict). */
+const statusOf = (record: CaseRecord) => cardStatus(caseFromRecord(record)).label;
+
 /**
  * The morning review behind the ✅ Approve, ❌ Reject and 🔁 Evidence buttons. Every button refuses
  * while the night's run is open. Approve merges only a `repaired` case's PR whose recorded gate was
@@ -75,9 +103,9 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
 
   async function approve(record: CaseRecord): Promise<ReviewOutcome> {
     const judged = prAttempt(record);
-    if (!judged?.pr) return { ok: false, message: `Case ${record.caseId} has no pull request to merge (${record.verdict}).` };
+    if (!judged?.pr) return { ok: false, message: `Case ${record.caseId} has no pull request to merge (${statusOf(record)}).` };
     if (record.verdict !== "repaired" || judged.verdict !== "repaired") {
-      return { ok: false, message: `Case ${record.caseId} is ${record.verdict}, not repaired: PR #${judged.pr.number} is not merged.` };
+      return { ok: false, message: `Case ${record.caseId} is not repaired (${statusOf(record)}): PR #${judged.pr.number} is not merged.` };
     }
     if (judged.gate !== "OK") return { ok: false, message: `PR #${judged.pr.number}: the recorded gate is ${judged.gate ?? "NONE"}, not OK.` };
     const target = targets[record.caseId];
@@ -94,13 +122,31 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
   async function reject(record: CaseRecord, reason: string, by: string): Promise<ReviewOutcome> {
     const judged = prAttempt(record);
     const target = targets[record.caseId];
-    if (!judged?.pr || !target) return { ok: false, message: `Case ${record.caseId} has no pull request to close (${record.verdict}).` };
+    if (!judged?.pr || !target) return { ok: false, message: `Case ${record.caseId} has no pull request to close (${statusOf(record)}).` };
     const state = await prState(target, judged.pr.number);
     if (state === "CLOSED") return { ok: true, message: `PR #${judged.pr.number} is already closed.` };
     if (state !== "OPEN") return { ok: false, message: `PR #${judged.pr.number} is ${state.toLowerCase()}; not closed.` };
     const comment = `Rejected by ${by} in the morning review: ${reason}`;
     await gh(["pr", "close", String(judged.pr.number), "--repo", target.repo, "--comment", comment]);
     return { ok: true, message: `Closed PR #${judged.pr.number}: ${reason}` };
+  }
+
+  /** The Evidence report: the case from its record, its number on the night, and the public page or the local file. */
+  function evidence(record: CaseRecord, night: string): ReviewOutcome {
+    const c = caseFromRecord(record);
+    const listed = readSavedGazette(deps.paths.runsDir, night)?.facts?.cases;
+    const index = Array.isArray(listed) ? listed.findIndex((item) => item?.caseId === record.caseId) : -1;
+    const n = index >= 0 ? index + 1 : undefined;
+    const path = evidencePagePath(deps.paths.runsDir, night, record.caseId);
+    const file = basename(path);
+    const isPublic = deps.isPublic ?? ((on: string, name: string) => isPublicNight(deps.paths.runsDir, on, name));
+    const pageUrl = isPublic(night, file) ? `${GAZETTE_PAGES_URL}/${night}/cases/${file}` : undefined;
+    return {
+      ok: true,
+      message: `${evidenceTitle(c, n)}: ${cardStatus(c).label}`,
+      evidence: { case: c, ...(n ? { n } : {}), ...(pageUrl ? { pageUrl } : {}) },
+      ...(pageUrl ? {} : { evidencePath: path }),
+    };
   }
 
   return {
@@ -115,10 +161,7 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
       const record = readCase(deps.paths, caseId);
       if (!record) return { ok: false, message: `There is no case record for ${caseId}.` };
       let outcome: ReviewOutcome;
-      if (action === "evidence") {
-        outcome = { ok: true, message: `Case ${caseId}: ${record.verdict}`, evidencePath: evidencePagePath(deps.paths.runsDir, night, caseId) };
-        return outcome;
-      }
+      if (action === "evidence") return evidence(record, night);
       try {
         outcome = action === "approve" ? await approve(record) : await reject(record, reason, by);
       } catch (error) {
