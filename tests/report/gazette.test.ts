@@ -68,7 +68,7 @@ describe("buildGazette", () => {
 });
 
 describe("the benchmark score in the Gazette", () => {
-  const score = { cases: 9, notRun: 0, victims: 11, found: 8, wrongCulprit: 1, missed: 2, falsePositive: 0, outOfScope: 13 };
+  const score = { cases: 9, notRun: 0, victims: 11, found: 8, wrongCulprit: 1, missed: 2, falsePositive: 0, outOfScope: 13, unlabelled: 0 };
 
   it("adds the score line from the facts when the night was scored", () => {
     const facts = buildGazette(night({ score }));

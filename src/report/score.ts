@@ -8,6 +8,11 @@ import { loadNight, scoreLine, scorePaths } from "./gazette.js";
 export type LabelKind = "victim" | "self-polluting" | "brittle" | "not-order-dependent" | "async/thread-timing";
 const KINDS: readonly LabelKind[] = ["victim", "self-polluting", "brittle", "not-order-dependent", "async/thread-timing"];
 const OUT_OF_SCOPE: readonly LabelKind[] = ["self-polluting", "brittle"];
+/** Kinds whose victim must have no proven pair. */
+const NO_PAIR: readonly LabelKind[] = ["not-order-dependent", "async/thread-timing"];
+
+/** The heading (score.md) and key (score.json) of the proven pairs no label names. */
+export const UNLABELLED_HEADING = "unlabelled proven pairs, to check by hand";
 
 export interface LabelledVictim {
   victim: string;
@@ -50,8 +55,15 @@ export interface CaseScore {
   outOfScope: number;
   victims: { victim: string; kind: LabelKind; result: VictimResult }[];
   falsePositives: { victim: string; culprits: string[] }[];
-  /** Proven pairs on a victim the labels do not name, in a case that has victims (not scored). */
+  /** Proven pairs on a victim the labels do not name, outside a false-positive case (not scored). */
   unlabelled: { victim: string; culprits: string[] }[];
+}
+
+/** One unlabelled proven pair of the night, by node id, to check by hand. */
+export interface UnlabelledPair {
+  caseId: string;
+  victim: string;
+  culprits: string[];
 }
 
 export interface ScoreTotals {
@@ -65,12 +77,15 @@ export interface ScoreTotals {
   missed: number;
   falsePositive: number;
   outOfScope: number;
+  /** Proven pairs on victims the labels do not name (not scored). */
+  unlabelled: number;
 }
 
 export interface NightScore {
   night: string;
   totals: ScoreTotals;
   cases: CaseScore[];
+  [UNLABELLED_HEADING]: UnlabelledPair[];
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -140,22 +155,30 @@ const emptyCase = (caseId: string, expected: CaseScore["expected"], verdict: str
 
 const brief = (pair: ProvenPair) => ({ victim: pair.victim, culprits: pair.culprits });
 
-/** Scores one labelled case from its proven pairs (the case ran at `commit`). */
+/** A label that expects no proven pair: not order-dependent, thread timing, or a victim with no culprit. */
+const negative = (label: LabelledVictim) => NO_PAIR.includes(label.kind) || (label.kind === "victim" && label.culprits.length === 0);
+
+/**
+ * Scores one labelled case from its proven pairs (the case ran at `commit`). A proven pair is a
+ * false positive only on a control, on a victim with a negative label, or when every label of the
+ * case is negative (none at a fixed commit); on a victim no label names it is unlabelled.
+ */
 function scoreCase(gt: GroundTruth, verdict: string, commit: string, pairs: readonly ProvenPair[]): CaseScore {
   const labelled = sameCommit(commit, gt.prefix_commit ?? gt.commit);
   const fixed = !labelled && gt.prefix_commit !== undefined && sameCommit(commit, gt.commit);
   if (!labelled && !fixed) return emptyCase(gt.id, "not scored", `commit not labelled (${commit})`);
 
   const labels = labelled ? gt.victims : [];
-  const hasVictims = labels.some((label) => label.kind === "victim");
+  const hasVictims = labels.some((label) => label.kind === "victim" && !negative(label));
   const expected: CaseScore["expected"] = hasVictims ? "victims" : gt.control ? "no proven pair (clean control)" : "no proven pair";
   const score = emptyCase(gt.id, expected, verdict);
+  const allNegative = gt.control === true || labels.every(negative);
 
   for (const label of labels) {
     if (OUT_OF_SCOPE.includes(label.kind)) {
       score.outOfScope++;
       score.victims.push({ victim: label.victim, kind: label.kind, result: "out of scope" });
-    } else if (label.kind === "victim") {
+    } else if (label.kind === "victim" && !negative(label)) {
       const mine = pairs.filter((pair) => pair.victim === label.victim);
       const right = mine.some((pair) => [...pair.culprits, ...pair.accomplices].some((test) => label.culprits.includes(test)));
       const result: VictimResult = right ? "found" : mine.length ? "wrong culprit" : "missed";
@@ -167,9 +190,9 @@ function scoreCase(gt: GroundTruth, verdict: string, commit: string, pairs: read
   }
   for (const pair of pairs) {
     const label = labels.find((l) => l.victim === pair.victim);
-    if (label?.kind === "victim") continue;
-    if (hasVictims && !label) score.unlabelled.push(brief(pair));
-    else score.falsePositives.push(brief(pair));
+    if (allNegative || (label && negative(label))) score.falsePositives.push(brief(pair));
+    else if (!label) score.unlabelled.push(brief(pair));
+    // A pair on a `victim` label is scored above; one on an out-of-scope label is not scored.
   }
   score.falsePositive = score.falsePositives.length;
   return score;
@@ -205,13 +228,15 @@ export function scoreRecords(
       missed: sum("missed"),
       falsePositive: sum("falsePositive"),
       outOfScope: sum("outOfScope"),
+      unlabelled: scored.reduce((n, c) => n + c.unlabelled.length, 0),
     },
     cases,
+    [UNLABELLED_HEADING]: scored.flatMap((c) => c.unlabelled.map((p) => ({ caseId: c.caseId, victim: p.victim, culprits: p.culprits }))),
   };
 }
 
 const cell = (text: string) => text.replace(/\|/g, "\\|");
-const HEADER = ["case", "expected", "verdict", "found", "wrong culprit", "missed", "false positive", "out of scope"];
+const HEADER = ["case", "expected", "verdict", "found", "wrong culprit", "missed", "false positive", "out of scope", "unlabelled"];
 
 /** The score as Markdown: the per-case table with totals, then the details. */
 export function renderScore(score: NightScore): string {
@@ -224,10 +249,16 @@ export function renderScore(score: NightScore): string {
     "",
     row(HEADER),
     row(HEADER.map(() => "---")),
-    ...score.cases.map((c) => row([c.caseId, c.expected, c.verdict, c.found, c.wrongCulprit, c.missed, c.falsePositive, c.outOfScope])),
-    row(["**total**", `${t.cases} scored`, `${t.notRun} not run`, t.found, t.wrongCulprit, t.missed, t.falsePositive, t.outOfScope]),
+    ...score.cases.map((c) => row([c.caseId, c.expected, c.verdict, c.found, c.wrongCulprit, c.missed, c.falsePositive, c.outOfScope, c.unlabelled.length])),
+    row(["**total**", `${t.cases} scored`, `${t.notRun} not run`, t.found, t.wrongCulprit, t.missed, t.falsePositive, t.outOfScope, t.unlabelled]),
     "",
   ];
+  const unlabelled = score[UNLABELLED_HEADING];
+  if (unlabelled.length) {
+    out.push(`## ${UNLABELLED_HEADING}`, "");
+    for (const p of unlabelled) out.push(`- ${p.caseId}: \`${p.victim}\` after ${p.culprits.map((x) => `\`${x}\``).join(", ")}`);
+    out.push("");
+  }
   const details = score.cases.filter((c) => c.victims.length || c.falsePositives.length || c.unlabelled.length);
   if (details.length) out.push("## Details", "");
   for (const c of details) {
@@ -242,10 +273,12 @@ export function renderScore(score: NightScore): string {
 
 /** The score as a plain table for the terminal. */
 export function scoreTable(score: NightScore): string {
-  const head = ["case", "verdict", "found", "wrong", "missed", "fp", "oos"];
-  const rows = score.cases.map((c) => [c.caseId, c.verdict, c.found, c.wrongCulprit, c.missed, c.falsePositive, c.outOfScope].map(String));
+  const head = ["case", "verdict", "found", "wrong", "missed", "fp", "oos", "unlabelled"];
+  const rows = score.cases.map((c) =>
+    [c.caseId, c.verdict, c.found, c.wrongCulprit, c.missed, c.falsePositive, c.outOfScope, c.unlabelled.length].map(String),
+  );
   const t = score.totals;
-  rows.push(["total", `${t.cases} scored, ${t.notRun} not run`, t.found, t.wrongCulprit, t.missed, t.falsePositive, t.outOfScope].map(String));
+  rows.push(["total", `${t.cases} scored, ${t.notRun} not run`, t.found, t.wrongCulprit, t.missed, t.falsePositive, t.outOfScope, t.unlabelled].map(String));
   const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] as string).length)));
   const line = (cells: readonly string[]) => cells.map((c, i) => (i < 2 ? c.padEnd(widths[i] as number) : c.padStart(widths[i] as number))).join("  ");
   return [line(head), ...rows.map(line), "", scoreLine(t)].join("\n");

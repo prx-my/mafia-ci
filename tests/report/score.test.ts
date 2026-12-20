@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { main } from "../../src/cli.js";
-import { readGroundTruth, scoreNight, scoreRecords, renderScore, type GroundTruth } from "../../src/report/score.js";
+import { UNLABELLED_HEADING, readGroundTruth, scoreNight, scoreRecords, renderScore, scoreTable, type GroundTruth } from "../../src/report/score.js";
 import { appendRecord } from "../../src/store/records.js";
 import type { CaseRecord } from "../../src/workflow/night.js";
 import { caseRecordPath } from "../../src/workflow/steps.js";
@@ -98,7 +98,63 @@ describe("scoreRecords", () => {
       missed: 1,
       falsePositive: 2,
       outOfScope: 2,
+      unlabelled: 1,
     });
+    expect(score[UNLABELLED_HEADING]).toEqual([{ caseId: "md", victim: "tests/t.py::test_unlabelled", culprits: [C1] }]);
+  });
+
+  const U = "tests/t.py::test_unnamed";
+
+  it("lists a proven pair on an unnamed test of an out-of-scope-only case as unlabelled, not a false positive", () => {
+    const gt = truth("pyro", { victims: [{ victim: V1, culprits: [V1], kind: "self-polluting" }] });
+    const score = scoreRecords(NIGHT, [record("pyro", "proven", [pair(U, [C1])])], [gt]);
+    expect(score.cases[0]).toMatchObject({ falsePositive: 0, outOfScope: 1, unlabelled: [{ victim: U, culprits: [C1] }] });
+    expect(score.totals).toMatchObject({ falsePositive: 0, unlabelled: 1 });
+  });
+
+  it("scores a proven pair on an out-of-scope label as neither a false positive nor unlabelled", () => {
+    const gt = truth("pyro", { victims: [{ victim: V1, culprits: [V1], kind: "self-polluting" }] });
+    const score = scoreRecords(NIGHT, [record("pyro", "proven", [pair(V1, [C1])])], [gt]);
+    expect(score.cases[0]).toMatchObject({ falsePositive: 0, outOfScope: 1, unlabelled: [] });
+  });
+
+  it("counts a proven pair on a not-order-dependent or thread-timing victim as a false positive, also in a case with victims", () => {
+    const gt = truth("mixed", {
+      victims: [
+        { victim: V1, culprits: [C1], kind: "victim" },
+        { victim: V2, culprits: [], kind: "not-order-dependent" },
+        { victim: V3, culprits: [], kind: "async/thread-timing" },
+      ],
+    });
+    const score = scoreRecords(NIGHT, [record("mixed", "proven", [pair(V1, [C1]), pair(V2, [C1]), pair(V3, [C2]), pair(U, [C2])])], [gt]);
+    expect(score.cases[0]).toMatchObject({
+      expected: "victims",
+      found: 1,
+      falsePositives: [
+        { victim: V2, culprits: [C1] },
+        { victim: V3, culprits: [C2] },
+      ],
+      unlabelled: [{ victim: U, culprits: [C2] }],
+    });
+  });
+
+  it("counts a proven pair on a victim labelled with no culprits as a false positive, and does not count it as a victim", () => {
+    const gt = truth("fixed", { victims: [{ victim: V1, culprits: [], kind: "victim" }] });
+    const score = scoreRecords(NIGHT, [record("fixed", "proven", [pair(V1, [C1])])], [gt]);
+    expect(score.cases[0]).toMatchObject({ expected: "no proven pair", falsePositive: 1, missed: 0, victims: [] });
+    expect(score.totals).toMatchObject({ victims: 0, falsePositive: 1, unlabelled: 0 });
+  });
+
+  it("counts any proven pair as a false positive when every label of the case is negative", () => {
+    const gt = truth("beam", { victims: [{ victim: V1, culprits: [], kind: "async/thread-timing" }] });
+    const score = scoreRecords(NIGHT, [record("beam", "proven", [pair(U, [C1])])], [gt]);
+    expect(score.cases[0]).toMatchObject({ falsePositive: 1, unlabelled: [] });
+  });
+
+  it("counts a proven pair on an unnamed test of a control as a false positive", () => {
+    const gt = truth("ctl", { control: true, victims: [{ victim: V1, culprits: [C1], kind: "victim" }] });
+    const score = scoreRecords(NIGHT, [record("ctl", "proven", [pair(U, [C1])])], [gt]);
+    expect(score.cases[0]).toMatchObject({ falsePositive: 1, unlabelled: [] });
   });
 
   it("counts a proven pair on the clean control as a false positive", () => {
@@ -127,8 +183,15 @@ describe("scoreRecords", () => {
   it("renders a table whose numbers are the score's", () => {
     const text = renderScore(scoreRecords(NIGHT, RECORDS, GROUND_TRUTH));
     expect(text).toContain(`# Benchmark score: ${NIGHT}`);
-    expect(text).toMatch(/\| md \| victims \| repaired \| 1 \| 1 \| 1 \| 0 \| 1 \|/);
-    expect(text).toMatch(/\| \*\*total\*\* \|.*\| 1 \| 1 \| 1 \| 2 \| 2 \|/);
+    expect(text).toMatch(/\| md \| victims \| repaired \| 1 \| 1 \| 1 \| 0 \| 1 \| 1 \|/);
+    expect(text).toMatch(/\| \*\*total\*\* \|.*\| 1 \| 1 \| 1 \| 2 \| 2 \| 1 \|/);
+    expect(text).toContain(`## ${UNLABELLED_HEADING}\n\n- md: \`tests/t.py::test_unlabelled\` after \`${C1}\``);
+  });
+
+  it("has an unlabelled column in the terminal table", () => {
+    const [head, md] = scoreTable(scoreRecords(NIGHT, RECORDS, GROUND_TRUTH)).split("\n");
+    expect(head).toMatch(/unlabelled$/);
+    expect(md).toMatch(/^md .* 1$/);
   });
 });
 
@@ -179,6 +242,10 @@ describe("scoreNight", () => {
     const { score, json, markdown } = await scoreNight(paths, NIGHT, gtDir);
     expect(score.totals).toMatchObject({ found: 1, wrongCulprit: 1, missed: 1, falsePositive: 2, notRun: 1 });
     expect(JSON.parse(readFileSync(json, "utf8")).totals).toEqual(score.totals);
+    expect(JSON.parse(readFileSync(json, "utf8"))[UNLABELLED_HEADING]).toEqual([
+      { caseId: "md", victim: "tests/t.py::test_unlabelled", culprits: [C1] },
+    ]);
+    expect(readFileSync(markdown, "utf8")).toContain(`## ${UNLABELLED_HEADING}`);
     expect(readFileSync(markdown, "utf8")).toContain("| md-clean |");
   });
 
