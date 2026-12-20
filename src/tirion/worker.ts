@@ -22,6 +22,8 @@ export interface TirionResult {
   costUsd?: number;
   patchPath?: string;
   patchHash?: string;
+  /** `stopped early: <reason>`: the session ended non-zero but left edits, kept for the Judge to verify. */
+  note?: string;
   reused: boolean;
 }
 
@@ -61,7 +63,10 @@ export function tirionPaths(task: TirionTask, root = process.cwd()): { patchPath
  *   `complete`) → reconciled as complete, `reused: true`, no call;
  * - otherwise begin, run, write the patch with `git diff`, complete.
  * A retryable exit (75) leaves the effect begun with no patch, so the next call
- * runs again and `--resume-existing` reopens the same session.
+ * runs again and `--resume-existing` reopens the same session. Any other non-zero
+ * exit (e.g. `permission_fail` under fail-on-ask) that left edits keeps them:
+ * `succeeded` with `note: "stopped early: <reason>"`, so the Judge verifies the
+ * patch; with no edits it is `failed`.
  */
 export async function runTirion(
   task: TirionTask,
@@ -78,7 +83,8 @@ export async function runTirion(
   const state = journal.state(id);
   if (state === "complete") return { ...(journal.result(id) as Omit<TirionResult, "reused">), reused: true };
   if (state === "begun" && existsSync(patchPath)) {
-    const stored = { outcome: "succeeded" as const, ...readSession(task, resultFile), ...patchFacts(patchPath) };
+    const { note, ...session } = readSession(task, resultFile);
+    const stored = { outcome: "succeeded" as const, ...session, ...patchFacts(patchPath), ...(note ? { note: `stopped early: ${note}` } : {}) };
     journal.complete(id, stored);
     return { ...stored, reused: true };
   }
@@ -86,13 +92,18 @@ export async function runTirion(
   journal.begin(id, "tirion", { worktree: task.worktree, sessionId: sessionIdFor(task), resultFile });
   mkdirSync(dirname(resultFile), { recursive: true });
   const exitCode = await exec(task, resultFile);
-  const session = readSession(task, resultFile);
+  const { note, ...session } = readSession(task, resultFile);
   if (exitCode === EXIT_RETRYABLE) return { outcome: "retryable", ...session, reused: false };
 
-  const stored: Omit<TirionResult, "reused"> =
-    exitCode === 0
-      ? { outcome: "succeeded", ...session, ...writePatch(task.worktree, patchPath) }
+  let stored: Omit<TirionResult, "reused">;
+  if (exitCode === 0) {
+    stored = { outcome: "succeeded", ...session, ...writePatch(task.worktree, patchPath) };
+  } else {
+    const patch = writePatch(task.worktree, patchPath, { skipEmpty: true });
+    stored = patch
+      ? { outcome: "succeeded", ...session, ...patch, note: `stopped early: ${note ?? `exit ${exitCode}`}` }
       : { outcome: "failed", ...session };
+  }
   journal.complete(id, stored);
   return { ...stored, reused: false };
 }
@@ -100,8 +111,10 @@ export async function runTirion(
 /**
  * Session id and cost from Tirion's result-json, tolerating a missing or partial file.
  * Cost is `usage.session.estimated_usd_micros` (integer micro-USD, a local estimate).
+ * `note` is why the session stopped (`exit_classification`, with `incomplete.reason`)
+ * when that is not `success`.
  */
-function readSession(task: TirionTask, resultFile: string): { sessionId: string; costUsd?: number } {
+function readSession(task: TirionTask, resultFile: string): { sessionId: string; costUsd?: number; note?: string } {
   let parsed: Record<string, unknown> = {};
   try {
     parsed = JSON.parse(readFileSync(resultFile, "utf8")) as Record<string, unknown>;
@@ -110,7 +123,17 @@ function readSession(task: TirionTask, resultFile: string): { sessionId: string;
   }
   const sessionId = typeof parsed.session_id === "string" ? parsed.session_id : sessionIdFor(task);
   const value = field(field(field(parsed, "usage"), "session"), "estimated_usd_micros");
-  return typeof value === "number" && Number.isFinite(value) ? { sessionId, costUsd: value / 1e6 } : { sessionId };
+  const classification = parsed.exit_classification;
+  const incomplete = field(field(parsed, "incomplete"), "reason");
+  const note =
+    typeof classification === "string" && classification !== "success"
+      ? `${classification}${typeof incomplete === "string" ? ` (${incomplete})` : ""}`
+      : undefined;
+  return {
+    sessionId,
+    ...(typeof value === "number" && Number.isFinite(value) ? { costUsd: value / 1e6 } : {}),
+    ...(note ? { note } : {}),
+  };
 }
 
 function field(obj: unknown, key: string): unknown {
@@ -124,8 +147,19 @@ function patchFacts(patchPath: string): { patchPath: string; patchHash: string }
 /**
  * Writes the worktree's changes, new files included, as a binary-safe diff.
  * Written to a temp file and renamed, so an existing patch file is always whole.
+ * With `skipEmpty`, an empty diff writes nothing and returns undefined.
  */
-function writePatch(worktree: string, patchPath: string): { patchPath: string; patchHash: string } {
+function writePatch(worktree: string, patchPath: string): { patchPath: string; patchHash: string };
+function writePatch(
+  worktree: string,
+  patchPath: string,
+  opts: { skipEmpty: true },
+): { patchPath: string; patchHash: string } | undefined;
+function writePatch(
+  worktree: string,
+  patchPath: string,
+  opts: { skipEmpty?: boolean } = {},
+): { patchPath: string; patchHash: string } | undefined {
   const gitBin = bin("git");
   const git = (args: string[], input?: Buffer) =>
     execFileSync(gitBin, args, { cwd: worktree, input, maxBuffer: 64 * 1024 * 1024 });
@@ -136,6 +170,7 @@ function writePatch(worktree: string, patchPath: string): { patchPath: string; p
     git(["--literal-pathspecs", "add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul"], untracked);
   }
   const diff = git(["diff", "--binary", ...PATCH_PATHSPEC]);
+  if (opts.skipEmpty && diff.length === 0) return undefined;
   mkdirSync(dirname(patchPath), { recursive: true });
   const tmp = `${patchPath}.tmp`;
   writeFileSync(tmp, diff);

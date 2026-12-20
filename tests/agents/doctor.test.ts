@@ -64,6 +64,16 @@ describe("buildBrief", () => {
     expect(brief).toContain("- tests/test_fileutils/test_fileutils.py");
   });
 
+  it("tells Tirion not to run tests, install packages, create virtualenvs or use the network", () => {
+    const brief = buildBrief(caseRecord());
+
+    expect(brief).toContain("Do not run tests, do not install packages, do not create virtualenvs, do not use the network.");
+    expect(brief).toContain("The Judge runs the suite in an isolated sandbox after you.");
+    expect(brief).toContain(
+      "Read the culprit and the victim, make the smallest cleanup fix in the culprit (or a fixture it uses), and stop.",
+    );
+  });
+
   it("leaves out the rejection section on attempt 1", () => {
     expect(buildBrief(caseRecord())).not.toContain("rejected");
   });

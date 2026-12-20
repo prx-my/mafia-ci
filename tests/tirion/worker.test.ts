@@ -155,6 +155,78 @@ describe("runTirion", () => {
     expect(journal.state("tirion:mdutils:2")).toBe("complete");
   });
 
+  it("keeps the patch of a session that stopped early (permission_fail) and says why", async () => {
+    const exec: TirionExec = async (t, resultFile) => {
+      writeFileSync(join(t.worktree, "test_leak.py"), "def test_leak(monkeypatch):\n    monkeypatch.setenv('X', '1')\n");
+      // The shape of pyro5's tirion-1.json from the 2026-12-20 smoke night.
+      writeFileSync(
+        resultFile,
+        JSON.stringify({
+          session_id: "sess_89f",
+          outcome: { status: "failed" },
+          exit_code: 1,
+          exit_classification: "permission_fail",
+          incomplete: { reason: "fail_on_ask", had_tool_successes: true },
+          usage: { session: { estimated_usd_micros: 207186 } },
+        }),
+      );
+      return 1;
+    };
+
+    const result = await runTirion(task(), journal, exec, root);
+
+    const paths = tirionPaths(task(), root);
+    const patch = readFileSync(paths.patchPath, "utf8");
+    expect(patch).toContain("monkeypatch");
+    expect(result).toEqual({
+      outcome: "succeeded",
+      sessionId: "sess_89f",
+      costUsd: 0.207186,
+      patchPath: paths.patchPath,
+      patchHash: createHash("sha256").update(patch).digest("hex"),
+      note: "stopped early: permission_fail (fail_on_ask)",
+      reused: false,
+    });
+    expect(journal.state("tirion:mdutils:1")).toBe("complete");
+  });
+
+  it("names the exit code when a session that stopped early wrote no classification", async () => {
+    const exec: TirionExec = async (t) => {
+      writeFileSync(join(t.worktree, "conftest.py"), "# fixture\n");
+      return 143;
+    };
+
+    const result = await runTirion(task(), journal, exec, root);
+
+    expect(result).toMatchObject({ outcome: "succeeded", note: "stopped early: exit 143" });
+  });
+
+  it("keeps an early stop with no edits failed and writes no patch file", async () => {
+    const exec: TirionExec = async (_t, resultFile) => {
+      writeFileSync(resultFile, JSON.stringify({ session_id: "s", exit_classification: "permission_fail" }));
+      return 1;
+    };
+
+    const result = await runTirion(task(), journal, exec, root);
+
+    expect(result).toEqual({ outcome: "failed", sessionId: "s", reused: false });
+    expect(existsSync(tirionPaths(task(), root).patchPath)).toBe(false);
+  });
+
+  it("reconciles a begun early stop from its patch file with the note", async () => {
+    const id = "tirion:mdutils:1";
+    journal.begin(id, "tirion", {});
+    const paths = tirionPaths(task(), root);
+    mkdirSync(join(root, "patches"), { recursive: true });
+    mkdirSync(join(root, "state", "cases", "mdutils"), { recursive: true });
+    writeFileSync(paths.patchPath, "diff --git a/x b/x\n");
+    writeFileSync(paths.resultFile, JSON.stringify({ session_id: "s", exit_classification: "permission_fail" }));
+
+    const result = await runTirion(task(), journal, fakeExec(0).exec, root);
+
+    expect(result).toMatchObject({ outcome: "succeeded", reused: true, note: "stopped early: permission_fail" });
+  });
+
   it("falls back to the chosen session id when the result file is missing or unreadable", async () => {
     const exec: TirionExec = async () => 1;
     const result = await runTirion(task(), journal, exec, root);
