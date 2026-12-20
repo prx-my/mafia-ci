@@ -1,6 +1,6 @@
 import { appendRecord, readRecords } from "./records.js";
 
-export type EffectKind = "tirion" | "push" | "pr" | "sonar";
+export type EffectKind = "tirion" | "push" | "pr" | "sonar" | "comment";
 export type EffectState = "none" | "begun" | "complete";
 
 type EffectRecord =

@@ -47,11 +47,16 @@ export function sessionIdFor(task: TirionTask): string {
   return `tirion-${task.caseId}-${task.attempt}`;
 }
 
+/** Tirion's result-json for one attempt: `state/cases/<caseId>/tirion-<attempt>.json` under the state root. */
+export function tirionResultFile(caseId: string, attempt: number, root = process.cwd()): string {
+  return join(root, "state", "cases", caseId, `tirion-${attempt}.json`);
+}
+
 /** Where a task's artifacts live under the state root (default: the process cwd). */
 export function tirionPaths(task: TirionTask, root = process.cwd()): { patchPath: string; resultFile: string } {
   return {
     patchPath: join(root, "patches", `${effectId(task)}.diff`),
-    resultFile: join(root, "state", "cases", task.caseId, `tirion-${task.attempt}.json`),
+    resultFile: tirionResultFile(task.caseId, task.attempt, root),
   };
 }
 

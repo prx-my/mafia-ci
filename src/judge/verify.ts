@@ -8,8 +8,19 @@ import {
   type ExperimentStore,
 } from "../store/experiments.js";
 import type { TirionResult } from "../tirion/worker.js";
-import { branchName, missingRepoReason, missingTargetReason, openPr, type GhRun, type GitRun, type PrResult, type PrTarget } from "./github.js";
+import {
+  branchName,
+  missingRepoReason,
+  missingTargetReason,
+  openPr,
+  postVerdict,
+  type GhRun,
+  type GitRun,
+  type PrResult,
+  type PrTarget,
+} from "./github.js";
 import { checkIntegrity } from "./integrity.js";
+import { isTestsOnly, prBody, shortName } from "./pr-body.js";
 import { waitForGate, type GateStatus, type SonarDeps } from "./sonar.js";
 
 /** Reproduction count N and fresh verification orders K (plan defaults). */
@@ -32,6 +43,8 @@ export interface JudgeCase {
   discoverySeeds: number[];
   /** Same list the Doctor gave Tirion. */
   allowedPaths: string[];
+  /** The night (YYYY-MM-DD) this case ran in, for the PR footer. */
+  night?: string;
 }
 
 /** The case plus the repair attempt's patch file. */
@@ -49,10 +62,34 @@ export type CheckName =
   | "full-suite"
   | "fresh-orders";
 
+/** The numbers and test lists behind a check, so reports never parse `detail`. */
+export interface CheckData {
+  /** Repeated runs (repro-before/after) or fresh orders tried. */
+  runs?: number;
+  /** Runs that failed (repro-before/after). */
+  failed?: number;
+  /** Fresh orders that passed. */
+  passed?: number;
+  /** Tests that failed in this check (baseline: every default-order failure). */
+  failing?: string[];
+  /** Baseline: failures caused by test order. */
+  orderDependent?: string[];
+  /** Baseline / full-suite: failures that also fail alone, so not ours. */
+  preExisting?: string[];
+  /** Alone: whether the victim failed alone before the patch. */
+  victimFailedAloneBefore?: boolean;
+  /** Fresh orders: the seeds tried, and the one whose order failed. */
+  seeds?: number[];
+  failedSeed?: number;
+  /** Integrity: the rules the patch broke. */
+  violations?: string[];
+}
+
 export interface Check {
   name: CheckName;
   pass: boolean;
   detail: string;
+  data?: CheckData;
 }
 
 export interface VerifyDeps {
@@ -126,8 +163,8 @@ export async function verifyRepair(
   if (actual !== patchHash) throw new Error(`patch ${c.patchPath} has hash ${actual}, not ${patchHash}`);
 
   const checks: Check[] = [];
-  const add = (name: CheckName, pass: boolean, detail: string) => {
-    checks.push({ name, pass, detail });
+  const add = (name: CheckName, pass: boolean, detail: string, data: CheckData) => {
+    checks.push({ name, pass, detail, data });
     return pass;
   };
   const done = () => ({ pass: checks.every((check) => check.pass), checks });
@@ -139,13 +176,17 @@ export async function verifyRepair(
     );
 
   const integrity = checkIntegrity(patch.toString("utf8"), c.allowedPaths);
-  if (!add("integrity", integrity.ok, integrity.ok ? "clean" : integrity.violations.join("; "))) return done();
+  if (!add("integrity", integrity.ok, integrity.ok ? "clean" : integrity.violations.join("; "), { violations: integrity.violations })) {
+    return done();
+  }
 
   // 1. Before the patch, the minimal failing sequence reproduces N/N.
   const sequence = [...c.culprits, c.victim];
   let before = 0;
   for (let r = 0; r < N_REPRO; r++) if (failed(await exp(sequence, false, r), c.victim)) before++;
-  if (!add("repro-before", before === N_REPRO, `${before}/${N_REPRO} failed before the patch`)) return done();
+  if (!add("repro-before", before === N_REPRO, `${before}/${N_REPRO} failed before the patch`, { runs: N_REPRO, failed: before })) {
+    return done();
+  }
 
   // Baseline: the full suite in default order, unpatched; split its failures.
   const caseSet = new Set([c.victim, ...c.culprits, ...c.accomplices]);
@@ -166,6 +207,7 @@ export async function verifyRepair(
       `order-dependent: ${orderDependent.join(", ") || "none"}`,
       `pre-existing, not ours: ${preExisting.join(", ") || "none"}`,
     ].join("; "),
+    { failing: baseFailures, orderDependent, preExisting },
   );
 
   // 2. After the patch, the same sequence passes N/N.
@@ -174,40 +216,61 @@ export async function verifyRepair(
     const result = await exp(sequence, true, r);
     if (sequence.some((t) => failed(result, t))) after++;
   }
-  if (!add("repro-after", after === 0, `${after}/${N_REPRO} failed after the patch`)) return done();
+  if (!add("repro-after", after === 0, `${after}/${N_REPRO} failed after the patch`, { runs: N_REPRO, failed: after })) {
+    return done();
+  }
 
-  // 3. Culprit and victim each pass alone.
+  // 3. Culprit and victim each pass alone (the victim alone before the patch is recorded for the report).
+  const victimFailedAloneBefore = failed(await exp([c.victim], false), c.victim);
   const aloneFailures: string[] = [];
   for (const test of sequence) if (failed(await exp([test], true), test)) aloneFailures.push(test);
-  if (!add("alone", aloneFailures.length === 0, describe(aloneFailures, "fails alone"))) return done();
+  if (!add("alone", aloneFailures.length === 0, describe(aloneFailures, "fails alone"), { failing: aloneFailures, victimFailedAloneBefore })) {
+    return done();
+  }
 
   // 4. The reverse order passes.
   const reverse = [c.victim, ...c.culprits];
   const reverseResult = await exp(reverse, true);
   const reverseFailures = reverse.filter((t) => failed(reverseResult, t));
-  if (!add("reverse", reverseFailures.length === 0, describe(reverseFailures, "fails in reverse order"))) return done();
+  if (!add("reverse", reverseFailures.length === 0, describe(reverseFailures, "fails in reverse order"), { failing: reverseFailures })) {
+    return done();
+  }
 
   // 6. The full suite in default order: no new failures, every order-dependent one gone.
   const full = await exp(c.suite, true);
-  const fullBad = c.suite
-    .filter((t) => failed(full, t) && !allowed.has(t))
+  const fullFailing = c.suite.filter((t) => failed(full, t));
+  const fullBad = fullFailing
+    .filter((t) => !allowed.has(t))
     .map((t) => (baseFailures.includes(t) ? `still failing: ${t}` : `new failure: ${t}`));
-  if (!add("full-suite", fullBad.length === 0, fullBad.join("; ") || `no failures beyond ${preExisting.length} pre-existing`)) {
+  const fullData = { failing: fullFailing, preExisting: fullFailing.filter((t) => allowed.has(t)) };
+  if (!add("full-suite", fullBad.length === 0, fullBad.join("; ") || `no failures beyond ${preExisting.length} pre-existing`, fullData)) {
     return done();
   }
 
   // 5. K fresh shuffled orders, seeds never used in discovery.
   const seeds = freshSeeds(c.discoverySeeds, K_FRESH_ORDERS);
+  let passedOrders = 0;
   for (const seed of seeds) {
     const order = shuffledOrder(c.suite, seed);
     const result = await exp(order, true);
     const bad = order.filter((t) => failed(result, t) && !allowed.has(t));
     if (bad.length > 0) {
-      add("fresh-orders", false, `seed ${seed}: ${bad.join(", ")} failed`);
+      add("fresh-orders", false, `seed ${seed}: ${bad.join(", ")} failed`, {
+        runs: seeds.length,
+        passed: passedOrders,
+        seeds,
+        failedSeed: seed,
+        failing: bad,
+      });
       return done();
     }
+    passedOrders++;
   }
-  add("fresh-orders", true, `${seeds.length}/${seeds.length} fresh orders passed (seeds ${seeds[0]}–${seeds.at(-1)})`);
+  add("fresh-orders", true, `${seeds.length}/${seeds.length} fresh orders passed (seeds ${seeds[0]}–${seeds.at(-1)})`, {
+    runs: seeds.length,
+    passed: passedOrders,
+    seeds,
+  });
   return done();
 }
 
@@ -254,6 +317,8 @@ export interface JudgeDeps extends VerifyDeps {
   git?: GitRun;
   sonar?: SonarDeps;
   gateTimeoutMs?: number;
+  /** Tirion's result-json for an attempt; its `final_text` becomes the PR's explanation block. */
+  tirionResultFile?: (attempt: number) => string;
 }
 
 /**
@@ -318,18 +383,32 @@ export async function judgeAttempt(
   });
   if (!deps.target) return noGate(deps.noGateReason);
 
+  const branch = branchName(c.caseId, attempt);
+  const patch = readFileSync(patchPath, "utf8");
+  const testsOnly = isTestsOnly(patch);
+  const body = prBody({
+    c,
+    attempt,
+    checks,
+    patch,
+    patchHash,
+    branch,
+    gate: knownGate(c, attempt, deps.journal),
+    explanation: tirionExplanation(deps.tirionResultFile?.(attempt)),
+  });
   let pr: PrResult;
   try {
-    pr = await openPr(deps.target, branchName(c.caseId, attempt), patchPath, {
+    pr = await openPr(deps.target, branch, patchPath, {
       caseId: c.caseId,
       attempt,
       journal: deps.journal,
       repoDir: deps.repoDir,
       baseCommit: c.commit,
       title: prTitle(c),
-      body: prBody(c, checks),
+      body,
       gh: deps.gh,
       git: deps.git,
+      labels: ["mafia-ci", "order-dependent-test", ...(testsOnly ? (["tests-only"] as const) : [])],
     });
   } catch (err) {
     // A target repo that does not exist is a missing gate, not a failed run.
@@ -338,12 +417,36 @@ export async function judgeAttempt(
     return noGate(missingTargetReason(deps.target, detail));
   }
   const gate = await gateFor(c, attempt, deps.target, pr.number, deps);
+  if (gate !== "NONE") {
+    await postVerdict(deps.target, { caseId: c.caseId, attempt, journal: deps.journal, prNumber: pr.number, gate, gh: deps.gh });
+  }
   const extra = { checks, patchHash, pr, gate };
   if (gate === "OK") return { attempt, verdict: "repaired", reasons: [], retry: false, ...extra };
   if (gate === "ERROR") {
     return rejected("gate", [`gate: SonarQube quality gate ERROR on PR #${pr.number} (${pr.url})`], true, extra);
   }
   return rejected("gate-none", [`gate: no SonarQube gate result on PR #${pr.number}`], false, extra);
+}
+
+function gateId(c: JudgeCase, attempt: number): string {
+  return `sonar:${c.caseId}:${attempt}`;
+}
+
+/** The gate result already in the journal (a re-run), else undefined. */
+function knownGate(c: JudgeCase, attempt: number, journal: EffectJournal): GateStatus | undefined {
+  const id = gateId(c, attempt);
+  return journal.state(id) === "complete" ? (journal.result(id) as { status: GateStatus }).status : undefined;
+}
+
+/** Tirion's final text from its result-json, or undefined when the file or field is missing. */
+export function tirionExplanation(resultFile: string | undefined): string | undefined {
+  if (!resultFile) return undefined;
+  try {
+    const parsed = JSON.parse(readFileSync(resultFile, "utf8")) as { final_text?: unknown };
+    return typeof parsed.final_text === "string" && parsed.final_text.trim() ? parsed.final_text : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The gate result, effect id `sonar:<caseId>:<attempt>`; only OK/ERROR complete it, so a restart re-polls. */
@@ -354,33 +457,16 @@ async function gateFor(
   prNumber: number,
   deps: JudgeDeps,
 ): Promise<GateStatus> {
-  const id = `sonar:${c.caseId}:${attempt}`;
-  if (deps.journal.state(id) === "complete") return (deps.journal.result(id) as { status: GateStatus }).status;
+  const id = gateId(c, attempt);
+  const known = knownGate(c, attempt, deps.journal);
+  if (known) return known;
   deps.journal.begin(id, "sonar", { projectKey: target.sonarProjectKey, prNumber });
   const status = await waitForGate(target.sonarProjectKey, prNumber, deps.gateTimeoutMs, deps.sonar);
   if (status !== "NONE") deps.journal.complete(id, { status, prNumber });
   return status;
 }
 
-function shortName(test: string): string {
-  return test.split("::").at(-1) ?? test;
-}
-
 function prTitle(c: JudgeCase): string {
   const culprit = c.culprits[0] ? shortName(c.culprits[0]) : "culprit";
   return `fix(tests): stop ${culprit} leaking state into ${shortName(c.victim)}`;
-}
-
-function prBody(c: JudgeCase, checks: Check[]): string {
-  return [
-    "Order-dependent test repair proposed by Mafia CI. A human approves or rejects it.",
-    "",
-    `- Victim: \`${c.victim}\``,
-    `- Culprit: ${c.culprits.map((t) => `\`${t}\``).join(", ")}`,
-    ...(c.accomplices.length ? [`- Accomplices: ${c.accomplices.map((t) => `\`${t}\``).join(", ")}`] : []),
-    "",
-    "| check | result | detail |",
-    "|---|---|---|",
-    ...checks.map((check) => `| ${check.name} | ${check.pass ? "pass" : "fail"} | ${check.detail.replace(/\|/g, "\\|")} |`),
-  ].join("\n");
 }

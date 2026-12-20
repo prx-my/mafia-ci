@@ -11,6 +11,7 @@ import {
   judgeCase,
   seededShuffle,
   shuffledOrder,
+  tirionExplanation,
   verifyRepair,
   type JudgeCase,
   type JudgeDeps,
@@ -97,16 +98,25 @@ function theCase(): JudgeCase {
   };
 }
 
-function fakeGh() {
+/** Fake gh: PRs and comments live in memory, so a second gh sees what the first one did. */
+function fakeGh(prs: { number: number; url: string }[] = [], comments: { body: string; url: string }[] = []) {
   const calls: string[][] = [];
   let next = 41;
   const gh: GhRun = async (args) => {
     calls.push(args);
-    if (args[1] === "list") return "[]";
+    const verb = `${args[0]} ${args[1]}`;
+    if (verb === "pr list") return JSON.stringify(prs);
+    if (verb === "pr view") return JSON.stringify({ headRefOid: "c1c1c1c1c1", comments });
+    if (verb === "pr comment") {
+      const url = `https://github.com/prx-my/mdutils-mafia/pull/${args[2]}#issuecomment-${comments.length + 1}`;
+      comments.push({ body: args[args.indexOf("--body") + 1] as string, url });
+      return url;
+    }
+    if (verb !== "pr create") return "";
     next += 1;
     return `https://github.com/prx-my/mdutils-mafia/pull/${next}\n`;
   };
-  return { gh, calls };
+  return { gh, calls, comments };
 }
 
 const git: GitRun = async (args) => (args[0] === "commit-tree" ? "c1\n" : args[0] === "write-tree" ? "t1\n" : "");
@@ -176,6 +186,18 @@ describe("verifyRepair", () => {
     expect(expected.filter((order) => !ran.has(order))).toEqual([]);
     // BROKEN fails alone too, so it is pre-existing, not ours.
     expect(result.checks.find((c) => c.name === "baseline")?.detail).toContain(`pre-existing, not ours: ${BROKEN}`);
+    // The numbers behind each check are structured, so the PR body never parses `detail`.
+    const data = Object.fromEntries(result.checks.map((c) => [c.name, c.data]));
+    expect(data).toEqual({
+      integrity: { violations: [] },
+      "repro-before": { runs: 5, failed: 5 },
+      baseline: { failing: [VICTIM, BROKEN], orderDependent: [VICTIM], preExisting: [BROKEN] },
+      "repro-after": { runs: 5, failed: 0 },
+      alone: { failing: [], victimFailedAloneBefore: false },
+      reverse: { failing: [] },
+      "full-suite": { failing: [BROKEN], preExisting: [BROKEN] },
+      "fresh-orders": { runs: 10, passed: 10, seeds: freshSeeds(theCase().discoverySeeds, K_FRESH_ORDERS) },
+    });
   });
 
   it("is served from the store on a re-run: zero new experiments", async () => {
@@ -201,7 +223,27 @@ describe("verifyRepair", () => {
     const f = fakeRun({ [patch.hash]: [VICTIM] });
     const result = await verifyRepair({ ...theCase(), patchPath: patch.path }, patch.hash, deps(f.run));
     expect(result.pass).toBe(false);
-    expect(result.checks.at(-1)).toMatchObject({ name: "repro-after", pass: false });
+    expect(result.checks.at(-1)).toMatchObject({ name: "repro-after", pass: false, data: { runs: 5, failed: 5 } });
+  });
+
+  it("records the failing seed and how many fresh orders passed", async () => {
+    const patch = writePatch("p1.diff", CLEAN_DIFF);
+    const seeds = freshSeeds(theCase().discoverySeeds, K_FRESH_ORDERS);
+    // Break OTHER only when it runs first in a shuffled order: some fresh order hits it, the default order does not.
+    const base = fakeRun();
+    const run = async (spec: ExperimentSpec): Promise<ExperimentResult> => {
+      const result = await base.run(spec);
+      if (spec.patchHash !== "none" && spec.order.length === SUITE.length && spec.order[0] === OTHER) result.outcomes[OTHER] = "failed";
+      return result;
+    };
+    const firstBad = seeds.findIndex((seed) => shuffledOrder(SUITE, seed)[0] === OTHER);
+    expect(firstBad).toBeGreaterThanOrEqual(0);
+    const result = await verifyRepair({ ...theCase(), patchPath: patch.path }, patch.hash, deps(run));
+    expect(result.checks.at(-1)).toMatchObject({
+      name: "fresh-orders",
+      pass: false,
+      data: { runs: 10, passed: firstBad, failedSeed: seeds[firstBad], failing: [OTHER] },
+    });
   });
 });
 
@@ -277,6 +319,76 @@ describe("judgeCase", () => {
     expect(verdict.verdict).toBe("repaired");
     expect(verdict.attempts).toHaveLength(1);
     expect(verdict.attempts[0]?.gate).toBe("OK");
+  });
+
+  describe("the PR a reader sees", () => {
+    const target = { repo: "prx-my/mdutils-mafia", sonarProjectKey: "prx-my_mdutils-mafia", base: "main" as const };
+    const explanationFile = () => {
+      const file = join(dir, "tirion-1.json");
+      writeFileSync(file, JSON.stringify({ final_text: "Restored the cwd after test_create." }));
+      return file;
+    };
+
+    it("opens the PR with the plain-words body and labels, then posts one verdict comment", async () => {
+      const patch = writePatch("p1.diff", CLEAN_DIFF);
+      const gh = fakeGh();
+      const night = { ...theCase(), night: "2026-12-19" };
+      const file = explanationFile();
+      await judgeCase(night, async () => tirion(patch), deps(fakeRun().run, {
+        target, gh: gh.gh, git, sonar: fakeSonar("OK"), tirionResultFile: () => file,
+      }));
+      const create = gh.calls.find((c) => c[1] === "create" && c[0] === "pr") as string[];
+      const body = create[create.indexOf("--body") + 1] as string;
+      expect(body).toContain("## What was wrong\n`test_new_header[a b-1]` fails whenever `test_create` runs before it. It passes on its own.");
+      expect(body).toContain("1 file changed, +2 −0, test code only.");
+      expect(body).toContain("| Whole suite, default order | 2 failing (1 of them pre-existing, not ours) | 0 failing (plus 1 pre-existing, not ours) |");
+      expect(body).toContain("Restored the cwd after test_create.");
+      expect(body).toContain("· night 19 December 2026 · case `mdutils` · attempt 1 · patch `" + patch.hash.slice(0, 7) + "`");
+      expect(create.filter((_, i) => create[i - 1] === "--label")).toEqual(["mafia-ci", "order-dependent-test", "tests-only"]);
+      expect(gh.comments).toHaveLength(1);
+      expect(gh.comments[0]?.body).toContain("**Verdict: repaired.** SonarQube quality gate **passed** on c1c1c1c");
+      expect(gh.calls).toContainEqual(["pr", "edit", "42", "--repo", target.repo, "--add-label", "gate: passed", "--remove-label", "gate: failed"]);
+      expect(journal.state("comment:mdutils:1")).toBe("complete");
+    });
+
+    it("a re-run refreshes the reused PR with pr edit and never posts the verdict twice", async () => {
+      const patch = writePatch("p1.diff", CLEAN_DIFF);
+      const first = fakeGh();
+      await judgeCase(theCase(), async () => tirion(patch), deps(fakeRun().run, { target, gh: first.gh, git, sonar: fakeSonar("OK") }));
+      const again = fakeGh([], first.comments);
+      const reloaded = new EffectJournal(join(dir, "effects.jsonl"));
+      const verdict = await judgeCase(theCase(), async () => tirion(patch), deps(fakeRun().run, {
+        journal: reloaded, target, gh: again.gh, git, sonar: fakeSonar("OK"),
+      }));
+      expect(verdict.attempts[0]?.pr).toMatchObject({ number: 42, reused: true });
+      const edit = again.calls.find((c) => c[1] === "edit" && c.includes("--body")) as string[];
+      expect(edit.slice(0, 4)).toEqual(["pr", "edit", "42", "--repo"]);
+      expect(edit[edit.indexOf("--body") + 1]).toContain("| SonarQube quality gate |  | passed |");
+      expect(edit.filter((_, i) => edit[i - 1] === "--add-label")).toEqual(["mafia-ci", "order-dependent-test", "tests-only"]);
+      expect(again.calls.some((c) => c[0] === "pr" && (c[1] === "create" || c[1] === "comment"))).toBe(false);
+      expect(first.comments).toHaveLength(1);
+    });
+
+    it("no gate result (NONE) → no verdict comment and no gate label", async () => {
+      const patch = writePatch("p1.diff", CLEAN_DIFF);
+      const gh = fakeGh();
+      const verdict = await judgeCase(theCase(), async () => tirion(patch), deps(fakeRun().run, {
+        target, gh: gh.gh, git, sonar: fakeSonar("NONE"), gateTimeoutMs: 0,
+      }));
+      expect(verdict.verdict).toBe("repair-rejected:gate-none");
+      expect(gh.comments).toEqual([]);
+      expect(gh.calls.some((c) => c.some((arg) => arg.startsWith("gate:")))).toBe(false);
+      expect(journal.state("comment:mdutils:1")).toBe("none");
+    });
+
+    it("leaves out the explanation when Tirion's result has no final text", async () => {
+      expect(tirionExplanation(undefined)).toBeUndefined();
+      expect(tirionExplanation(join(dir, "missing.json"))).toBeUndefined();
+      const file = join(dir, "empty.json");
+      writeFileSync(file, JSON.stringify({ final_text: 3 }));
+      expect(tirionExplanation(file)).toBeUndefined();
+      expect(tirionExplanation(explanationFile())).toBe("Restored the cwd after test_create.");
+    });
   });
 
   it("a target without a gate repo → verified-locally:no-gate, no PR", async () => {

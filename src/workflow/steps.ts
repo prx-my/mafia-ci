@@ -25,7 +25,7 @@ import {
 } from "../store/experiments.js";
 import { appendRecord } from "../store/records.js";
 import { SKIPPED_TIRION_NOT_SIGNED_IN, repairReady } from "../tirion/auth.js";
-import type { TirionExec, TirionResult } from "../tirion/worker.js";
+import { tirionResultFile, type TirionExec, type TirionResult } from "../tirion/worker.js";
 import type { NightBudget } from "./budget.js";
 
 const execFileAsync = promisify(execFile);
@@ -556,6 +556,7 @@ export async function judgeStep(state: CaseState, ctx: StepContext): Promise<Cas
     suite: prepared.suite,
     discoverySeeds: state.discovery.seeds,
     allowedPaths: allowedPathsFor(inv.victim, inv.culprits, inv.accomplices),
+    night: state.input.night,
   };
   const listed = ctx.targets[state.input.caseId];
   const noGateReason = listed && ctx.checkTarget ? await ctx.checkTarget(listed) : undefined;
@@ -579,6 +580,7 @@ export async function judgeStep(state: CaseState, ctx: StepContext): Promise<Cas
       gh: ctx.gh,
       git: ctx.git,
       sonar: ctx.sonar,
+      tirionResultFile: (attempt) => tirionResultFile(state.input.caseId, attempt, dirname(ctx.stateDir)),
       run: async (spec) => {
         markInFlight(ctx, spec);
         const patchPath = patches.get(spec.patchHash);

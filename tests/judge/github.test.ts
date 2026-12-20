@@ -8,6 +8,10 @@ import {
   checkTarget,
   missingRepoReason,
   openPr,
+  postVerdict,
+  sonarDashboardUrl,
+  verdictCommentBody,
+  verdictMarker,
   type GhRun,
   type GitRun,
   type PrContext,
@@ -23,16 +27,27 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-/** Fake gh: `existing` PRs for `pr list`; `pr create` prints a new PR URL. */
-function fakeGh(existing: { number: number; url: string }[] = []) {
+/**
+ * Fake gh: `existing` PRs for `pr list`; `pr create` prints a new PR URL; `pr view` shows
+ * `comments` (which `pr comment` appends to); `label create` and `pr edit` succeed.
+ */
+function fakeGh(existing: { number: number; url: string }[] = [], comments: { body: string; url: string }[] = []) {
   const calls: string[][] = [];
   const gh: GhRun = async (args) => {
     calls.push(args);
-    if (args[0] === "pr" && args[1] === "list") return JSON.stringify(existing);
-    if (args[0] === "pr" && args[1] === "create") return "https://github.com/prx-my/mdutils-mafia/pull/42\n";
+    const verb = `${args[0]} ${args[1]}`;
+    if (verb === "pr list") return JSON.stringify(existing);
+    if (verb === "pr create") return "https://github.com/prx-my/mdutils-mafia/pull/42\n";
+    if (verb === "pr edit" || verb === "label create") return "";
+    if (verb === "pr view") return JSON.stringify({ headRefOid: "abcdef1234567890", comments });
+    if (verb === "pr comment") {
+      const url = `https://github.com/prx-my/mdutils-mafia/pull/${args[2]}#issuecomment-${comments.length + 1}`;
+      comments.push({ body: args[args.indexOf("--body") + 1] as string, url });
+      return `${url}\n`;
+    }
     throw new Error(`unexpected gh ${args.join(" ")}`);
   };
-  return { gh, calls };
+  return { gh, calls, comments };
 }
 
 /** Fake git: `remoteSha` answers ls-remote; the plumbing returns fixed ids. */
@@ -70,26 +85,49 @@ describe("openPr", () => {
     expect(MDUTILS_TARGET).toEqual({ repo: "prx-my/mdutils-mafia", sonarProjectKey: "prx-my_mdutils-mafia", base: "main" });
   });
 
-  it("reuses an existing PR for the branch: reused true, nothing pushed or created", async () => {
+  it("reuses an existing PR for the branch: reused true, body refreshed, nothing pushed or created", async () => {
     const gh = fakeGh([{ number: 7, url: "https://github.com/prx-my/mdutils-mafia/pull/7" }]);
     const git = fakeGit();
     const pr = await openPr(MDUTILS_TARGET, BRANCH, "/p.diff", ctx(gh.gh, git.git));
     expect(pr).toEqual({ number: 7, url: "https://github.com/prx-my/mdutils-mafia/pull/7", reused: true });
     expect(gh.calls).toEqual([
       ["pr", "list", "--repo", "prx-my/mdutils-mafia", "--head", BRANCH, "--state", "open", "--json", "number,url"],
+      ["pr", "edit", "7", "--repo", "prx-my/mdutils-mafia", "--body", "evidence"],
     ]);
     expect(git.calls).toEqual([]);
     expect(journal.state("pr:mdutils:1")).toBe("complete");
   });
 
-  it("serves a complete pr effect without calling gh", async () => {
+  it("serves a complete pr effect from the journal and only refreshes its body and labels", async () => {
     const first = fakeGh([{ number: 7, url: "u7" }]);
     await openPr(MDUTILS_TARGET, BRANCH, "/p.diff", ctx(first.gh, fakeGit().git));
     const again = fakeGh();
     const reloaded = new EffectJournal(join(dir, "effects.jsonl"));
-    const pr = await openPr(MDUTILS_TARGET, BRANCH, "/p.diff", { ...ctx(again.gh, fakeGit().git), journal: reloaded });
+    const pr = await openPr(MDUTILS_TARGET, BRANCH, "/p.diff", {
+      ...ctx(again.gh, fakeGit().git),
+      journal: reloaded,
+      body: "new layout",
+      labels: ["mafia-ci", "tests-only"],
+    });
     expect(pr).toEqual({ number: 7, url: "u7", reused: true });
-    expect(again.calls).toEqual([]);
+    expect(again.calls).toEqual([
+      ["label", "create", "mafia-ci", "--repo", "prx-my/mdutils-mafia", "--color", "5319e7", "--description", "Opened by Mafia CI", "--force"],
+      ["label", "create", "tests-only", "--repo", "prx-my/mdutils-mafia", "--color", "0e8a16", "--description", "The fix changes test code only", "--force"],
+      ["pr", "edit", "7", "--repo", "prx-my/mdutils-mafia", "--body", "new layout", "--add-label", "mafia-ci", "--add-label", "tests-only"],
+    ]);
+  });
+
+  it("creates missing labels with --force and applies them when creating the PR", async () => {
+    const gh = fakeGh();
+    await openPr(MDUTILS_TARGET, BRANCH, "/p.diff", { ...ctx(gh.gh, fakeGit().git), labels: ["mafia-ci", "order-dependent-test"] });
+    expect(gh.calls.map((c) => c.slice(0, 3))).toEqual([
+      ["pr", "list", "--repo"],
+      ["label", "create", "mafia-ci"],
+      ["label", "create", "order-dependent-test"],
+      ["pr", "create", "--repo"],
+    ]);
+    expect(gh.calls[2]).toContain("A test that fails only after another test runs");
+    expect(gh.calls[3]?.slice(-4)).toEqual(["--label", "mafia-ci", "--label", "order-dependent-test"]);
   });
 
   it("pushes a commit built from the patch, then creates the PR", async () => {
@@ -122,6 +160,62 @@ describe("openPr", () => {
     const gh: GhRun = async (args) => (args[1] === "list" ? "[]" : "something else");
     await expect(openPr(MDUTILS_TARGET, BRANCH, "/p.diff", ctx(gh, fakeGit().git))).rejects.toThrow(/PR URL/);
     expect(journal.state("pr:mdutils:1")).toBe("begun");
+  });
+});
+
+describe("postVerdict", () => {
+  const MARKER = "<!-- mafia-ci:verdict:mdutils:1 -->";
+  const verdict = (gh: GhRun, gate: "OK" | "ERROR", j = journal) =>
+    postVerdict(MDUTILS_TARGET, { caseId: "mdutils", attempt: 1, journal: j, prNumber: 7, gate, gh });
+
+  it("gate OK: labels gate: passed, removes gate: failed, posts one verdict comment with the marker", async () => {
+    const gh = fakeGh();
+    const posted = await verdict(gh.gh, "OK");
+    expect(posted).toEqual({ url: "https://github.com/prx-my/mdutils-mafia/pull/7#issuecomment-1", reused: false });
+    expect(gh.calls).toContainEqual(["pr", "edit", "7", "--repo", "prx-my/mdutils-mafia", "--add-label", "gate: passed", "--remove-label", "gate: failed"]);
+    expect(gh.calls.filter((c) => c[0] === "label").map((c) => c[2])).toEqual(["gate: passed", "gate: failed"]);
+    expect(gh.comments).toHaveLength(1);
+    expect(gh.comments[0]?.body).toBe(
+      "**Verdict: repaired.** SonarQube quality gate **passed** on abcdef1 " +
+        "([dashboard](https://sonarcloud.io/summary/new_code?id=prx-my_mdutils-mafia&pullRequest=7)). " +
+        `Ready for a human to approve or reject.\n\n${MARKER}`,
+    );
+    expect(verdictMarker("mdutils", 1)).toBe(MARKER);
+    expect(journal.result("comment:mdutils:1")).toEqual({ url: "https://github.com/prx-my/mdutils-mafia/pull/7#issuecomment-1" });
+  });
+
+  it("gate ERROR: labels gate: failed and says so", async () => {
+    const gh = fakeGh();
+    await verdict(gh.gh, "ERROR");
+    expect(gh.calls).toContainEqual(["pr", "edit", "7", "--repo", "prx-my/mdutils-mafia", "--add-label", "gate: failed", "--remove-label", "gate: passed"]);
+    expect(gh.comments[0]?.body).toMatch(/^\*\*Verdict: not repaired\.\*\* SonarQube quality gate \*\*failed\*\* on abcdef1 /);
+  });
+
+  it("never posts twice: a complete effect is served after a restart", async () => {
+    const gh = fakeGh();
+    await verdict(gh.gh, "OK");
+    const again = fakeGh([], gh.comments);
+    const posted = await verdict(again.gh, "OK", new EffectJournal(join(dir, "effects.jsonl")));
+    expect(posted.reused).toBe(true);
+    expect(again.calls.some((c) => c[1] === "comment" || c[1] === "view")).toBe(false);
+    expect(gh.comments).toHaveLength(1);
+  });
+
+  it("a restart after posting but before completing finds the comment by its marker and reuses it", async () => {
+    journal.begin("comment:mdutils:1", "comment", { repo: MDUTILS_TARGET.repo, prNumber: 7 });
+    const gh = fakeGh([], [
+      { body: "LGTM", url: "u-other" },
+      { body: `**Verdict: repaired.** …\n\n${MARKER}`, url: "u-verdict" },
+    ]);
+    const posted = await verdict(gh.gh, "OK", new EffectJournal(join(dir, "effects.jsonl")));
+    expect(posted).toEqual({ url: "u-verdict", reused: true });
+    expect(gh.calls.some((c) => c[1] === "comment")).toBe(false);
+    expect(new EffectJournal(join(dir, "effects.jsonl")).state("comment:mdutils:1")).toBe("complete");
+  });
+
+  it("links the dashboard for the PR", () => {
+    expect(sonarDashboardUrl("prx-my_mdutils-mafia", 3)).toBe("https://sonarcloud.io/summary/new_code?id=prx-my_mdutils-mafia&pullRequest=3");
+    expect(verdictCommentBody(MDUTILS_TARGET, { caseId: "c", attempt: 2, prNumber: 3, gate: "OK" }, "")).toContain("mafia-ci:verdict:c:2");
   });
 });
 

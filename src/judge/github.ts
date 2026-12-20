@@ -35,6 +35,31 @@ export interface PrContext {
   body: string;
   gh?: GhRun;
   git?: GitRun;
+  /** Labels to create if missing and apply, on create and on reuse. */
+  labels?: PrLabel[];
+}
+
+/** The labels Mafia CI puts on target repos, created idempotently with `gh label create --force`. */
+export const PR_LABELS = {
+  "mafia-ci": { color: "5319e7", description: "Opened by Mafia CI" },
+  "order-dependent-test": { color: "d93f0b", description: "A test that fails only after another test runs" },
+  "tests-only": { color: "0e8a16", description: "The fix changes test code only" },
+  "gate: passed": { color: "0e8a16", description: "SonarQube quality gate result on this PR" },
+  "gate: failed": { color: "b60205", description: "SonarQube quality gate result on this PR" },
+} as const;
+
+export type PrLabel = keyof typeof PR_LABELS;
+
+/** Creates each label on `repo` if missing (`--force` updates an existing one in place). */
+export async function ensureLabels(repo: string, labels: readonly PrLabel[], gh: GhRun = execGh): Promise<void> {
+  for (const name of labels) {
+    const { color, description } = PR_LABELS[name];
+    await gh(["label", "create", name, "--repo", repo, "--color", color, "--description", description, "--force"]);
+  }
+}
+
+function labelArgs(flag: string, labels: readonly string[]): string[] {
+  return labels.flatMap((name) => [flag, name]);
 }
 
 export interface PrResult {
@@ -111,7 +136,15 @@ export async function openPr(target: PrTarget, branch: string, patchPath: string
   const id = `pr:${ctx.caseId}:${ctx.attempt}`;
   const { journal } = ctx;
 
-  if (journal.state(id) === "complete") return { ...(journal.result(id) as Omit<PrResult, "reused">), reused: true };
+  const labels = ctx.labels ?? [];
+  /** A reused PR gets the current body and labels, so a re-run brings an old PR up to date. */
+  const refresh = async (stored: Omit<PrResult, "reused">): Promise<PrResult> => {
+    await ensureLabels(target.repo, labels, gh);
+    await gh(["pr", "edit", String(stored.number), "--repo", target.repo, "--body", ctx.body, ...labelArgs("--add-label", labels)]);
+    return { ...stored, reused: true };
+  };
+
+  if (journal.state(id) === "complete") return refresh(journal.result(id) as Omit<PrResult, "reused">);
 
   const listed = JSON.parse(
     await gh(["pr", "list", "--repo", target.repo, "--head", branch, "--state", "open", "--json", "number,url"]),
@@ -121,18 +154,85 @@ export async function openPr(target: PrTarget, branch: string, patchPath: string
     if (journal.state(id) === "none") journal.begin(id, "pr", { repo: target.repo, branch });
     const stored = { number: existing.number, url: existing.url };
     journal.complete(id, stored);
-    return { ...stored, reused: true };
+    return refresh(stored);
   }
 
   journal.begin(id, "pr", { repo: target.repo, branch });
   await pushBranch(target, branch, patchPath, ctx);
+  await ensureLabels(target.repo, labels, gh);
   const out = await gh([
     "pr", "create", "--repo", target.repo, "--base", target.base, "--head", branch,
-    "--title", ctx.title, "--body", ctx.body,
+    "--title", ctx.title, "--body", ctx.body, ...labelArgs("--label", labels),
   ]);
   const m = /https:\/\/\S+\/pull\/(\d+)/.exec(out);
   if (!m) throw new Error(`gh pr create printed no PR URL: ${out.trim()}`);
   const stored = { number: Number(m[1]), url: m[0] };
+  journal.complete(id, stored);
+  return { ...stored, reused: false };
+}
+
+export interface VerdictContext {
+  caseId: string;
+  attempt: number;
+  journal: EffectJournal;
+  prNumber: number;
+  gate: "OK" | "ERROR";
+  gh?: GhRun;
+}
+
+/** The hidden marker that identifies an attempt's verdict comment on its PR. */
+export function verdictMarker(caseId: string, attempt: number): string {
+  return `<!-- mafia-ci:verdict:${caseId}:${attempt} -->`;
+}
+
+/** The SonarQube Cloud dashboard for a PR's new code. */
+export function sonarDashboardUrl(projectKey: string, prNumber: number): string {
+  return `https://sonarcloud.io/summary/new_code?id=${encodeURIComponent(projectKey)}&pullRequest=${prNumber}`;
+}
+
+export function verdictCommentBody(target: PrTarget, ctx: Omit<VerdictContext, "journal" | "gh">, headSha: string): string {
+  const sha = headSha.slice(0, 7);
+  const dashboard = `([dashboard](${sonarDashboardUrl(target.sonarProjectKey, ctx.prNumber)}))`;
+  const text =
+    ctx.gate === "OK"
+      ? `**Verdict: repaired.** SonarQube quality gate **passed** on ${sha} ${dashboard}. Ready for a human to approve or reject.`
+      : `**Verdict: not repaired.** SonarQube quality gate **failed** on ${sha} ${dashboard}. This attempt should not be merged as it stands; a human decides what happens next.`;
+  return `${text}\n\n${verdictMarker(ctx.caseId, ctx.attempt)}`;
+}
+
+/**
+ * After the gate reports OK or ERROR: sets `gate: passed` or `gate: failed` (removing the other)
+ * and posts one verdict comment, effect id `comment:<caseId>:<attempt>`. Reconcile-before-retry:
+ * a complete effect is served from the journal, and otherwise a comment already carrying the
+ * marker is reused, so a restart never posts twice.
+ */
+export async function postVerdict(target: PrTarget, ctx: VerdictContext): Promise<{ url: string; reused: boolean }> {
+  const gh = ctx.gh ?? execGh;
+  const id = `comment:${ctx.caseId}:${ctx.attempt}`;
+  const { journal } = ctx;
+  const pr = String(ctx.prNumber);
+  const [add, remove]: [PrLabel, PrLabel] = ctx.gate === "OK" ? ["gate: passed", "gate: failed"] : ["gate: failed", "gate: passed"];
+  await ensureLabels(target.repo, [add, remove], gh);
+  await gh(["pr", "edit", pr, "--repo", target.repo, "--add-label", add, "--remove-label", remove]);
+
+  if (journal.state(id) === "complete") return { ...(journal.result(id) as { url: string }), reused: true };
+  if (journal.state(id) === "none") journal.begin(id, "comment", { repo: target.repo, prNumber: ctx.prNumber });
+
+  const view = JSON.parse(await gh(["pr", "view", pr, "--repo", target.repo, "--json", "headRefOid,comments"])) as {
+    headRefOid?: string;
+    comments?: { body?: string; url?: string }[];
+  };
+  const marker = verdictMarker(ctx.caseId, ctx.attempt);
+  const existing = (view.comments ?? []).find((comment) => comment.body?.includes(marker));
+  if (existing) {
+    const stored = { url: existing.url ?? "" };
+    journal.complete(id, stored);
+    return { ...stored, reused: true };
+  }
+
+  const body = verdictCommentBody(target, ctx, view.headRefOid ?? "unknown");
+  const out = await gh(["pr", "comment", pr, "--repo", target.repo, "--body", body]);
+  const stored = { url: /https:\/\/\S+/.exec(out)?.[0] ?? "" };
   journal.complete(id, stored);
   return { ...stored, reused: false };
 }

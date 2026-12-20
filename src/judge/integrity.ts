@@ -76,6 +76,27 @@ export function checkIntegrity(diff: string, allowedPaths: string[]): IntegrityR
   return { ok: violations.length === 0, violations };
 }
 
+/** Changed paths and added/removed line counts of a git diff (binary files count as changed, with no lines). */
+export function diffStats(diff: string): { paths: string[]; added: number; removed: number } {
+  const paths = new Set<string>();
+  let added = 0;
+  let removed = 0;
+  for (const file of parseDiff(diff)) {
+    const path = file.newPath ?? file.oldPath;
+    if (path !== undefined) paths.add(path);
+    added += file.added.length;
+    removed += file.removed.length;
+  }
+  return { paths: [...paths], added, removed };
+}
+
+/** A pytest test file or helper: `test_*.py`, `*_test.py`, `conftest.py`, or anything under a `tests`/`test` directory. */
+export function isTestPath(path: string): boolean {
+  const name = basename(path);
+  if (/^test_.*\.py$/.test(name) || /_test\.py$/.test(name) || name === "conftest.py") return true;
+  return path.split("/").slice(0, -1).some((dir) => dir === "tests" || dir === "test");
+}
+
 function isCi(path: string): boolean {
   return CI_FILES.has(basename(path)) || CI_DIRS.some((dir) => path.startsWith(dir));
 }
