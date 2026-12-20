@@ -72,7 +72,9 @@ export async function nightIsOpen(paths: NightPaths, night: string): Promise<boo
   if (!log.length) return true;
   const loop = log.filter((line) => line.event === "night-started" || line.event === "night-finished").at(-1);
   if (loop && loop.event !== "night-finished") return true;
-  return (await new Night(paths).openRuns(night)).length > 0;
+  // A run the early edition stopped stays open for a later resume, but it is not running.
+  const stopped = new Set(log.filter((line) => line.event === "stopped").map((line) => line.runId));
+  return (await new Night(paths).openRuns(night)).some((run) => run.live || !stopped.has(run.id));
 }
 
 function readCase(paths: NightPaths, caseId: string): CaseRecord | undefined {

@@ -302,11 +302,14 @@ function interaction(customId: string, kind: "button" | "modal" = "button", reas
   return { fake, said };
 }
 
+/** Fake operator ids: Discord user "1" and Slack user "U1", the fakes' presser. */
+const OPERATORS = { env: { MAFIA_OPERATORS_DISCORD: "1", MAFIA_OPERATORS_SLACK: "U1" } };
+
 describe("Discord buttons", () => {
   it("approves through the reviewer after deferring", async () => {
     const { reviewer, calls } = fakeReviewer();
     const { fake, said } = interaction(`mafia:approve:${NIGHT}:mdutils`);
-    await handleInteraction(fake, reviewer);
+    await handleInteraction(fake, reviewer, OPERATORS);
     expect(calls).toEqual([["approve", NIGHT, "mdutils", { by: "prakhar" }]]);
     expect(said.map((s) => s.how)).toEqual(["deferReply", "editReply"]);
     expect(JSON.stringify(said[1]?.payload)).toContain("approve done");
@@ -315,19 +318,19 @@ describe("Discord buttons", () => {
   it("asks for a reason before rejecting, then rejects with it", async () => {
     const { reviewer, calls } = fakeReviewer();
     const button = interaction(`mafia:reject:${NIGHT}:odrepo`);
-    await handleInteraction(button.fake, reviewer);
+    await handleInteraction(button.fake, reviewer, OPERATORS);
     expect(button.said.map((s) => s.how)).toEqual(["showModal"]);
     expect(calls).toEqual([]);
 
     const modal = interaction(`mafia:reject:${NIGHT}:odrepo`, "modal", "wrong fix");
-    await handleInteraction(modal.fake, reviewer);
+    await handleInteraction(modal.fake, reviewer, OPERATORS);
     expect(calls).toEqual([["reject", NIGHT, "odrepo", { by: "prakhar", reason: "wrong fix" }]]);
   });
 
   it("refuses Reject without a modal while the run is open", async () => {
     const { reviewer, calls } = fakeReviewer(true);
     const { fake, said } = interaction(`mafia:reject:${NIGHT}:odrepo`);
-    await handleInteraction(fake, reviewer);
+    await handleInteraction(fake, reviewer, OPERATORS);
     expect(said.map((s) => s.how)).toEqual(["reply"]);
     expect(JSON.stringify(said[0]?.payload)).toContain("still open");
     expect(calls).toEqual([]);
@@ -424,7 +427,7 @@ describe("Slack buttons", () => {
   it("acks, approves and answers privately", async () => {
     const { reviewer, calls } = fakeReviewer();
     const { app, actions } = fakeApp();
-    registerSlackHandlers(app, reviewer);
+    registerSlackHandlers(app, reviewer, OPERATORS);
     const { client, ephemeral } = slackClient();
     let acked = 0;
     await actions.get("mafia_approve")?.({ ack: async () => void acked++, body, action: { value }, client } as never);
@@ -436,7 +439,7 @@ describe("Slack buttons", () => {
   it("opens a reason modal for Reject and rejects on submit", async () => {
     const { reviewer, calls } = fakeReviewer();
     const { app, actions, views } = fakeApp();
-    registerSlackHandlers(app, reviewer);
+    registerSlackHandlers(app, reviewer, OPERATORS);
     const { client, opened, ephemeral } = slackClient();
     await actions.get("mafia_reject")?.({ ack: async () => {}, body, action: { value }, client } as never);
     expect(opened).toHaveLength(1);
@@ -464,7 +467,7 @@ describe("Slack buttons", () => {
   it("refuses Reject without a modal while the run is open", async () => {
     const { reviewer, calls } = fakeReviewer(true);
     const { app, actions } = fakeApp();
-    registerSlackHandlers(app, reviewer);
+    registerSlackHandlers(app, reviewer, OPERATORS);
     const { client, opened, ephemeral } = slackClient();
     await actions.get("mafia_reject")?.({ ack: async () => {}, body, action: { value }, client } as never);
     expect(opened).toEqual([]);
@@ -522,7 +525,7 @@ describe("connecting with a fake library", () => {
   it("runs the Discord bot on interactions", async () => {
     const { load, seen } = fakeDiscord(null);
     const { reviewer, calls } = fakeReviewer();
-    const bot = await startDiscordBot(discord, reviewer, load);
+    const bot = await startDiscordBot(discord, reviewer, load, undefined, OPERATORS);
     const { fake } = interaction(`mafia:approve:${NIGHT}:mdutils`);
     seen.listeners.get("interactionCreate")?.(fake as never);
     await new Promise((wake) => setTimeout(wake, 0));

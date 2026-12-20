@@ -33,7 +33,17 @@ import {
   whoText,
 } from "./cards.js";
 import { DISCORD, attentionList, clip, prUrl } from "./format.js";
+import type { Answer, Asker, Narrator, Posted, Reply } from "./narrator.js";
+import { operatorRefusal } from "./operators.js";
 import { REVIEW_ACTIONS, type ReviewAction, type Reviewer, type ReviewOutcome } from "./review.js";
+
+/** What the bots need beyond the reviewer: the env (operators) and the narrator behind the commands. */
+export interface BotOptions {
+  env?: Readonly<Record<string, string | undefined>>;
+  narrator?: Narrator;
+  /** The configured channel (set by the bot). */
+  channelId?: string;
+}
 
 export interface DiscordConfig {
   token: string;
@@ -298,24 +308,37 @@ export interface DiscordChannel {
   send(message: DiscordMessage): Promise<{ id: string }>;
 }
 
-/** Posts the front page, then one card per case (CASE #1, #2…); returns the message ids. */
+/** The narrator's line before the paper ("Town, wake up", or the early edition's header). */
+export function introMessage(content: string): DiscordMessage {
+  return { flags: IS_COMPONENTS_V2, components: [{ type: 17, accent_color: GAZETTE_COLOR, components: [text(content)] }], allowedMentions: { parse: [] } };
+}
+
+/** Posts the intro line if any, the front page, then one card per case (CASE #1, #2…); returns the message ids. */
 export async function postGazetteToDiscord(
   facts: GazetteFacts,
   channel: DiscordChannel,
   prose?: GazetteProse,
-  opts: FrontOptions = {},
+  opts: FrontOptions & { intro?: string } = {},
 ): Promise<string[]> {
-  const ids = [(await channel.send(totalsMessage(facts, prose, opts))).id];
+  const ids = opts.intro ? [(await channel.send(introMessage(opts.intro))).id] : [];
+  ids.push((await channel.send(totalsMessage(facts, prose, opts))).id);
   for (const [i, c] of facts.cases.entries()) ids.push((await channel.send(caseMessage(c, facts.night, { n: i + 1, ...opts }))).id);
   return ids;
 }
 
-/** The part of a discord.js button or modal-submit interaction the bot uses. */
+/** The part of a discord.js button, modal-submit or slash-command interaction the bot uses. */
 export interface DiscordInteraction {
-  customId: string;
+  /** Buttons and modals only. */
+  customId?: string;
   user: { id: string; username: string };
+  /** The member's roles: ids from the API, or discord.js's role manager. */
+  member?: { roles?: readonly string[] | { cache: { keys(): Iterable<string> } } } | null;
+  guildId?: string | null;
   isButton(): boolean;
   isModalSubmit(): boolean;
+  isChatInputCommand?(): boolean;
+  commandName?: string;
+  options?: { getNumber(name: string): number | null };
   reply(payload: object): Promise<unknown>;
   deferReply(payload: object): Promise<unknown>;
   editReply(payload: object): Promise<unknown>;
@@ -383,15 +406,96 @@ function answer(outcome: ReviewOutcome): object {
   return { content, allowedMentions: { parse: [] }, ...(file ? { files: [{ attachment: file, name: basename(file) }] } : {}) };
 }
 
+/** The Print the early edition button. */
+export const EARLY_EDITION_ID = "mafia:early-edition";
+
+/** The slash commands, registered on the channel's guild (`applications.commands`). */
+export const DISCORD_COMMANDS = [
+  {
+    name: "goodnight",
+    description: "Night falls: start the night shift (operators)",
+    options: [{ type: 10, name: "hours", description: "How long it works (default 6.5, at most 8)", required: false, min_value: 0.25, max_value: 8 }],
+  },
+  { name: "wakeup", description: "Town, wake up: deliver the morning paper" },
+  { name: "nightshift", description: "How the night shift is doing" },
+] as const;
+
+function rolesOf(interaction: DiscordInteraction): string[] {
+  const roles = interaction.member?.roles;
+  if (!roles) return [];
+  return Array.isArray(roles) ? [...(roles as readonly string[])] : [...(roles as { cache: { keys(): Iterable<string> } }).cache.keys()];
+}
+
+const refusalOf = (interaction: DiscordInteraction, bot: BotOptions) => operatorRefusal(bot.env ?? {}, "discord", interaction.user.id, rolesOf(interaction));
+
+function replyPayload(reply: Reply): object {
+  const components = reply.earlyEdition ? [{ type: 1, components: [{ type: 2, style: 1, label: "Print the early edition", emoji: { name: "🗞️" }, custom_id: EARLY_EDITION_ID }] }] : [];
+  return { content: reply.text, allowedMentions: { parse: [] }, ...(reply.ephemeral ? { flags: EPHEMERAL } : {}), ...(components.length ? { components } : {}) };
+}
+
+/** A link to the first message of a paper posted to this guild's channel. */
+function paperLink(interaction: DiscordInteraction, channelId: string | undefined) {
+  return (posted: Posted) => {
+    const first = posted.discord?.[0];
+    return first && channelId && interaction.guildId ? `https://discord.com/channels/${interaction.guildId}/${channelId}/${first}` : undefined;
+  };
+}
+
+/** Answers an `Answer`: the reply at once, or deferred (privately) while the paper is posted. */
+async function answerWith(interaction: DiscordInteraction, answer: Answer): Promise<void> {
+  if (!answer.follow) {
+    await interaction.reply(replyPayload(answer.reply));
+    return;
+  }
+  await interaction.deferReply({ flags: EPHEMERAL });
+  await interaction.editReply(replyPayload(answer.reply));
+  await interaction.editReply(replyPayload(await answer.follow()));
+}
+
+/** /goodnight, /wakeup and /nightshift. */
+async function handleCommand(interaction: DiscordInteraction, bot: BotOptions): Promise<void> {
+  const narrator = bot.narrator;
+  if (!narrator) return;
+  const asker: Asker = { by: interaction.user.username, link: paperLink(interaction, bot.channelId) };
+  const refusal = refusalOf(interaction, bot);
+  if (refusal) asker.refusal = refusal;
+  if (interaction.commandName === "goodnight") {
+    await interaction.reply(replyPayload(narrator.goodnight(interaction.options?.getNumber("hours"), asker)));
+  } else if (interaction.commandName === "wakeup") {
+    await answerWith(interaction, narrator.wakeup(asker));
+  } else if (interaction.commandName === "nightshift") {
+    await interaction.reply(replyPayload(narrator.nightshift()));
+  }
+}
+
 /**
- * Handles one interaction: a button press, or the Reject reason modal. Reject first checks the run
- * guard and then asks for the reason; every outcome is answered privately (ephemeral).
+ * Handles one interaction: a slash command, a button press, or the Reject reason modal. Approve and
+ * Reject are for operators only; Reject then checks the run guard and asks for the reason. Every
+ * button's outcome is answered privately (ephemeral).
  */
-export async function handleInteraction(interaction: DiscordInteraction, reviewer: Reviewer): Promise<void> {
-  const target = parseCustomId(interaction.customId);
+export async function handleInteraction(interaction: DiscordInteraction, reviewer: Reviewer, bot: BotOptions = {}): Promise<void> {
+  if (interaction.isChatInputCommand?.()) {
+    await handleCommand(interaction, bot);
+    return;
+  }
+  if (interaction.isButton() && interaction.customId === EARLY_EDITION_ID && bot.narrator) {
+    const asker: Asker = { by: interaction.user.username, link: paperLink(interaction, bot.channelId) };
+    const refusal = refusalOf(interaction, bot);
+    if (refusal) asker.refusal = refusal;
+    await answerWith(interaction, bot.narrator.earlyEdition(asker));
+    return;
+  }
+  const target = parseCustomId(interaction.customId ?? "");
   if (!target) return;
   const { action, night, caseId } = target;
   const by = interaction.user.username;
+  if (action !== "evidence") {
+    const refusal = refusalOf(interaction, bot);
+    if (refusal) {
+      await interaction.reply({ content: `⛔ ${refusal}`, flags: EPHEMERAL });
+      return;
+    }
+  }
   if (interaction.isModalSubmit()) {
     if (action !== "reject") return;
     await interaction.deferReply({ flags: EPHEMERAL });
@@ -422,6 +526,14 @@ export interface DiscordClient {
   login(token: string): Promise<unknown>;
   destroy(): Promise<void> | void;
   channels: { fetch(id: string): Promise<unknown> };
+}
+
+/** Registers the slash commands as guild commands of the configured channel's guild. */
+export async function registerDiscordCommands(client: DiscordClient, channelId: string): Promise<void> {
+  const channel = (await client.channels.fetch(channelId)) as { guild?: { commands?: { set(data: readonly object[]): Promise<unknown> } } } | null;
+  const commands = channel?.guild?.commands;
+  if (!commands) throw new Error(`Discord channel ${channelId} is not in a server, so /goodnight, /wakeup and /nightshift are not registered`);
+  await commands.set(DISCORD_COMMANDS);
 }
 
 export type ModuleLoader = (name: string) => Promise<unknown>;
@@ -465,16 +577,28 @@ export async function connectDiscord(
   return { channel: { send: (message) => send(message) }, close };
 }
 
-/** Runs the bot: answers the Gazette's buttons until stopped. */
+/**
+ * Runs the bot: answers the Gazette's buttons until stopped. With a narrator, it registers and
+ * answers /goodnight, /wakeup and /nightshift on the configured channel's server.
+ */
 export async function startDiscordBot(
   config: DiscordConfig,
   reviewer: Reviewer,
   load: ModuleLoader = importModule,
   log: (line: string) => void = console.error,
+  bot: BotOptions = {},
 ): Promise<{ stop: () => Promise<void> }> {
   const { client, mod } = await login(config, load);
+  const options: BotOptions = { ...bot, channelId: config.channelId };
+  if (bot.narrator) {
+    try {
+      await registerDiscordCommands(client, config.channelId);
+    } catch (error) {
+      log(`discord: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   client.on(mod.Events.InteractionCreate, (interaction: DiscordInteraction) => {
-    handleInteraction(interaction, reviewer).catch((error: unknown) => log(`discord: ${error instanceof Error ? error.message : String(error)}`));
+    handleInteraction(interaction, reviewer, options).catch((error: unknown) => log(`discord: ${error instanceof Error ? error.message : String(error)}`));
   });
   return {
     stop: async () => {

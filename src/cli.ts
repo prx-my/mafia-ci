@@ -5,6 +5,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Night, type CaseRecord, type CaseRunResult, type NightPaths, type WorkflowMode } from "./workflow/night.js";
 import { WorkQueue } from "./queue/queue.js";
 import { openWindow, runNightly } from "./workflow/nightly.js";
+import { claimNight, queueSize } from "./workflow/start.js";
+import { NightStop, stopOnSigterm } from "./workflow/stop.js";
 import { caseRecordPath } from "./workflow/steps.js";
 import { checkSubdir } from "./sandbox/runner.js";
 import { publishGazette, startBots, writeGazetteFiles } from "./notify/publish.js";
@@ -190,13 +192,15 @@ const HELP = `Mafia CI
                                        kill the investigation mid-way, resume, print the recovery table
   npm run evidence -- --case <id>      print the case's evidence rows
   npm run night -- --hours <h>         work the queue (benchmark, backlog, extras) for h hours (default 6.5),
-                                       2 cases at a time; a restart resumes the same window
+                                       2 cases at a time; a restart resumes the same window; SIGTERM stops
+                                       it cleanly after the experiments in progress
   npm run gazette [-- --night <date> --repost]
                                        write the latest (or the named) ended night's Gazette and evidence
                                        pages, then post it to Discord and Slack (where configured), once
   npm run score [-- --night <date>]    score the latest (or the named) ended night against the benchmark
                                        ground truth; writes runs/<date>/score.{json,md}
-  npm run bots                         answer the Gazette's Approve / Reject / Evidence buttons
+  npm run bots                         answer the Gazette's Approve / Reject / Evidence buttons and the
+                                       /goodnight, /wakeup and /nightshift commands; runs the daily schedule
 Options: --state <dir> (default state), --runs <dir> (default runs), --cases <dir> (default cases),
          --benchmark <dir> (default benchmark)`;
 
@@ -269,23 +273,41 @@ export async function main(
     const hours = (window.deadline - window.startedAt) / 3_600_000;
     const benchmarkDir = resolve(stringFlag(flags, "benchmark") ?? join(projectRoot(), "benchmark"));
     const queue = WorkQueue.load(benchmarkDir, join(paths.stateDir, "queue", `${window.night}.jsonl`));
-    out(
-      `Night ${window.night}: window until ${new Date(window.deadline).toISOString()} (${hours} h)${window.resumed ? ", resumed after a restart" : ""}`,
-    );
-    const result = await runNightly({ night: window.night, ...paths, queue, runner: new Night(paths), deadline: window.deadline });
-    for (const done of result.finished) {
-      out(`  ${done.caseId}: ${done.verdict ?? done.status}${done.error ? ` (${done.error})` : ""}`);
-    }
-    out(
-      `Stopped: ${result.stopReason}. Started ${result.started.length}, resumed ${result.resumed.length}, finished ${result.finished.length}.`,
-    );
+    const release = claimNight(paths.stateDir, window.night);
+    // SIGTERM (the early edition) stops the night cleanly: the experiments in progress finish and
+    // are checkpointed, no new one starts, and the Gazette is written as at the deadline.
+    const stop = new NightStop();
+    const unhook = stopOnSigterm(stop, out);
     try {
-      const { markdown, html } = await writeGazetteFiles(paths, window.night);
-      out(`Gazette: ${markdown}; front page: ${html} (post it with npm run gazette)`);
-    } catch (error) {
-      out(`Gazette: not written (${(error as Error).message})`);
+      out(
+        `Night ${window.night}: window until ${new Date(window.deadline).toISOString()} (${hours} h)${window.resumed ? ", resumed after a restart" : ""}`,
+      );
+      const result = await runNightly({
+        night: window.night,
+        ...paths,
+        queue,
+        runner: new Night(paths, { stop }),
+        deadline: window.deadline,
+        stop,
+        queued: queueSize(benchmarkDir),
+      });
+      for (const done of result.finished) {
+        out(`  ${done.caseId}: ${done.verdict ?? done.status}${done.error ? ` (${done.error})` : ""}`);
+      }
+      out(
+        `Stopped: ${result.stopReason}. Started ${result.started.length}, resumed ${result.resumed.length}, finished ${result.finished.length}.`,
+      );
+      try {
+        const { markdown, html } = await writeGazetteFiles(paths, window.night);
+        out(`Gazette: ${markdown}; front page: ${html} (post it with npm run gazette)`);
+      } catch (error) {
+        out(`Gazette: not written (${(error as Error).message})`);
+      }
+      return 0;
+    } finally {
+      unhook();
+      release();
     }
-    return 0;
   }
   if (command === "gazette") {
     const night = stringFlag(flags, "night") ?? latestNight(paths.runsDir);
@@ -306,8 +328,9 @@ export async function main(
     return 0;
   }
   if (command === "bots") {
-    const stop = await startBots(paths, { env, out });
-    out("Answering the Gazette's buttons; Ctrl-C stops.");
+    const benchmarkDir = resolve(stringFlag(flags, "benchmark") ?? join(projectRoot(), "benchmark"));
+    const stop = await startBots(paths, { env, out, benchmarkDir });
+    out("Answering the Gazette's buttons and /goodnight, /wakeup, /nightshift; Ctrl-C stops.");
     await new Promise<void>((done) => {
       process.once("SIGINT", done);
       process.once("SIGTERM", done);
@@ -326,11 +349,16 @@ export async function main(
   return command === "help" ? 0 : 1;
 }
 
+/** `line`, prefixed with the time when `MAFIA_LOG_TIMESTAMPS=1` (a night the bot started logs to night.log). */
+export function logLine(line: string, env: Readonly<Record<string, string | undefined>> = process.env, now = new Date()): string {
+  return env.MAFIA_LOG_TIMESTAMPS === "1" ? `${now.toISOString()} ${line}` : line;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  main(process.argv.slice(2)).then(
+  main(process.argv.slice(2), (line) => console.log(logLine(line))).then(
     (code) => process.exit(code),
     (error: unknown) => {
-      console.error(error instanceof Error ? error.message : error);
+      console.error(logLine(String(error instanceof Error ? error.message : error)));
       process.exit(1);
     },
   );

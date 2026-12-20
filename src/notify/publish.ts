@@ -15,8 +15,10 @@ import {
   type SavedGazette,
 } from "../report/gazette.js";
 import { NightBudget } from "../workflow/budget.js";
+import { scheduleConfig, startSchedule } from "../workflow/schedule.js";
 import type { NightPaths } from "../workflow/night.js";
 import { connectDiscord, discordConfig, postGazetteToDiscord, startDiscordBot, type DiscordChannel, type DiscordConfig } from "./discord.js";
+import { Narrator, type Posted } from "./narrator.js";
 import { createReviewer, nightIsOpen, type Reviewer } from "./review.js";
 import { connectSlack, postGazetteToSlack, slackConfig, startSlackBot, type SlackConfig, type SlackPoster } from "./slack.js";
 
@@ -56,14 +58,10 @@ export async function writeGazetteFiles(
   return { saved, markdown, html: gazettePaths(paths.runsDir, facts.night).html, pages };
 }
 
-interface Posted {
-  discord?: string[];
-  slack?: string[];
-}
-
 const postedFile = (runsDir: string, night: string) => join(runsDir, night, "posted.json");
 
-function readPosted(runsDir: string, night: string): Posted {
+/** Where the night's paper was posted (message ids by app); empty when it was not. */
+export function readPosted(runsDir: string, night: string): Posted {
   const file = postedFile(runsDir, night);
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Posted) : {};
 }
@@ -82,6 +80,8 @@ export interface PublishOptions {
   repost?: boolean;
   connectors?: Partial<Connectors>;
   targets?: Readonly<Record<string, PrTarget>>;
+  /** A line posted before the paper (the narrator's "Town, wake up", or the early edition's). */
+  intro?: string;
 }
 
 /**
@@ -128,7 +128,7 @@ export async function publishGazette(paths: NightPaths, night: string, opts: Pub
     async () => {
       const { channel, close } = await connectors.discord(discordConfig(opts.env));
       try {
-        return await postGazetteToDiscord(facts, channel, saved.prose);
+        return await postGazetteToDiscord(facts, channel, saved.prose, opts.intro ? { intro: opts.intro } : {});
       } finally {
         await close();
       }
@@ -139,11 +139,13 @@ export async function publishGazette(paths: NightPaths, night: string, opts: Pub
     () => slackConfig(opts.env),
     async () => {
       const config = slackConfig(opts.env);
-      return postGazetteToSlack(facts, await connectors.slack(config), config.channelId, saved.prose);
+      return postGazetteToSlack(facts, await connectors.slack(config), config.channelId, saved.prose, opts.intro ? { intro: opts.intro } : {});
     },
   );
   return code;
 }
+
+const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
 export interface Bots {
   discord: typeof startDiscordBot;
@@ -156,15 +158,40 @@ export interface Bots {
  */
 export async function startBots(
   paths: NightPaths,
-  opts: { env: Env; out: (line: string) => void; bots?: Partial<Bots>; reviewer?: Reviewer; targets?: Readonly<Record<string, PrTarget>> },
+  opts: {
+    env: Env;
+    out: (line: string) => void;
+    bots?: Partial<Bots>;
+    reviewer?: Reviewer;
+    targets?: Readonly<Record<string, PrTarget>>;
+    /** The queue the bot's nights work (`--benchmark`); with it, the bots answer /goodnight, /wakeup and /nightshift. */
+    benchmarkDir?: string;
+    narrator?: Narrator;
+    connectors?: Partial<Connectors>;
+    /** Run the daily schedule (default: when there is a narrator, per `MAFIA_SCHEDULE`). */
+    schedule?: boolean;
+  },
 ): Promise<() => Promise<void>> {
   const reviewer = opts.reviewer ?? createReviewer({ paths, ...(opts.targets ? { targets: opts.targets } : {}) });
+  const narrator =
+    opts.narrator ??
+    (opts.benchmarkDir
+      ? new Narrator({
+          paths,
+          benchmarkDir: opts.benchmarkDir,
+          publish: (night, intro) =>
+            publishGazette(paths, night, { env: opts.env, out: opts.out, intro, ...(opts.targets ? { targets: opts.targets } : {}), ...(opts.connectors ? { connectors: opts.connectors } : {}) }),
+          posted: (night) => readPosted(paths.runsDir, night),
+          log: opts.out,
+        })
+      : undefined);
+  const bot = { env: opts.env, ...(narrator ? { narrator } : {}) };
   const bots: Bots = { discord: startDiscordBot, slack: startSlackBot, ...opts.bots };
   const stops: (() => Promise<void>)[] = [];
   const problems: string[] = [];
   for (const [name, start] of [
-    ["Discord", () => bots.discord(discordConfig(opts.env), reviewer)],
-    ["Slack", () => bots.slack(slackConfig(opts.env), reviewer)],
+    ["Discord", () => bots.discord(discordConfig(opts.env), reviewer, undefined, undefined, bot)],
+    ["Slack", () => bots.slack(slackConfig(opts.env), reviewer, undefined, bot)],
   ] as const) {
     try {
       stops.push((await start()).stop);
@@ -175,6 +202,25 @@ export async function startBots(
     }
   }
   if (!stops.length) throw new Error(`no bot could start. ${problems.join("; ")}`);
+  if (narrator && opts.schedule !== false) {
+    const config = scheduleConfig(opts.env);
+    if (config.on) {
+      const schedule = startSchedule({
+        config,
+        view: () => {
+          const status = narrator.status();
+          return { status, posted: narrator.paperIsOut(status) };
+        },
+        act: (action) => narrator.scheduled(action),
+        log: opts.out,
+      });
+      stops.push(async () => schedule.stop());
+      opts.out(`Schedule: the night at ${clock(config.nightAt)}, the paper at ${clock(config.paperAt)} (MAFIA_SCHEDULE=off turns it off)`);
+      void schedule.tick();
+    } else {
+      opts.out("Schedule: off");
+    }
+  }
   return async () => {
     for (const stop of stops) await stop();
   };

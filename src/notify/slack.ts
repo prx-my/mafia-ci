@@ -30,7 +30,9 @@ import {
   whoDidIt,
   whoText,
 } from "./cards.js";
-import { gazettePagesUrl, importModule, type ModuleLoader } from "./discord.js";
+import { gazettePagesUrl, importModule, type BotOptions, type ModuleLoader } from "./discord.js";
+import type { Answer, Asker, Narrator, Posted, Reply } from "./narrator.js";
+import { operatorRefusal } from "./operators.js";
 import { SLACK, attentionHeading, attentionList, clip, gazetteTitle, plainSafe, prUrl } from "./format.js";
 import type { ReviewAction, Reviewer, ReviewOutcome } from "./review.js";
 
@@ -193,17 +195,21 @@ export async function uploadImages(poster: SlackPoster, assetsDir: string = defa
   return images;
 }
 
-/** Posts the front page, then one card per case (CASE #1, #2…); returns the message timestamps. */
+/** The narrator's line before the paper ("Town, wake up", or the early edition's header). */
+export const introBlocks = (text: string): SlackMessage => message(text, [section(text)]);
+
+/** Posts the intro line if any, the front page, then one card per case (CASE #1, #2…); returns the message timestamps. */
 export async function postGazetteToSlack(
   facts: GazetteFacts,
   poster: SlackPoster,
   channel: string,
   prose?: GazetteProse,
-  opts: { assetsDir?: string; pagesUrl?: string } = {},
+  opts: { assetsDir?: string; pagesUrl?: string; intro?: string } = {},
 ): Promise<string[]> {
   const images = await uploadImages(poster, opts.assetsDir);
   const front = totalsBlocks(facts, prose, { images, ...(opts.pagesUrl ? { pagesUrl: opts.pagesUrl } : {}) });
-  const stamps = [(await poster.postMessage({ channel, ...front })).ts ?? ""];
+  const stamps = opts.intro ? [(await poster.postMessage({ channel, ...introBlocks(opts.intro) })).ts ?? ""] : [];
+  stamps.push((await poster.postMessage({ channel, ...front })).ts ?? "");
   for (const [i, c] of facts.cases.entries()) stamps.push((await poster.postMessage({ channel, ...caseBlocks(c, facts.night, { n: i + 1, images }) })).ts ?? "");
   return stamps;
 }
@@ -223,6 +229,7 @@ export interface SlackActionArgs {
   body: { user: SlackUser; channel?: { id: string }; trigger_id?: string };
   action: { value?: string };
   client: SlackClient;
+  respond?: (message: SlackResponse) => Promise<unknown>;
 }
 export interface SlackViewArgs {
   ack(): Promise<void>;
@@ -230,10 +237,77 @@ export interface SlackViewArgs {
   view: { private_metadata: string; state: { values: Record<string, Record<string, { value?: string | null }>> } };
   client: SlackClient;
 }
+/** A Bolt `respond` message (to the command's or button's response URL). */
+export interface SlackResponse {
+  response_type?: "ephemeral" | "in_channel";
+  text: string;
+  blocks?: SlackBlock[];
+  replace_original?: boolean;
+}
+export interface SlackCommandArgs {
+  ack(): Promise<void>;
+  command: { user_id: string; user_name?: string; channel_id: string; text?: string };
+  respond(message: SlackResponse): Promise<unknown>;
+}
 /** The parts of a Bolt `App` the handlers register on. */
 export interface SlackApp {
   action(actionId: string, handler: (args: SlackActionArgs) => Promise<void>): unknown;
   view(callbackId: string, handler: (args: SlackViewArgs) => Promise<void>): unknown;
+  command?(name: string, handler: (args: SlackCommandArgs) => Promise<void>): unknown;
+}
+
+/** The Print the early edition button. */
+export const EARLY_EDITION_ACTION = "mafia_early_edition";
+/** The slash commands (declared in slack/manifest.yml). */
+export const SLACK_COMMANDS = ["/goodnight", "/wakeup", "/nightshift"] as const;
+
+/** A narrator reply as a `respond` message: in the channel or ephemeral, with the early-edition button. */
+export function slackReply(reply: Reply): SlackResponse {
+  const blocks: SlackBlock[] = [section(reply.text)];
+  if (reply.earlyEdition) {
+    blocks.push({ type: "actions", elements: [{ type: "button", action_id: EARLY_EDITION_ACTION, text: plain("🗞️ Print the early edition"), value: "early" }] });
+  }
+  return { response_type: reply.ephemeral ? "ephemeral" : "in_channel", text: clamp(reply.text, SLACK_LIMITS.text), blocks };
+}
+
+/** A link to the first message of a paper posted to the configured channel. */
+const paperLink = (channelId: string | undefined) => (posted: Posted) => {
+  const ts = posted.slack?.[0];
+  return ts && channelId ? `https://slack.com/archives/${channelId}/p${ts.replace(".", "")}` : undefined;
+};
+
+async function respondWith(respond: (message: SlackResponse) => Promise<unknown>, answer: Answer): Promise<void> {
+  await respond(slackReply(answer.reply));
+  if (answer.follow) await respond(slackReply(await answer.follow()));
+}
+
+/** /goodnight [hours], /wakeup and /nightshift, and the early-edition button. */
+export function registerSlackCommands(app: SlackApp, bot: BotOptions & { narrator: Narrator }): void {
+  const asker = (userId: string, name?: string): Asker => {
+    const refusal = operatorRefusal(bot.env ?? {}, "slack", userId);
+    return { by: name ?? userId, link: paperLink(bot.channelId), ...(refusal ? { refusal } : {}) };
+  };
+  app.command?.("/goodnight", async ({ ack, command, respond }) => {
+    await ack();
+    await respond(slackReply(bot.narrator.goodnight(command.text, asker(command.user_id, command.user_name))));
+  });
+  app.command?.("/wakeup", async ({ ack, command, respond }) => {
+    await ack();
+    await respondWith(respond, bot.narrator.wakeup(asker(command.user_id, command.user_name)));
+  });
+  app.command?.("/nightshift", async ({ ack, respond }) => {
+    await ack();
+    await respond(slackReply(bot.narrator.nightshift()));
+  });
+  app.action(EARLY_EDITION_ACTION, async ({ ack, body, client, respond }) => {
+    await ack();
+    const answer = bot.narrator.earlyEdition(asker(body.user.id, nameOf(body.user)));
+    const channel = body.channel?.id;
+    const send =
+      respond ??
+      (async (message: SlackResponse) => (channel ? client.chat.postEphemeral({ channel, user: body.user.id, text: message.text }) : undefined));
+    await respondWith(send, answer);
+  });
 }
 
 const nameOf = (user: SlackUser) => user.username ?? user.name ?? user.id;
@@ -309,13 +383,19 @@ function rejectView(night: string, caseId: string, channel: string): object {
  * Registers the button handlers (Socket Mode): Approve and Evidence call the reviewer; Reject checks
  * the run guard, then opens a modal for the reason. Every answer is ephemeral, to the presser only.
  */
-export function registerSlackHandlers(app: SlackApp, reviewer: Reviewer): void {
+export function registerSlackHandlers(app: SlackApp, reviewer: Reviewer, bot: BotOptions = {}): void {
+  const refusal = (userId: string) => operatorRefusal(bot.env ?? {}, "slack", userId);
   for (const action of ["approve", "evidence"] as const) {
     app.action(ACTION_IDS[action], async ({ ack, body, action: pressed, client }) => {
       await ack();
       const target = caseOf(pressed.value);
       const channel = body.channel?.id;
       if (!target || !channel) return;
+      const refused = action === "approve" ? refusal(body.user.id) : undefined;
+      if (refused) {
+        await client.chat.postEphemeral({ channel, user: body.user.id, text: `⛔ ${refused}` });
+        return;
+      }
       const outcome = await reviewer.review(action, target.night, target.caseId, { by: nameOf(body.user) });
       await client.chat.postEphemeral({ channel, user: body.user.id, text: text(outcome) });
     });
@@ -325,9 +405,9 @@ export function registerSlackHandlers(app: SlackApp, reviewer: Reviewer): void {
     const target = caseOf(pressed.value);
     const channel = body.channel?.id;
     if (!target || !channel || !body.trigger_id) return;
-    const refusal = await reviewer.refusal(target.night);
-    if (refusal) {
-      await client.chat.postEphemeral({ channel, user: body.user.id, text: `⛔ ${refusal}` });
+    const blocked = refusal(body.user.id) ?? (await reviewer.refusal(target.night));
+    if (blocked) {
+      await client.chat.postEphemeral({ channel, user: body.user.id, text: `⛔ ${blocked}` });
       return;
     }
     await client.views.open({ trigger_id: body.trigger_id, view: rejectView(target.night, target.caseId, channel) });
@@ -335,6 +415,11 @@ export function registerSlackHandlers(app: SlackApp, reviewer: Reviewer): void {
   app.view(REJECT_VIEW_ID, async ({ ack, body, view, client }) => {
     await ack();
     const meta = JSON.parse(view.private_metadata) as { night: string; caseId: string; channel: string };
+    const refused = refusal(body.user.id);
+    if (refused) {
+      await client.chat.postEphemeral({ channel: meta.channel, user: body.user.id, text: `⛔ ${refused}` });
+      return;
+    }
     const reason = view.state.values.reason?.value?.value ?? "";
     const outcome = await reviewer.review("reject", meta.night, meta.caseId, { by: nameOf(body.user), reason });
     await client.chat.postEphemeral({ channel: meta.channel, user: body.user.id, text: text(outcome) });
@@ -381,9 +466,12 @@ export async function startSlackBot(
   config: SlackConfig,
   reviewer: Reviewer,
   load: ModuleLoader = importModule,
+  bot: BotOptions = {},
 ): Promise<{ stop: () => Promise<void> }> {
   const app = await boltApp(config, load);
-  registerSlackHandlers(app, reviewer);
+  const options: BotOptions = { ...bot, channelId: config.channelId };
+  registerSlackHandlers(app, reviewer, options);
+  if (bot.narrator) registerSlackCommands(app, { ...options, narrator: bot.narrator });
   await app.start();
   return {
     stop: async () => {
