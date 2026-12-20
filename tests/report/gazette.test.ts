@@ -17,6 +17,16 @@ import { appendRecord } from "../../src/store/records.js";
 import { caseRecordPath } from "../../src/workflow/steps.js";
 import { mockModel } from "../agents/mock-model.js";
 import { NIGHT, nightLog, nightRecords } from "./fixtures.js";
+import { smokeFacts } from "./smoke-fixture.js";
+
+/**
+ * Numbers in rendered text that the facts do not contain, other than the lengths of collapsed
+ * orders ("Original order · 4 tests"), which are counted from the facts' evidence.
+ */
+const unknownRendered = (text: string, facts: ReturnType<typeof buildGazette>) => {
+  const orderLengths = new Set(facts.cases.flatMap((c) => c.evidence.map((row) => String(row.order.length))));
+  return unknownNumbers(text, facts).filter((n) => !orderLengths.has(n));
+};
 
 const night = (over: Partial<NightData> = {}): NightData => ({
   night: NIGHT,
@@ -75,7 +85,7 @@ describe("the benchmark score in the Gazette", () => {
     expect(facts.score).toEqual(score);
     const text = renderGazette(facts);
     expect(text).toContain("- Benchmark score: found 8 of 11 labelled victims; wrong culprit: 1; missed: 2; false positives: 0; out of scope: 13");
-    expect(unknownNumbers(text, facts)).toEqual([]);
+    expect(unknownRendered(text, facts)).toEqual([]);
   });
 
   it("has no score line before the night is scored", () => {
@@ -90,7 +100,7 @@ describe("renderGazette", () => {
     const facts = buildGazette(night());
     const text = renderGazette(facts);
     expect(numbersIn(text).length).toBeGreaterThan(10);
-    expect(unknownNumbers(text, facts)).toEqual([]);
+    expect(unknownRendered(text, facts)).toEqual([]);
     expect(text).toContain("$3.25");
     expect(text).toContain("412");
   });
@@ -113,7 +123,31 @@ describe("renderGazette", () => {
     const text = renderGazette(facts, { headline: "One leak caught red-handed", intro: "The crew worked all night.", signoff: "Coffee is on the Judge." });
     expect(text).toContain("One leak caught red-handed");
     expect(text).toContain("Coffee is on the Judge.");
-    expect(unknownNumbers(text, facts)).toEqual([]);
+    expect(text).not.toContain("By dawn");
+    expect(unknownRendered(text, facts)).toEqual([]);
+  });
+
+  it("leads with the offline headline and intro when there is no prose", () => {
+    const text = renderGazette(smokeFacts());
+    expect(text).toContain(
+      "**By dawn, 3 cases had a culprit.**\n\nThe night shift ran 813 experiments across 13 cases. One repair passed locally without a quality gate. Two were rejected. Three runs ended without a verdict.",
+    );
+  });
+
+  it("reads like a newspaper: friendly verdicts, short reasons, collapsed orders", () => {
+    const facts = smokeFacts();
+    const before = JSON.stringify(facts);
+    const text = renderGazette(facts);
+    expect(JSON.stringify(facts)).toBe(before);
+    expect(text).toContain("### mdutils: Verified locally · No gate (verified-locally:no-gate)");
+    expect(text).toContain("- **beam**: Collection stopped. Python couldn't find google.");
+    expect(text).toContain("- **pyro5**: Fresh orders, seed 9: testGetInterface failed.");
+    expect(text).toContain("- **breathe**: Full suite: 2 new failures (test_loading, test_reloading).");
+    expect(text).toContain("culprit→victim  Original order · 230 tests · 5/5 failed");
+    expect(text).not.toContain("conftest.py:26");
+    expect(text).not.toContain("test_case_17");
+    for (const line of text.split("\n")) expect(line.length).toBeLessThanOrEqual(200);
+    expect(text).toMatchSnapshot();
   });
 });
 

@@ -9,6 +9,7 @@ import { readRecords } from "../store/records.js";
 import { NightBudget } from "../workflow/budget.js";
 import { readRunsLog, type CaseRecord, type NightPaths } from "../workflow/night.js";
 import { caseRecordPath } from "../workflow/steps.js";
+import { offlineLead, oneLine, orderSummary, shortReason, shortTestName, verdictCopy, verdictHeading, type Lead } from "./copy.js";
 import type { NightScore, ScoreTotals } from "./score.js";
 
 /** Everything recorded about one night, as `loadNight` reads it from disk. */
@@ -211,40 +212,77 @@ export function totalsLines(counts: GazetteCounts, score?: ScoreTotals): string[
   ];
 }
 
-/** The lines describing one case (Markdown), shared by the Gazette and the bots. */
+/** Accomplices shown by name before the rest are counted. */
+const MAX_ACCOMPLICES = 3;
+
+/** Every test id a case names, so short names can be widened against all of them. */
+function caseTestIds(c: GazetteCase): string[] {
+  return [...(c.victim ? [c.victim] : []), ...c.culprits, ...c.accomplices, ...c.evidence.flatMap((row) => row.order)];
+}
+
+/** The case's one-line reasons: the first meaningful line of each, never a traceback. */
+export function caseReasons(c: GazetteCase): string[] {
+  const fallback = verdictCopy(c.verdict).label;
+  return c.reasons.map((reason) => shortReason(reason, fallback)).filter(Boolean);
+}
+
+/** The lines describing one case (Markdown), shared by the Gazette and the bots. Each is a single line. */
 export function caseLines(c: GazetteCase): string[] {
-  const lines: string[] = c.repo ? [`Repo: ${c.repo} @ ${c.commit}`] : [];
+  const lines: string[] = c.repo ? [`Repo: ${c.repo}${c.commit ? ` @ ${c.commit}` : ""}`] : [];
   if (c.victim) lines.push(`Victim: ${code(c.victim)}`);
   if (c.culprits.length) lines.push(`Culprit: ${c.culprits.map(code).join(", ")}`);
-  if (c.accomplices.length) lines.push(`Accomplices: ${c.accomplices.map(code).join(", ")}`);
-  if (c.leak) lines.push(`Leak: ${c.leak}${c.leakExplanation ? `: ${c.leakExplanation}` : ""}`);
+  if (c.accomplices.length) {
+    const names = shortTestName(c.accomplices, caseTestIds(c));
+    const more = names.length - MAX_ACCOMPLICES;
+    lines.push(`Accomplices: ${names.slice(0, MAX_ACCOMPLICES).map(code).join(", ")}${more > 0 ? ` and ${more} more` : ""}`);
+  }
+  if (c.leak) lines.push(oneLine(`Leak: ${c.leak}${c.leakExplanation ? `: ${c.leakExplanation}` : ""}`));
   if (c.attempts) lines.push(`Repair attempts: ${c.attempts}`);
   if (c.checks) lines.push(`Verification: ${c.checks.passed}/${c.checks.total} checks passed`);
   if (c.pr) lines.push(`PR: #${c.pr.number} ${c.pr.url}`);
   if (c.gate) lines.push(`SonarQube gate: ${c.gate}`);
-  for (const reason of c.reasons) lines.push(`Reason: ${reason}`);
+  for (const reason of caseReasons(c)) lines.push(`Reason: ${reason}`);
   return lines;
 }
 
-/** The evidence rows as a plain table (alone / culprit→victim / reverse). */
-export function evidenceTable(rows: readonly EvidenceRow[]): string[] {
-  return rows.map((row) => `${row.label.padEnd(15)} ${row.result.padEnd(11)} ${row.order.map((t) => t.split("::").at(-1) ?? t).join(" → ")}`);
+/**
+ * The evidence rows as a plain table (alone / culprit→victim / reverse): short names for up to three
+ * tests, a one-line summary for longer orders (the full order stays in gazette.json).
+ */
+export function evidenceTable(rows: readonly EvidenceRow[], among: readonly string[] = rows.flatMap((row) => row.order)): string[] {
+  return rows.map((row) => `${row.label.padEnd(15)} ${orderSummary(row.order, row.result, among)}`);
+}
+
+/** The headline and intro: accepted prose when there is some, otherwise the offline lead. */
+export function leadOf(facts: GazetteFacts, prose?: GazetteProse): Lead {
+  return prose ? { headline: prose.headline, intro: prose.intro } : offlineLead(facts.counts, facts.cases.map((c) => c.verdict));
+}
+
+/** One line per attention item: the case and its short reason. */
+export function attentionLines(facts: GazetteFacts): { caseId: string; reason: string }[] {
+  const verdicts = new Map(facts.cases.map((c) => [c.caseId, c.verdict]));
+  return facts.needsAttention.map((item) => ({
+    caseId: item.caseId,
+    reason: shortReason(item.reason, verdictCopy(verdicts.get(item.caseId)).label),
+  }));
 }
 
 /** The Gazette as Markdown: the prose (if any) around the facts, which are printed unchanged. */
 export function renderGazette(facts: GazetteFacts, prose?: GazetteProse): string {
-  const out: string[] = [`# The Night Shift Gazette: ${facts.night}`, ""];
-  if (prose) out.push(`**${prose.headline}**`, "", prose.intro, "");
+  const lead = leadOf(facts, prose);
+  const out: string[] = [`# The Night Shift Gazette: ${facts.night}`, "", `**${oneLine(lead.headline)}**`, "", oneLine(lead.intro), ""];
   out.push("## Night totals", "", ...totalsLines(facts.counts, facts.score).map((line) => `- ${line}`), "");
   if (facts.needsAttention.length) {
     out.push("## Needs your attention", "");
-    for (const item of facts.needsAttention) out.push(`- **${item.caseId}**: ${item.reason}`);
+    for (const item of attentionLines(facts)) out.push(`- **${item.caseId}**: ${item.reason}`);
     out.push("");
   }
   out.push("## Cases", "");
   for (const c of facts.cases) {
-    out.push(`### ${c.caseId}: ${c.verdict}`, "", ...caseLines(c).map((line) => `- ${line}`));
-    if (c.evidence.length) out.push("", "```", ...evidenceTable(c.evidence), "```");
+    const lines = caseLines(c);
+    out.push(`### ${c.caseId}: ${verdictHeading(c.verdict)}`, "", verdictCopy(c.verdict).explanation);
+    if (lines.length) out.push("", ...lines.map((line) => `- ${line}`));
+    if (c.evidence.length) out.push("", "```", ...evidenceTable(c.evidence, caseTestIds(c)), "```");
     out.push("");
   }
   if (prose) out.push(prose.signoff, "");

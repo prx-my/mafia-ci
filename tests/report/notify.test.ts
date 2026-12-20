@@ -24,6 +24,7 @@ import {
 } from "../../src/notify/slack.js";
 import { buildGazette, unknownNumbers, type GazetteFacts } from "../../src/report/gazette.js";
 import { NIGHT, VICTIM, nightLog, nightRecords } from "./fixtures.js";
+import { smokeFacts } from "./smoke-fixture.js";
 
 const facts = (): GazetteFacts =>
   buildGazette({ night: NIGHT, log: nightLog(), cases: nightRecords(), experiments: 412, repeated: 0, spendUsd: 3.25 });
@@ -56,7 +57,7 @@ describe("Discord messages", () => {
   it("gives a repaired case an embed with the evidence and all three buttons", () => {
     const message = caseMessage(byId("mdutils"), NIGHT);
     const embed = message.embeds[0];
-    expect(embed?.title).toBe("Case mdutils: repaired");
+    expect(embed?.title).toBe("Case mdutils: Repair passed the gate (repaired)");
     const text = JSON.stringify(embed);
     expect(text).toContain("test_new_header");
     expect(text).toContain("5/5 failed");
@@ -86,6 +87,17 @@ describe("Discord messages", () => {
     expect(parseCustomId(`mafia:reject:${NIGHT}:my.case-1`)).toEqual({ action: "reject", night: NIGHT, caseId: "my.case-1" });
     expect(parseCustomId("mafia:merge:x:y")).toBeUndefined();
     expect(parseCustomId("other")).toBeUndefined();
+  });
+
+  it("never posts a traceback or a long order", () => {
+    const smoke = smokeFacts();
+    const posted = JSON.stringify([totalsMessage(smoke), ...smoke.cases.map((c) => caseMessage(c, smoke.night))]);
+    expect(posted).toContain("Collection stopped. Python couldn't find google.");
+    expect(posted).toContain("By dawn, 3 cases had a culprit.");
+    expect(posted).toContain("Original order · 230 tests · 5/5 failed");
+    expect(posted).not.toContain("conftest.py:26");
+    expect(posted).not.toContain("ModuleNotFoundError");
+    expect(posted).not.toContain("test_case_17");
   });
 
   it("posts the totals, then one message per case", async () => {
@@ -183,6 +195,16 @@ describe("Slack messages", () => {
     }
     expect(JSON.stringify(blocks)).toContain("Needs your attention");
     expect(unknownNumbers(JSON.stringify(blocks), facts())).toEqual([]);
+  });
+
+  it("never posts a traceback or a long order", () => {
+    const smoke = smokeFacts();
+    const posted = JSON.stringify([totalsBlocks(smoke), ...smoke.cases.map((c) => caseBlocks(c, smoke.night))]);
+    expect(posted).toContain("Collection stopped. Python couldn't find typing_extensions.");
+    expect(posted).toContain("Full suite: 2 new failures (test_loading, test_reloading).");
+    expect(posted).toContain("Original order · 230 tests · 5/5 failed");
+    expect(posted).not.toContain("conftest.py:10");
+    expect(posted).not.toContain("test_case_17");
   });
 
   it("posts the totals and every case to the channel", async () => {

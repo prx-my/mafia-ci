@@ -1,4 +1,14 @@
-import { caseLines, evidenceTable, totalsLines, type GazetteCase, type GazetteFacts, type GazetteProse } from "../report/gazette.js";
+import { verdictCopy, verdictHeading } from "../report/copy.js";
+import {
+  attentionLines,
+  caseLines,
+  evidenceTable,
+  leadOf,
+  totalsLines,
+  type GazetteCase,
+  type GazetteFacts,
+  type GazetteProse,
+} from "../report/gazette.js";
 import { importModule, type ModuleLoader } from "./discord.js";
 import type { ReviewAction, Reviewer, ReviewOutcome } from "./review.js";
 
@@ -55,22 +65,23 @@ export function caseBlocks(c: GazetteCase, night: string): SlackMessage {
     button("evidence", "🔁 Evidence"),
   ];
   const blocks: SlackBlock[] = [
-    { type: "header", text: plain(`Case ${c.caseId}: ${c.verdict}`) },
-    section(caseLines(c).join("\n")),
+    { type: "header", text: plain(`Case ${c.caseId}: ${verdictHeading(c.verdict)}`) },
+    section([verdictCopy(c.verdict).explanation, ...caseLines(c)].join("\n")),
   ];
   if (c.evidence.length) blocks.push(section(`\`\`\`\n${evidenceTable(c.evidence).join("\n")}\n\`\`\``));
   blocks.push({ type: "actions", block_id: `mafia_case_${c.caseId}`.slice(0, 255), elements });
-  return { text: `Case ${c.caseId}: ${c.verdict}`, blocks };
+  return { text: `Case ${c.caseId}: ${verdictHeading(c.verdict)}`, blocks };
 }
 
 /** The Gazette's header: prose (if any), totals and "Needs your attention". */
 export function totalsBlocks(facts: GazetteFacts, prose?: GazetteProse): SlackMessage {
   const title = `📰 The Night Shift Gazette: ${facts.night}`;
   const blocks: SlackBlock[] = [{ type: "header", text: plain(title) }];
-  if (prose) blocks.push(section(`*${prose.headline}*\n${prose.intro}`));
+  const lead = leadOf(facts, prose);
+  blocks.push(section(`*${lead.headline}*\n${lead.intro}`));
   blocks.push(section(totalsLines(facts.counts, facts.score).map((line) => `• ${line}`).join("\n")));
   if (facts.needsAttention.length) {
-    blocks.push(section(["*Needs your attention*", ...facts.needsAttention.map((item) => `• *${item.caseId}*: ${item.reason}`)].join("\n")));
+    blocks.push(section(["*Needs your attention*", ...attentionLines(facts).map((item) => `• *${item.caseId}*: ${item.reason}`)].join("\n")));
   }
   if (prose) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: clamp(prose.signoff, SECTION_MAX) }] });
   return { text: title, blocks };

@@ -1,6 +1,16 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
-import { caseLines, evidenceTable, totalsLines, type GazetteCase, type GazetteFacts, type GazetteProse } from "../report/gazette.js";
+import { verdictCopy, verdictHeading } from "../report/copy.js";
+import {
+  attentionLines,
+  caseLines,
+  evidenceTable,
+  leadOf,
+  totalsLines,
+  type GazetteCase,
+  type GazetteFacts,
+  type GazetteProse,
+} from "../report/gazette.js";
 import { REVIEW_ACTIONS, type ReviewAction, type Reviewer, type ReviewOutcome } from "./review.js";
 
 export interface DiscordConfig {
@@ -88,10 +98,10 @@ export function caseMessage(c: GazetteCase, night: string): DiscordMessage {
   }
   buttons.push(button(2, "🔁", "Evidence", customId("evidence", night, c.caseId)));
   const embed: DiscordEmbed = {
-    title: clamp(`Case ${c.caseId}: ${c.verdict}`, 256),
+    title: clamp(`Case ${c.caseId}: ${verdictHeading(c.verdict)}`, 256),
     color: colorOf(c.verdict),
     fields: fields.slice(0, 25),
-    ...(c.repo ? { description: clamp(`${c.repo} @ ${c.commit}`, 4096) } : {}),
+    description: clamp([verdictCopy(c.verdict).explanation, ...(c.repo ? [`${c.repo}${c.commit ? ` @ ${c.commit}` : ""}`] : [])].join("\n"), 4096),
     ...(c.pr ? { url: c.pr.url } : {}),
   };
   return { embeds: [embed], components: [{ type: 1, components: buttons }] };
@@ -99,12 +109,13 @@ export function caseMessage(c: GazetteCase, night: string): DiscordMessage {
 
 /** The Gazette's header: totals, then "Needs your attention" when anything was rejected or failed. */
 export function totalsMessage(facts: GazetteFacts, prose?: GazetteProse): DiscordMessage {
-  const description = [...(prose ? [`**${prose.headline}**`, prose.intro, ""] : []), ...totalsLines(facts.counts, facts.score)].join("\n");
+  const lead = leadOf(facts, prose);
+  const description = [`**${lead.headline}**`, lead.intro, "", ...totalsLines(facts.counts, facts.score)].join("\n");
   const fields: DiscordEmbed["fields"] = [];
   if (facts.needsAttention.length) {
     fields.push({
       name: "Needs your attention",
-      value: clamp(facts.needsAttention.map((item) => `• ${item.caseId}: ${item.reason}`).join("\n"), FIELD_MAX),
+      value: clamp(attentionLines(facts).map((item) => `• ${item.caseId}: ${item.reason}`).join("\n"), FIELD_MAX),
     });
   }
   if (prose) fields.push({ name: "\u200b", value: clamp(prose.signoff, FIELD_MAX) });
