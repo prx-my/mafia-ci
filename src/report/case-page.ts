@@ -10,6 +10,7 @@ import type { CaseRecord } from "../workflow/night.js";
 import { EXPLAINER, checkLabel, joinWords, leakCopy, leakKind, rowSentence, shortReason, shortTestName, verdictCopy } from "./copy.js";
 import { escapeHtml as esc, isProven, nightDate, parseResult, proofOf, repoName, safeExternalUrl, slipWords, type Proof } from "./gazette-page.js";
 import type { GazetteCase, GazetteCounts } from "./gazette.js";
+import { NOTE_TACKS, wallNote, type Box } from "./wall-notes.js";
 
 export interface CasePageInput {
   case: GazetteCase;
@@ -26,58 +27,10 @@ export interface CasePageInput {
   sonarUrl?: string;
 }
 
-type Box = readonly [left: number, top: number, width: number, height: number];
 /** A hotspot as the stage script reads it: key, label, box (%), class, and an optional pin point inside the box (%). */
 export type Area = [key: string, label: string, x: number, y: number, w: number, h: number, cls?: string, px?: number, py?: number];
 
-/** Text bounds of the wall's four notes (handoff §6), in percent of the plate. */
-export const NOTE_BOUNDS = {
-  left: [10.6, 31, 12.2, 5],
-  right: [67.7, 25, 11.6, 5],
-  centre: [48.4, 49, 11.4, 8],
-  result: [70.1, 33.6, 8.7, 4],
-} as const satisfies Record<string, Box>;
-
-/** The painted thumbtack of each wall note (x%, y%), where its pin sits, clear of the note's text. */
-export const NOTE_TACKS = { left: [15.8, 28.9], right: [72.5, 22.6], centre: [53.7, 46.8] } as const;
-
-/** Plate height per unit of width; a note's height in cqw is its percent height times this. */
-const RATIO = 941 / 1672;
-/** Mono glyph width (em, bold, with a margin) and note line height. */
-const GLYPH = 0.62;
-const LINE = 1.05;
-/** The design's note size, and the smallest worth printing (≈ 5.8px on a 720px plate). */
-const NOTE_MAX = 1.42;
-const NOTE_MIN = 0.8;
-
-/**
- * The note's font size in cqw: the largest (≤ 1.42) at which `label` (plus `extra` characters, e.g.
- * a ✓) fits its text bounds on one line, or on two lines broken after an underscore; undefined when
- * even that needs less than the minimum (the clue's sheet still names it).
- */
-export function fitNote(label: string, box: Box, extra = 0): number | undefined {
-  if (!label) return undefined;
-  const [, , width, height] = box;
-  const room = height * RATIO;
-  const one = Math.min(NOTE_MAX, width / ((label.length + extra) * GLYPH), room / LINE);
-  let widest = Infinity;
-  for (let i = 0; i < label.length - 1; i++) if (label[i] === "_") widest = Math.min(widest, Math.max(i + 1, label.length - i - 1 + extra));
-  const two = Number.isFinite(widest) ? Math.min(NOTE_MAX, width / (widest * GLYPH), room / (2 * LINE)) : 0;
-  const size = Math.floor(Math.max(one, two) * 100) / 100;
-  return size >= NOTE_MIN ? size : undefined;
-}
-
-const pos = ([l, t, w, h]: Box) => `left:${l}%;top:${t}%;width:${w}%;height:${h}%`;
-const wrapAtUnderscores = (text: string) => text.split("_").map(esc).join("_<wbr>");
-
-/** A wall note: the label sized to fit its bounds, with an optional ✓ or ×; omitted when it can't fit. */
-function note(key: keyof typeof NOTE_BOUNDS, label: string, mark?: "check" | "x"): string {
-  const box = NOTE_BOUNDS[key];
-  const size = fitNote(label, box, mark ? 2 : 0);
-  if (size === undefined) return "";
-  const glyph = mark === "check" ? `<i aria-hidden="true">✓</i>` : mark === "x" ? `<i class="x" aria-hidden="true">×</i>` : "";
-  return `<b class="note n-${key}" style="${pos(box)};font-size:${size}cqw"><span>${wrapAtUnderscores(label)}</span>${glyph}</b>`;
-}
+export { NOTE_BOUNDS, NOTE_TACKS, fitNote } from "./wall-notes.js";
 
 /** A pin point inside `box` for an absolute plate point, in percent of the box. */
 const tackIn = ([x, y, w, h]: Box, [tx, ty]: readonly [number, number]): [number, number] => [
@@ -346,23 +299,10 @@ const FOLDER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h8l2 2h
 const THREAD =
   '<svg class="web" hidden viewBox="0 0 1672 941" fill="none" aria-hidden="true"><path pathLength="1" d="M389 323L798 499L1012 505L1142 442L1194 294" stroke="#befb39" stroke-width="3"/></svg>';
 
-/** The wall's notes: the culprit ✓, the victim ×, the short failure on the slip, the order or the leak in the centre. */
+/** The wall's notes: only the test names, the test that breaks it ✓ and the failing test ×. An unproven case names none. */
 function wallType(f: Facts): string {
-  if (!f.hasWall) return "";
-  let notes: string[];
-  if (f.proven) {
-    const reduced = f.proof?.reduced;
-    const kind = leakKind(f.c.leak);
-    const centre = (kind && fitNote(kind, NOTE_BOUNDS.centre) ? kind : "") || (reduced ? `${reduced.order.length} tests` : "");
-    notes = [
-      f.culprits.length === 1 ? note("left", f.culprits[0] as string, "check") : note("left", `${f.culprits.length} culprits`, "check"),
-      note("right", f.victim, "x"),
-      note("result", reduced ? slipWords(resultOf(reduced)) : ""),
-      note("centre", centre),
-    ];
-  } else {
-    notes = [note("left", "What we ran"), note("right", "Tests"), note("centre", "Not proven")];
-  }
+  if (!f.hasWall || !f.proven) return "";
+  const notes = [wallNote("left", f.culprits.join(" + "), "check", esc), wallNote("right", f.victim, "x", esc)];
   return `<div class="type wall" data-view="wall" hidden>${notes.join("")}</div>`;
 }
 

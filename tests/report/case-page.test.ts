@@ -91,9 +91,10 @@ describe("the ported case stage", () => {
     const stage = stageOf(html);
     expect(stage).toContain("<span>test_<wbr>create_<wbr>file</span><i aria-hidden=\"true\">✓</i></b>");
     expect(stage).toContain('<span>test_<wbr>create_<wbr>md_<wbr>file</span><i class="x" aria-hidden="true">×</i></b>');
-    expect(stage).toContain("<span>Failed 1 of 1</span></b>");
+    // Only the test names on the wall: no result slip, no order count.
+    expect(stage).not.toContain("<span>Failed 1 of 1</span></b>");
+    expect(stage).not.toContain("<span>2 tests</span></b>");
     expect(stage).toContain('<p class="explain" data-view="office">Some tests only fail when another test runs before them');
-    expect(stage).toContain("<span>2 tests</span></b>");
     expect(stage).toContain('<svg class="web" hidden');
     expect(stage).toContain('<div class="bk-parties"><span>Culprit</span><span>test_create_file</span><span>Victim</span><span>test_create_md_file</span></div>');
     expect(stage).toContain('<b class="circled">Failed 1 of 1</b>');
@@ -135,7 +136,8 @@ describe("the ported case stage", () => {
     expect(stage).not.toMatch(/culprit/i);
     expect(stage).not.toContain('class="web"');
     expect(stage).not.toContain("✓");
-    expect(stage).toContain("<span>Not proven</span></b>");
+    // No test is proven, so the wall's notes stay blank (no caption notes).
+    expect(stage).not.toContain('class="type wall"');
     expect(data.steps.map((s) => s.label)).toEqual([
       "Round 1 · On its own",
       "Round 1 · What we ran",

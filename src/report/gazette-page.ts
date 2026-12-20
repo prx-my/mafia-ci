@@ -8,8 +8,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EvidenceRow } from "../detective/investigate.js";
 import { EXPLAINER, leakCopy, offlineLead, rowSentence, shortReason, shortTestName, verdictCopy } from "./copy.js";
-import { checkProse, needsHuman, type GazetteCase, type GazetteCounts, type GazetteFacts, type GazetteProse } from "./gazette.js";
+import { checkProse, type GazetteCase, type GazetteCounts, type GazetteFacts, type GazetteProse } from "./gazette.js";
 import type { ScoreTotals } from "./score.js";
+import { wallNote } from "./wall-notes.js";
 
 /**
  * What a night folder's `assets/` ships: the plates, the status-bar logo, and the case pages' shared
@@ -352,6 +353,24 @@ function headlineHtml(headline: string): string {
   return esc(headline);
 }
 
+/** Words that keep their capital after a "Label:" lead-in. */
+const KEEP_CAPITAL = new Set(["I", "Mafia", "Tirion", "Python", "Docker", "Discord", "Slack", "Node"]);
+
+/**
+ * A sentence continued after a "Label:" lead-in: its first word lowercased when it is an ordinary
+ * capitalised word ("The fix made …" → "the fix made …"); names, acronyms and code stay as they are.
+ */
+export function continueSentence(sentence: string): string {
+  const word = /^[A-Z][a-z'’]*(?=$|[\s,.:;!?])/.exec(sentence)?.[0];
+  return word && !KEEP_CAPITAL.has(word) ? `${sentence.charAt(0).toLowerCase()}${sentence.slice(1)}` : sentence;
+}
+
+/** "Label: the reason." in the label's colour, or just "Label." without a reason. */
+function labelled(label: string, reason: string, cls: string): string {
+  const lead = `<strong${cls ? ` class="${cls}"` : ""}>${esc(label)}${reason ? ":" : "."}</strong>`;
+  return reason ? `${lead} ${esc(continueSentence(reason))}` : lead;
+}
+
 /** The featured case: the first complete proof (repaired, then local, then other), else the first attention item, else the first case. */
 function featuredOf(entries: readonly Entry[], attention: readonly { entry?: Entry }[]): Entry | undefined {
   const rank = (c: GazetteCase) => (c.verdict === "repaired" ? 0 : c.verdict === "verified-locally:no-gate" ? 1 : 2);
@@ -372,8 +391,11 @@ function leadArticle(entry: Entry): string {
   const ids = [...(c.victim ? [c.victim] : []), ...c.culprits, ...c.evidence.flatMap((r) => r.order)];
   const short = (tests: readonly string[]) => shortTestName(tests, ids);
   const out: string[] = [`<article id="lead" aria-labelledby="lead-title">`];
-  out.push(`<div class="label">Lead case &nbsp;/&nbsp; ${esc(entry.name)}${c.commit ? ` <span>${esc(c.commit.slice(0, 7))}</span>` : ""}</div>`);
-  out.push(`<h2 id="lead-title">${proof ? "One test breaks another." : esc(copy.label)}</h2>`);
+  out.push(`<h2 id="lead-title">${esc(`${entry.name}: ${proof ? "one test breaks another." : `${continueSentence(copy.label)}.`}`)}</h2>`);
+  const repo = safeExternalUrl(c.repo);
+  const repoText = repo ? external(repo, repoName(c.repo) ?? "Repository") : c.repo ? esc(c.repo) : "";
+  const sha = c.commit ? code(c.commit.slice(0, 7)) : "";
+  if (repoText || sha) out.push(`<p class="repo">${repoText && sha ? `${repoText} at commit ${sha}` : repoText || `Commit ${sha}`}</p>`);
   const status = [`<strong class="${tone(c.verdict)}">${esc(copy.label)}</strong>`];
   if (isProven(c) && c.verdict !== "proven") status.push("Cause proven");
   out.push(`<p class="status">${status.join(" · ")}</p>`);
@@ -397,23 +419,19 @@ function leadArticle(entry: Entry): string {
   if (leak) out.push(`<p class="muted">${esc(leak)}</p>`);
   const links = [`<a class="primary" href="${esc(entry.href)}">Open ${esc(entry.name)} →</a>`];
   if (proof) links.push(`<a href="#wall">Evidence wall ↓</a>`);
-  const repo = safeExternalUrl(c.repo);
-  if (repo) links.push(external(repo, repoName(c.repo) ?? "Repository"));
   const pr = c.pr && safeExternalUrl(c.pr.url);
   if (pr && c.pr) links.push(external(pr, `Pull request #${c.pr.number}`));
   out.push(`<div class="links">${links.join("")}</div>`, "</article>");
   return out.join("\n");
 }
 
-/** The evidence wall plate for a proven featured case; labels on the notes, the facts in the caption. */
+/** The evidence wall plate for a proven featured case; the test names on the notes, the facts in the caption. */
 function wall(entry: Entry): string {
   const proof = proofOf(entry.c);
   if (!proof) return "";
   const ids = [proof.victim, ...proof.culprits];
   const names = shortTestName(ids);
-  const left = proof.culprits.length === 1 ? "Culprit" : `${proof.culprits.length} culprits`;
   const all = [...ids, ...entry.c.evidence.flatMap((r) => r.order)];
-  const note = (style: string, label: string) => `<b style="${style}">${esc(label)}</b>`;
   const leak = leakCopy(entry.c.leak, entry.c.leakExplanation);
   return [
     `<details id="board">`,
@@ -421,10 +439,8 @@ function wall(entry: Entry): string {
     `<figure id="wall">`,
     `<div class="wall" aria-hidden="true">`,
     `<img loading="lazy" src="assets/wall.webp" width="1672" height="941" alt="">`,
-    note("inset:31% auto auto 10.6%;width:12.2%;height:5%", left),
-    note("inset:49% auto auto 48.4%;width:11.4%;height:8%", `${proof.reduced.order.length} tests`),
-    note("inset:25% auto auto 67.7%;width:11.6%;height:5%", "Victim"),
-    note("inset:33.6% auto auto 70.1%;width:8.7%;height:4%;font-size:.95cqw", slipWords(proof.reduced.result)),
+    wallNote("left", names.slice(1).join(" + "), "check", esc),
+    wallNote("right", names[0] as string, "x", esc),
     `</div>`,
     `<figcaption class="caption">The failing test is ${code(names[0] as string)}. The test that breaks it is ${joinNames(names.slice(1).map(code))}. ${esc(
       rowSentence(proof.reduced, all, proof.victim),
@@ -525,6 +541,7 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
 
   const featured = featuredOf(entries, attention);
   const title = `The Night Shift Gazette${date ? ` · ${date.long}` : ""} · Mafia CI`;
+  const casesWord = (n: number) => `${n} ${n === 1 ? "case" : "cases"}`;
 
   const html: string[] = [];
   html.push(`<!doctype html>
@@ -540,7 +557,7 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
 <header>
 <img class="cover" src="assets/title.webp" width="1672" height="941" alt="Mafia CI. A black cat with a lime check tag stands in the shadow of a detective in a fedora.">
 <div class="imprint"><div class="name">The Night Shift Gazette</div>${
-    date ? `<time datetime="${esc(date.iso)}">Morning edition · ${esc(date.short)}</time>` : `<span class="edition">Morning edition</span>`
+    date ? `<time datetime="${esc(date.iso)}">Morning edition, ${esc(date.long)}</time>` : `<span class="edition">Morning edition</span>`
   }</div>
 </header>
 <main>`);
@@ -552,8 +569,8 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
   if (counts.cases !== undefined && counts.cases > 0) leadLinks.push(`<a href="#cases">All ${counts.cases} cases ↓</a>`);
   else if (cases?.length) leadLinks.push(`<a href="#cases">All cases ↓</a>`);
   html.push(`<section class="hero" aria-labelledby="headline">
-<p class="explainer">${esc(EXPLAINER)}</p>
 <h1 class="headline" id="headline">${headlineHtml(lead.headline)}</h1>
+<p class="explainer">${esc(EXPLAINER)}</p>
 <p class="intro">${esc(lead.intro)}</p>
 ${leadLinks.length ? `<nav class="links" aria-label="In this edition">${leadLinks.join("")}</nav>` : ""}
 </section>`);
@@ -571,12 +588,12 @@ ${leadLinks.length ? `<nav class="links" aria-label="In this edition">${leadLink
 
   // Lead case and the morning desk
   const desk: string[] = [`<section class="queue" aria-labelledby="needs">`];
-  desk.push(`<h2 id="needs">${esc(needsHuman(attention.length))}</h2>`);
+  desk.push(`<h2 id="needs">${attention.length ? esc(`Needs a human: ${casesWord(attention.length)}`) : "Needs a human"}</h2>`);
   if (!attention.length) desk.push(`<p class="muted">No case needs a human this morning.</p>`);
   for (const item of attention) {
     const label = verdictCopy(item.entry?.c.verdict).label;
-    const reason = shortReason(item.reason || item.entry?.c.reasons[0], label);
-    const body = `<b>${esc(item.caseId || "Unnamed case")}</b><span><span class="label">${esc(label)}</span> ${esc(reason)}</span>`;
+    const reason = shortReason(item.reason || item.entry?.c.reasons[0]);
+    const body = `<b>${esc(item.caseId || "Unnamed case")}</b><span>${labelled(label, reason, "fail")}</span>`;
     desk.push(item.entry ? `<a href="${esc(item.entry.href)}">${body}</a>` : `<div class="item">${body}</div>`);
   }
   desk.push(`</section>`);
@@ -585,7 +602,7 @@ ${leadLinks.length ? `<nav class="links" aria-label="In this edition">${leadLink
 
   // Register
   html.push(`<section id="cases" aria-labelledby="register">`);
-  html.push(`<div class="label"><h2 id="register">Every case</h2>${cases ? `<span>${cases.length} ${cases.length === 1 ? "case" : "cases"}</span>` : ""}</div>`);
+  html.push(`<h2 id="register">${cases?.length ? esc(`Every case: ${casesWord(cases.length)}`) : "Every case"}</h2>`);
   if (!cases) html.push(`<p class="muted">The case list is missing from this report.</p>`);
   else if (!cases.length) html.push(`<p class="muted">No cases recorded.</p>`);
   else {
@@ -655,85 +672,87 @@ strong,b{font-weight:600}
 a{color:inherit;text-underline-offset:.2em}a:hover,summary:hover{color:var(--lime)}
 a:focus-visible,summary:focus-visible{outline:3px solid var(--lime);outline-offset:3px}
 .skip{position:absolute;top:-100px;padding:12px;background:var(--night)}.skip:focus{top:8px;z-index:3}
-.imprint,footer,.row,.label,.links{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.imprint,footer,.row,.links{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .cover{display:block;width:100%;height:auto;aspect-ratio:1672/941}
 .imprint{border-top:1px solid var(--rule);border-bottom:4px double var(--rule);padding:10px 0;gap:6px 16px}
-.micro,time,.edition,.label,.stats span,dt{color:var(--muted);font:500 13px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase}
+time,.edition{color:var(--text);font:400 16px/1.5 var(--sans)}
 h1,h2,h3,p,figure,dl,dd,ol{margin:0}
-.name,h1,h2{font-family:var(--display);font-weight:400;font-synthesis:none;line-height:1.04;letter-spacing:.012em;text-wrap:balance;color:var(--text)}
-.name{font-size:clamp(23px,3cqi,32px);text-transform:uppercase}
+.name,h1,h2{font-family:var(--display);font-weight:400;font-synthesis:none;line-height:1.04;text-wrap:balance;color:var(--text)}
+.name{font-size:clamp(23px,3cqi,32px)}
 h1{font-size:clamp(38px,7.5cqi,84px);margin:20px 0 12px}
 h2{font-size:clamp(30px,4.2cqi,46px)}
-h3{font:500 13px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:12px 0 8px}
+h3{font:600 18px/1.35 var(--sans);color:var(--text);margin:12px 0 8px}
 .hero{padding:0}
+.explainer{font-size:18px;line-height:1.5;max-width:73ch;margin-bottom:12px}
 .intro{font-size:clamp(16px,1.86cqi,20px);line-height:1.45;max-width:73ch}
-.explainer{color:var(--muted);font-size:15px;max-width:80ch;margin-top:16px}
 .columns{display:grid;gap:32px}
 .wall img{display:block;width:100%;height:auto;aspect-ratio:1672/941}
-.links{justify-content:flex-start;gap:24px;margin-top:16px;font-weight:600;font-size:14px}
+.links{justify-content:flex-start;gap:8px 24px;margin-top:16px;font-weight:600;font-size:16px}
 .links a{display:inline-flex;align-items:center;gap:6px;min-height:44px}
 .links .primary{background:var(--lime);color:var(--ink);text-decoration:none;padding:0 16px}
 .primary:hover{background:var(--text)}
-.ext{font:400 12px/1.2 var(--mono);color:var(--muted)}
+.ext{font-weight:400;color:var(--muted)}
 .stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:var(--paper);color:var(--ink);padding:14px 0;margin-top:20px}
 .stats div{text-align:center;border-left:1px solid var(--rule);padding:0 4px}
 .stats div:first-child{border:0}
 .stats b{display:block;font:600 clamp(24px,3cqi,34px)/1.12 var(--sans);font-variant-numeric:tabular-nums}
-.stats span{color:inherit;letter-spacing:0;display:block;font-size:12px;margin-top:4px}
+.stats span{display:block;font:400 16px/1.3 var(--sans);margin-top:4px}
 .notice{border:1px solid var(--fail);color:var(--fail);padding:12px;margin-top:16px}
 .columns{grid-template-columns:1.08fr 1fr;padding:32px 0}
 article{border-right:1px solid var(--rule);padding-right:32px}
-.columns h2{margin:12px 0}
-code,pre,.record,.queue b{font:500 15px/1.5 var(--mono);font-variant-ligatures:none}
+.columns h2{margin:0 0 12px}
+.repo{margin-bottom:12px}
+code,pre,.record,.queue b{font:500 16px/1.5 var(--mono);font-variant-ligatures:none}
 article p{margin-bottom:12px}
 .row,.queue a,.queue .item,summary,.entry{border-top:1px solid var(--rule);padding:12px 0}
-.row{font-size:15px;gap:4px 12px}
-.fail,.queue .label{color:var(--fail)}.ok{color:var(--lime)}
+.row{font-size:16px;gap:4px 12px}
+.fail{color:var(--fail)}.ok{color:var(--lime)}
 .queue a,.queue .item{display:grid;grid-template-columns:1fr auto;text-decoration:none;gap:2px 12px}
 .queue a:after{content:"→";grid-column:2;grid-row:1/3;align-self:center;font-size:22px}
-.queue .label{display:inline;font-size:11px}
 .queue a:hover b,.entry:hover .record{text-decoration:underline}
-.queue span,.muted,footer{color:var(--muted);font-size:14px}
+.queue span,.muted,footer{color:var(--muted);font-size:16px}
 details{border-bottom:1px solid var(--rule)}
 summary{font-weight:600;cursor:pointer;color:var(--muted);min-height:48px}
 details[open] summary{margin-bottom:8px}
 .wall{position:relative;container-type:inline-size}
-.wall b{position:absolute;display:grid;place-items:center;white-space:nowrap;overflow:hidden;color:var(--ink);font:500 1.38cqw/1 var(--mono)}
+.wall .note{position:absolute;display:flex;align-items:center;justify-content:center;gap:.35em;text-align:center;overflow:hidden;color:#0b1838;font-family:var(--mono);font-weight:700;line-height:1.05}
+.wall .note i{font-style:normal;font-family:var(--sans);font-weight:800}.wall .note i.x{color:#7a1410}
 .caption{padding:16px 0}
 #cases{padding:32px 0 16px}
-#cases .label{margin-bottom:12px}
+#cases h2{margin-bottom:12px}
 
 .register{list-style:none;padding:0}
-.entry{display:grid;grid-template-columns:32px 1fr 1.12fr 1.54fr 24px;gap:12px;text-decoration:none;align-items:center;font-size:15px;min-height:54px}
-.entry small{font:13px var(--mono);color:var(--muted)}
-.record small{display:block;font-weight:400}
+.entry{display:grid;grid-template-columns:32px 1fr 1.12fr 1.54fr 24px;gap:12px;text-decoration:none;align-items:center;font-size:16px;min-height:54px}
+.entry small{font:500 15px var(--mono);color:var(--muted)}
+.record small{display:block;font-weight:400;font-size:15px}
 .entry:after{content:"→";font-size:20px;text-align:right}
 .entry:hover,.queue a:hover{background:var(--panel)}
-.entry .note{color:var(--muted);font-size:14px}
+.entry .note{color:var(--muted);font-size:15px}
 .ledger{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px 24px;padding-bottom:16px}
-.ledger div{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--rule);padding-top:4px}
-dd{font:500 14px/1.5 var(--mono)}
+.ledger div{display:flex;flex-direction:column-reverse;justify-content:flex-end;gap:2px;border-top:1px solid var(--rule);padding-top:8px}
+dt{color:var(--muted);font:400 16px/1.4 var(--sans)}
+dd{font:600 clamp(22px,2.4cqi,28px)/1.2 var(--sans);font-variant-numeric:tabular-nums}
 details:target{background:var(--panel);outline:2px solid var(--muted);outline-offset:4px}
-details p,pre{margin-bottom:16px}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);font-size:13px;line-height:1.55}
+details p,pre{margin-bottom:16px}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);font-size:15px;line-height:1.55}
 .reports{padding-top:32px}.reports h2{margin-bottom:16px}
 footer{padding:24px 0 36px}
 footer a{padding:12px 0}
 @media(max-width:1065px){
 .wall{display:grid;grid-template-columns:1fr 1fr;gap:1px}
 .wall img{grid-column:1/-1}
-.wall b{position:static;width:auto!important;height:auto!important;font:500 14px/1.4 var(--mono);background:var(--paper);padding:8px}
+.wall .note{position:static;width:auto!important;height:auto!important;font:700 15px/1.4 var(--mono)!important;background:var(--paper);padding:8px}
 }
 @media(max-width:920px){
 .columns{gap:20px}article{padding-right:20px}
-.stats span{font-size:11px}.entry{grid-template-columns:24px 1fr 1.2fr 20px;gap:4px 12px}.entry .note{grid-column:2/4}.entry:after{grid-area:1/4/3/5}
+.entry{grid-template-columns:24px 1fr 1.2fr 20px;gap:4px 12px}.entry .note{grid-column:2/4}.entry:after{grid-area:1/4/3/5}
 }
 @media(max-width:740px){
-.columns{grid-template-columns:1fr}.imprint{padding:8px 0}time{font-size:12px}
+.columns{grid-template-columns:1fr}.imprint{padding:8px 0}
 .stats{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:14px}.stats div:nth-child(4){border:0}
 article{border:0;padding:0}.columns{padding:24px 0}
 .entry{grid-template-columns:24px 1fr 16px;gap:4px 8px}.entry .note,.entry strong{grid-column:2}.entry:after{grid-area:1/3/4/4}
 .links{gap:16px}.links .primary{padding:0 12px}footer{display:block}footer a{display:inline-block}
 }
-@media(max-width:440px){.stats span{font-size:10px}.links{font-size:13px}.links .primary{padding:0 8px}}
+@media(max-width:440px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stats div:nth-child(odd){border:0}.links .primary{padding:0 8px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 `;

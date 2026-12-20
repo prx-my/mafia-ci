@@ -34,9 +34,9 @@ describe("renderGazettePage", () => {
   it("is a complete static document with the night's title and the offline lead", () => {
     expect(html.startsWith("<!doctype html>")).toBe(true);
     expect(html).toContain("<title>The Night Shift Gazette · 20 December 2026 · Mafia CI</title>");
-    expect(html).toContain('<time datetime="2026-12-20">Morning edition · 20 Dec 2026</time>');
-    expect(html).toContain('<h1 class="headline" id="headline">By dawn, 3 failing tests had a proven cause.</h1>');
-    expect(html).toContain('<p class="explainer">Some tests only fail when another test runs before them');
+    expect(html).toContain('<time datetime="2026-12-20">Morning edition, 20 December 2026</time>');
+    // The explanation is a normal paragraph directly under the headline.
+    expect(html).toContain('<h1 class="headline" id="headline">By dawn, 3 failing tests had a proven cause.</h1>\n<p class="explainer">Some tests only fail when another test runs before them');
     expect(html).toContain(
       '<p class="intro">Mafia CI ran tests 813 times across 13 projects. 1 fix was checked on this machine and awaits SonarQube review. 2 fixes were rejected. 3 runs stopped before reaching a result.</p>',
     );
@@ -66,7 +66,10 @@ describe("renderGazettePage", () => {
 
   it("puts 5 attention items on the desk, repair rejections first", () => {
     expect(attentionIds(html)).toEqual(["pyro5", "breathe", "beam", "proxy.py-fec682b", "typeguard-0322f44"]);
-    expect(html).toContain('<h2 id="needs">Needs a human · 5 cases</h2>');
+    expect(html).toContain('<h2 id="needs">Needs a human: 5 cases</h2>');
+    expect(html).toContain('<b>pyro5</b><span><strong class="fail">Fix rejected:</strong> the fix made testGetInterface fail');
+    expect(html).toContain('<h2 id="register">Every case: 13 cases</h2>');
+    expect(html).not.toContain('class="label"');
     expect(html).toContain("The tests couldn&#39;t start: the Python package &quot;google&quot; isn&#39;t installed.");
   });
 
@@ -83,8 +86,10 @@ describe("renderGazettePage", () => {
 
   it("features the first complete proof with its recorded rows and the evidence wall", () => {
     const lead = html.slice(html.indexOf('<article id="lead"'), html.indexOf("</article>"));
-    expect(lead).toContain("Lead case &nbsp;/&nbsp; mdutils <span>2ef859e</span>");
-    expect(lead).toContain("One test breaks another.");
+    expect(lead).toContain('<h2 id="lead-title">mdutils: one test breaks another.</h2>');
+    expect(lead).toContain(
+      '<p class="repo"><a href="https://github.com/didix21/mdutils" rel="external noopener noreferrer">didix21/mdutils <span class="ext">↗ opens online</span></a> at commit <code>2ef859e</code></p>',
+    );
     expect(lead).toContain("<p><code>test_create_md_file</code> fails only when <code>test_create_file</code> runs before <code>test_create_md_file</code>. Here is what we ran:</p>");
     expect(lead).toContain("test_create_md_file passed 5 out of 5 times on its own.");
     expect(lead).toContain("test_create_md_file failed 5 out of 5 times in the original run of 98 tests.");
@@ -95,6 +100,11 @@ describe("renderGazettePage", () => {
     expect(html).toContain("The failing test is <code>test_create_md_file</code>. The test that breaks it is <code>test_create_file</code>.");
     expect(lead).toContain('href="https://github.com/didix21/mdutils" rel="external noopener noreferrer">didix21/mdutils <span class="ext">↗ opens online</span>');
     expect(html).toContain('src="assets/wall.webp"');
+    // The wall's notes carry only the test names with their marks, no Culprit / Victim captions.
+    const board = html.slice(html.indexOf('<details id="board">'), html.indexOf("<figcaption"));
+    expect(board).toContain('<span>test_<wbr>create_<wbr>file</span><i aria-hidden="true">✓</i></b>');
+    expect(board).toContain('<span>test_<wbr>create_<wbr>md_<wbr>file</span><i class="x" aria-hidden="true">×</i></b>');
+    expect(board).not.toMatch(/Culprit|Victim|2 tests|Failed 1 of 1/);
     expect(html).not.toContain("test_case_17");
   });
 
