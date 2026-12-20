@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { nightIsOpen } from "../notify/review.js";
+import { byCodeUnits } from "../strings.js";
 import type { CaseRecord, NightPaths } from "../workflow/night.js";
 import { loadNight, scoreLine, scorePaths } from "./gazette.js";
 
@@ -118,7 +119,7 @@ function parseGroundTruth(file: string, raw: unknown): GroundTruth {
 export function readGroundTruth(dir: string): GroundTruth[] {
   return readdirSync(dir)
     .filter((name) => name.endsWith(".json"))
-    .sort()
+    .sort(byCodeUnits)
     .map((name) => parseGroundTruth(name, JSON.parse(readFileSync(join(dir, name), "utf8"))));
 }
 

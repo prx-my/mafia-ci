@@ -380,6 +380,6 @@ export function latestNight(runsDir: string): string | undefined {
   return readdirSync(runsDir)
     .map((name) => /^(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(name)?.[1])
     .filter((night): night is string => Boolean(night))
-    .sort()
+    .sort((a, b) => a.localeCompare(b))
     .at(-1);
 }

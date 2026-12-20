@@ -10,6 +10,7 @@ import { MAX_DISCOVERY_ORDERS, scout, type ScoutResult } from "../agents/scout-a
 import { investigate, type EvidenceRow, type Investigation, type Verdict } from "../detective/investigate.js";
 import type { GhRun, GitRun, PrTarget } from "../judge/github.js";
 import type { SonarDeps } from "../judge/sonar.js";
+import { byCodeUnits } from "../strings.js";
 import { judgeCase, shuffledOrder, type CaseJudgement, type JudgeCase } from "../judge/verify.js";
 import { installNote, workRoot, type Collection, type PreparedRepo } from "../sandbox/runner.js";
 import { testDepsNote } from "../sandbox/test-deps.js";
@@ -222,7 +223,7 @@ export function findSuspects(runs: readonly { order: string[]; outcomes: Record<
       else if (failedOutcome(outcome) && (failingOrders[test]?.length ?? 0) < i + 1) failingOrders[test] = order.slice(0, i + 1);
     });
   }
-  const suspects = Object.keys(failingOrders).filter((test) => passed.has(test)).sort();
+  const suspects = Object.keys(failingOrders).filter((test) => passed.has(test)).sort(byCodeUnits);
   return { suspects, failingOrders: Object.fromEntries(suspects.map((test) => [test, failingOrders[test] as string[]])) };
 }
 
