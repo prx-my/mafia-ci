@@ -5,17 +5,27 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Investigation } from "../../src/detective/investigate.js";
 import { shuffledOrder } from "../../src/judge/verify.js";
+import { ExperimentStore, experimentKey, type ExperimentResult, type Outcome } from "../../src/store/experiments.js";
+import { NightBudget } from "../../src/workflow/budget.js";
 import {
+  ALONE_CHECKS_MAX,
   DISCOVERY_SEEDS,
   STEP,
   STEP_IDS,
   STEP_TIMEOUT_MS,
   allowedPathsFor,
+  alwaysFailing,
   caseVerdict,
+  discoverStep,
   discoveryOrder,
   envHashOf,
   findSuspects,
   gitWorktrees,
+  investigateStep,
+  writeCaseRecord,
+  type CaseState,
+  type SandboxDeps,
+  type StepContext,
 } from "../../src/workflow/steps.js";
 import { LEAK, ODREPO_SUITE, OK, PARAM, VICTIM } from "./fake-sandbox.js";
 
@@ -78,6 +88,160 @@ describe("findSuspects", () => {
       { order: [VICTIM, OK, PARAM, LEAK], outcomes: { [LEAK]: passed, [VICTIM]: passed, [OK]: passed, [PARAM]: passed } },
     ];
     expect(findSuspects(runs).failingOrders[VICTIM]).toEqual([OK, PARAM, LEAK, VICTIM]);
+  });
+});
+
+describe("alwaysFailing", () => {
+  it("lists tests that failed in every order they ran in, in default suite order, with their longest failing order", () => {
+    const runs = [
+      { order: [PARAM, OK, VICTIM, LEAK], outcomes: { [PARAM]: "failed" as const, [OK]: "error" as const, [VICTIM]: "failed" as const, [LEAK]: "passed" as const } },
+      { order: [VICTIM, OK, PARAM, LEAK], outcomes: { [PARAM]: "error" as const, [OK]: "failed" as const, [VICTIM]: "passed" as const, [LEAK]: "skipped" as const } },
+    ];
+    expect(alwaysFailing(runs, ODREPO_SUITE)).toEqual([
+      { test: OK, failingOrder: [PARAM, OK] },
+      { test: PARAM, failingOrder: [VICTIM, OK, PARAM] },
+    ]);
+  });
+});
+
+/** A suite where STUCK fails whenever another test is in the run and passes alone; BROKEN always fails. */
+const STUCK = "test_e.py::test_stuck";
+const BROKEN = "test_f.py::test_broken";
+
+function stubborn(suite: string[]) {
+  const runs: string[][] = [];
+  const sandbox: SandboxDeps = {
+    async prepareRepo() {
+      throw new Error("not used");
+    },
+    async listTests() {
+      return { tests: suite };
+    },
+    async runOrder(_workdir, _image, order): Promise<ExperimentResult> {
+      runs.push(order);
+      const outcomes: Record<string, Outcome> = {};
+      order.forEach((test, i) => {
+        let failed: boolean;
+        if (test === BROKEN) failed = true;
+        else if (test === VICTIM) failed = order.slice(0, i).includes(LEAK);
+        else if (test.startsWith("test_e.py")) failed = order.length > 1;
+        else failed = false;
+        outcomes[test] = failed ? "failed" : "passed";
+      });
+      return { outcomes, durationMs: 1, logPath: `/fake/log-${runs.length}.txt` };
+    },
+  };
+  return { sandbox, runs };
+}
+
+describe("discoverStep: tests that fail in every order", () => {
+  const root = mkdtempSync(join(tmpdir(), "mafia-discover-"));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  let n = 0;
+
+  const setup = (suite: string[]) => {
+    const dir = join(root, String(++n));
+    const stateDir = join(dir, "state");
+    mkdirSync(stateDir, { recursive: true });
+    const fake = stubborn(suite);
+    const ctx = (sandbox: SandboxDeps = fake.sandbox) =>
+      ({
+        stateDir,
+        runsDir: join(dir, "runs"),
+        store: new ExperimentStore(join(stateDir, "experiments.jsonl")),
+        budget: new NightBudget(join(stateDir, "spend.jsonl"), "2026-12-20"),
+        sandbox,
+        model: { env: {} },
+      }) as unknown as StepContext;
+    const state: CaseState = {
+      input: { caseId: "stubborn", repo: "file:///fixtures/stubborn", commit: "abc123", python: "3.12", mode: "investigate", night: "2026-12-20" },
+      prepared: { workdir: "/fake/stubborn", image: "mafia-py:3.12", envHash: "env", suite },
+      decisions: [],
+    };
+    return { fake, ctx, state };
+  };
+  const longestFailingOrder = (suite: string[], test: string) => {
+    let longest: string[] = [];
+    for (const seed of DISCOVERY_SEEDS) {
+      const order = discoveryOrder(suite, seed);
+      const at = order.indexOf(test);
+      if (at + 1 > longest.length) longest = order.slice(0, at + 1);
+    }
+    return longest;
+  };
+
+  it("promotes a test that passes alone, with its longest failing order, and leaves out one that fails alone", async () => {
+    const suite = [...ODREPO_SUITE, STUCK, BROKEN];
+    const { fake, ctx, state } = setup(suite);
+
+    const next = await discoverStep(state, ctx());
+
+    expect(next.verdict).toBeUndefined();
+    expect(next.discovery?.suspects).toEqual([VICTIM, STUCK]);
+    expect(next.discovery?.failingOrders[STUCK]).toEqual(longestFailingOrder(suite, STUCK));
+    expect(next.discovery?.aloneChecks).toEqual({ alwaysFailing: 2, checked: 2, promoted: [STUCK], failedAlone: [BROKEN], unchecked: 0 });
+    expect(fake.runs.filter((order) => order.length === 1)).toEqual([[STUCK], [BROKEN]]);
+  });
+
+  it("checks at most ALONE_CHECKS_MAX tests alone, in default suite order, and counts the rest as unchecked", async () => {
+    const suite = Array.from({ length: ALONE_CHECKS_MAX + 5 }, (_, i) => `test_e.py::test_stuck_${String(i).padStart(2, "0")}`);
+    const { fake, ctx, state } = setup(suite);
+
+    const next = await discoverStep(state, ctx());
+
+    expect(ALONE_CHECKS_MAX).toBe(25);
+    expect(next.verdict).toBeUndefined();
+    expect(next.discovery?.aloneChecks).toEqual({
+      alwaysFailing: 30,
+      checked: 25,
+      promoted: suite.slice(0, 25),
+      failedAlone: [],
+      unchecked: 5,
+    });
+    expect(next.discovery?.suspects).toEqual(suite.slice(0, 25));
+    expect(fake.runs.filter((order) => order.length === 1)).toEqual(suite.slice(0, 25).map((test) => [test]));
+  });
+
+  it("ends with no victims when every always-failing test fails alone too", async () => {
+    const { ctx, state } = setup([OK, BROKEN]);
+
+    const next = await discoverStep(state, ctx());
+
+    expect(next.verdict).toBe("no victims");
+    expect(next.discovery?.aloneChecks).toEqual({ alwaysFailing: 1, checked: 1, promoted: [], failedAlone: [BROKEN], unchecked: 0 });
+  });
+
+  it("serves the alone runs from the record after a restart (none repeated)", async () => {
+    const suite = [...ODREPO_SUITE, STUCK, BROKEN];
+    const { ctx, state } = setup(suite);
+    const first = await discoverStep(state, ctx());
+
+    const again = stubborn(suite);
+    const restarted = ctx(again.sandbox);
+    const second = await discoverStep(state, restarted);
+
+    expect(again.runs).toHaveLength(0);
+    expect(restarted.store.counters().repeated).toBe(0);
+    expect(second.discovery).toEqual(first.discovery);
+  });
+
+  it("lets the Detective serve its first alibi replicate from discovery's alone run (same key)", async () => {
+    const suite = [...ODREPO_SUITE, STUCK, BROKEN];
+    const { fake, ctx, state } = setup(suite);
+    const c = ctx();
+    const discovered = await discoverStep(state, c);
+    const aloneKey = experimentKey({ repo: state.input.repo, commit: state.input.commit, patchHash: "none", order: [STUCK], envHash: "env", replicate: 0 });
+    expect(c.store.get(aloneKey)?.outcomes[STUCK]).toBe("passed");
+    const before = fake.runs.length;
+
+    const investigated = await investigateStep(discovered, c);
+
+    const stuck = investigated.investigations?.find((inv) => inv.victim === STUCK);
+    expect(stuck?.evidence[0]).toMatchObject({ label: "alone", order: [STUCK], result: "0/5 failed" });
+    // Replicates 1..4 ran; replicate 0 was served from discovery's record.
+    expect(fake.runs.slice(before).filter((order) => order.length === 1 && order[0] === STUCK)).toHaveLength(4);
+    expect(c.store.counters().repeated).toBe(0);
+    expect(writeCaseRecord(c, investigated).aloneChecks).toEqual(discovered.discovery?.aloneChecks);
   });
 });
 

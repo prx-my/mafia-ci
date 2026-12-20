@@ -143,6 +143,23 @@ function footnotes(c: GazetteCase, names: Map<string, string>, runData: boolean,
   return out.length ? `<section class="names" aria-label="Footnotes">\n${out.join("\n")}\n</section>` : "";
 }
 
+/**
+ * Discovery's alone runs as one plain sentence for the Detective's case ("The Detective ran three tests
+ * that failed in every order on their own; one passed alone, so it became a suspect."), or "".
+ */
+export function aloneSentence(a: GazetteCase["aloneChecks"]): string {
+  if (!a?.alwaysFailing) return "";
+  if (a.checked === 0) return `${capitalise(counted(a.alwaysFailing, "test"))} failed in every order; none was run on its own.`;
+  const ran = a.checked === a.alwaysFailing ? counted(a.checked, "test") : `${numberWord(a.checked)} of the ${counted(a.alwaysFailing, "test")}`;
+  const parts = [`The Detective ran ${ran} that failed in every order on ${a.checked === 1 ? "its" : "their"} own`];
+  const p = a.promoted.length;
+  const f = a.failedAlone.length;
+  if (p > 0) parts.push(`${numberWord(p)} passed alone, so ${p === 1 ? "it became a suspect" : "they became suspects"}`);
+  if (f > 0) parts.push(`${numberWord(f)} failed alone too, so ${f === 1 ? "it is" : "they are"} broken whatever the order`);
+  if (a.unchecked > 0) parts.push(`${numberWord(a.unchecked)} more ${a.unchecked === 1 ? "was" : "were"} over the limit and not run`);
+  return `${parts.join("; ")}.`;
+}
+
 /** The Detective's case: the results table and its conclusion. */
 function detective(c: GazetteCase, proof: Proof | undefined, names: Map<string, string>, shrink: readonly number[]): string {
   const repo = repoTitle(c);
@@ -167,6 +184,7 @@ function detective(c: GazetteCase, proof: Proof | undefined, names: Map<string, 
     `<p class="role">${esc(role + narrowed)}</p>`,
     rows.length ? `<table aria-label="${esc(`Order experiments on the ${repo} tests`)}"><tbody>${rows.join("\n")}</tbody></table>` : `<p>No test runs were recorded.</p>`,
     conclusion.length ? `<p>${esc(conclusion.join(" "))}</p>` : "",
+    aloneSentence(c.aloneChecks) ? `<p>${esc(aloneSentence(c.aloneChecks))}</p>` : "",
     `</section>`,
   ]
     .filter(Boolean)
@@ -352,7 +370,7 @@ export function renderCasePage(input: CasePageInput): string {
       `</div>`,
       `</header>`,
       `<div class="short">`,
-      `<section class="story">${reasons.length ? `<p>${esc(reasons.join(" "))}</p>` : `<p>${esc(copy.explanation)}</p>`}</section>`,
+      `<section class="story">${reasons.length ? `<p>${esc(reasons.join(" "))}</p>` : `<p>${esc(copy.explanation)}</p>`}${aloneSentence(c.aloneChecks) ? `<p>${esc(aloneSentence(c.aloneChecks))}</p>` : ""}</section>`,
       `<figure><div class="photo"><img src="../assets/file.webp" width="1672" height="941" style="height:auto" alt="An open case binder under a desk lamp."></div><figcaption><strong>The case file.</strong> ${esc(`${repo}, ${copy.label.toLowerCase()}.`)}</figcaption></figure>`,
       `</div>`,
     );

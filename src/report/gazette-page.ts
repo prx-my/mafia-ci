@@ -216,6 +216,25 @@ export function normaliseCase(raw: Partial<GazetteCase>): GazetteCase {
     reasons: list(raw.reasons).filter((r) => typeof r === "string"),
     ...(typeof raw.why === "string" && raw.why ? { why: raw.why } : {}),
     ...(Array.isArray(raw.log) ? { log: raw.log.filter((l) => typeof l?.at === "string" && typeof l.text === "string" && typeof l.kind === "string") } : {}),
+    ...aloneChecksOf(raw.aloneChecks),
+  };
+}
+
+/** A saved case's alone-run counts when they are well formed and name at least one test, else nothing. */
+function aloneChecksOf(raw: unknown): Pick<GazetteCase, "aloneChecks"> {
+  const a = raw as Partial<NonNullable<GazetteCase["aloneChecks"]>> | undefined;
+  const count = (n: unknown) => (typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : undefined);
+  const alwaysFailing = count(a?.alwaysFailing);
+  if (!a || !alwaysFailing) return {};
+  const names = (value: unknown) => list(Array.isArray(value) ? (value as unknown[]) : []).filter((t): t is string => typeof t === "string");
+  return {
+    aloneChecks: {
+      alwaysFailing,
+      checked: count(a.checked) ?? 0,
+      promoted: names(a.promoted),
+      failedAlone: names(a.failedAlone),
+      unchecked: count(a.unchecked) ?? 0,
+    },
   };
 }
 

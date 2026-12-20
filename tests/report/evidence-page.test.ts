@@ -11,7 +11,7 @@ import {
   writeEvidencePages,
   type ExperimentFact,
 } from "../../src/report/evidence-page.js";
-import { caseFromRecord } from "../../src/report/gazette.js";
+import { caseFromRecord, caseLines } from "../../src/report/gazette.js";
 import { appendRecord } from "../../src/store/records.js";
 import type { CaseRecord } from "../../src/workflow/night.js";
 import { CULPRIT, NIGHT, VICTIM, nightRecords } from "./fixtures.js";
@@ -82,6 +82,29 @@ describe("renderEvidencePage", () => {
     const html = renderEvidencePage({ record: nightRecords()[2] as CaseRecord, night: NIGHT, shrink: [] });
     expect(html).toContain("<strong>The fix is ready for local review.</strong>");
     expect(html).not.toContain("pull request #");
+  });
+});
+
+describe("discovery's alone runs", () => {
+  const aloneChecks = { alwaysFailing: 4, checked: 4, promoted: [VICTIM, "a", "b", "c"], failedAlone: [], unchecked: 0 };
+  const sentence = "4 tests failed in every order; 4 passed alone, so they were investigated.";
+
+  it("are said plainly on the evidence page and in the case's Gazette line", () => {
+    const record = { ...repaired(), aloneChecks };
+    const c = caseFromRecord(record);
+    expect(c.aloneChecks).toEqual(aloneChecks);
+    expect(renderEvidencePage({ record, night: NIGHT, shrink: [] })).toContain(
+      "<p>The Detective ran four tests that failed in every order on their own; four passed alone, so they became suspects.</p>",
+    );
+    expect(caseLines(c)).toContain(`Discovery: ${sentence}`);
+  });
+
+  it("are left out when no test failed in every order", () => {
+    const record = { ...repaired(), aloneChecks: { ...aloneChecks, alwaysFailing: 0, checked: 0, promoted: [] } };
+    const c = caseFromRecord(record);
+    expect(c.aloneChecks).toBeUndefined();
+    expect(caseLines(c).join("\n")).not.toContain("Discovery:");
+    expect(renderEvidencePage({ record, night: NIGHT, shrink: [] })).not.toContain("failed in every order");
   });
 });
 

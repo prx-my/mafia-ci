@@ -121,6 +121,18 @@ describe("page A2: the cookiecutter case", () => {
   });
 });
 
+describe("page A2: tests run alone", () => {
+  it("says in the Detective's case which tests failed in every order and what running them alone showed", () => {
+    const c = ccCase(join(ROOT, "alone"));
+    expect(page(c)).not.toContain("failed in every order");
+    const html = page({ ...c, aloneChecks: { alwaysFailing: 3, checked: 3, promoted: [c.victim as string], failedAlone: ["a", "b"], unchecked: 0 } });
+    const detective = html.slice(html.indexOf('<h3 id="detective">'), html.indexOf("</section>", html.indexOf('<h3 id="detective">')));
+    expect(detective).toContain(
+      "<p>The Detective ran three tests that failed in every order on their own; one passed alone, so it became a suspect; two failed alone too, so they are broken whatever the order.</p>",
+    );
+  });
+});
+
 describe("page A2+: other cases", () => {
   it("says the Doctor couldn't save a rejected fix, and why", () => {
     const html = page({ ...ccCase(join(ROOT, "rejected")), verdict: "repair-rejected:fresh-orders", reasons: ["fresh-orders: seed 9: tests/x.py::t failed"] });

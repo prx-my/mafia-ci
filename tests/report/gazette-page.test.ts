@@ -8,6 +8,7 @@ import {
   copyNightFonts,
   defaultAssetsDir,
   fontFaces,
+  normaliseCase,
   renderGazettePage,
   safeExternalUrl,
   type LooseFacts,
@@ -60,6 +61,29 @@ describe("page A1: the cookiecutter night", () => {
       );
       expect(html).toContain('Read the edition in <a href="gazette.md">Markdown</a> or <a href="gazette.json">JSON</a>.');
       expect(html).not.toContain('class="score"');
+    }
+  });
+
+  it("keeps a case's alone runs from the saved JSON for its page, without changing the front page", () => {
+    expect(offline).not.toContain("failed in every order");
+    const aloneChecks = { alwaysFailing: 4, checked: 4, promoted: ["a", "b", "c", "d"], failedAlone: [], unchecked: 0 };
+    const facts = ccFacts(join(ROOT, "alone"));
+    const withAlone = { ...facts, cases: facts.cases.map((c) => ({ ...c, aloneChecks })) };
+    expect(normaliseCase(withAlone.cases[0] as GazetteCase).aloneChecks).toEqual(aloneChecks);
+    // The run-alone tests don't change a case's status line, so A1 stays the same.
+    expect(renderGazettePage(withAlone)).toBe(renderGazettePage(facts));
+    // A malformed saved record says nothing rather than something wrong.
+    const loose = { ...facts.cases[0], aloneChecks: { alwaysFailing: "4" } } as unknown as GazetteCase;
+    expect(normaliseCase(loose).aloneChecks).toBeUndefined();
+  });
+
+  it("uses no script, no remote resource and only relative asset URLs", () => {
+    for (const html of [offline, prose]) {
+      expect(html).not.toMatch(/<script/i);
+      expect(html).not.toMatch(/@import/);
+      // CSS URLs are the bundled fonts, inline images or in-page filters: never a remote file.
+      for (const url of html.matchAll(/url\("?([^")]*)"?\)/g)) expect(url[1]).toMatch(/^(assets\/fonts\/[\w-]+\.woff2$|data:|#|%23)/);
+      for (const src of [...html.matchAll(/\ssrc="([^"]*)"/g)].map((m) => m[1] as string)) expect(src.startsWith("assets/")).toBe(true);
     }
   });
 

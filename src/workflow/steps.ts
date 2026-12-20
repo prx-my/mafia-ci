@@ -90,6 +90,29 @@ export interface Discovery {
   /** Per suspect, the discovery order it failed in, cut after the suspect. */
   failingOrders: Record<string, string[]>;
   handoffChain: string[];
+  /** Tests that failed in every discovery order, and what running each alone once showed (absent in old checkpoints). */
+  aloneChecks?: AloneChecks;
+}
+
+/** At most this many always-failing tests of a case are run alone, in default suite order. */
+export const ALONE_CHECKS_MAX = 25;
+
+/**
+ * Tests that failed in every discovery order they ran in (never passed): each of the first
+ * {@link ALONE_CHECKS_MAX} ran alone once. One that passed alone is order-dependent, a suspect;
+ * one that did not is broken on its own and stays out.
+ */
+export interface AloneChecks {
+  /** Tests with a failure in every discovery order they ran in and no pass. */
+  alwaysFailing: number;
+  /** How many of them ran alone (at most {@link ALONE_CHECKS_MAX}). */
+  checked: number;
+  /** Passed alone: promoted to suspects, with their longest recorded failing order. */
+  promoted: string[];
+  /** Did not pass alone either (failed, error, skipped or timed out): broken on their own, left out. */
+  failedAlone: string[];
+  /** Always failing but over the cap, so never run alone. */
+  unchecked: number;
 }
 
 /** An agent decision as recorded on the case. */
@@ -149,6 +172,8 @@ export interface CaseRecord {
   leak?: LeakClassification;
   repair?: Repair;
   judgement?: CaseJudgement;
+  /** Discovery's alone runs of tests that failed in every order, when there were any. */
+  aloneChecks?: AloneChecks;
   runId?: string;
   updatedAt: string;
 }
@@ -234,6 +259,58 @@ export function findSuspects(runs: readonly { order: string[]; outcomes: Record<
   return { suspects, failingOrders: Object.fromEntries(suspects.map((test) => [test, failingOrders[test] as string[]])) };
 }
 
+/**
+ * Tests with a failed or error outcome in every discovery order they ran in, and no pass, in default
+ * suite order; each with its failing order with the most tests before it (cut after the test).
+ * findSuspects misses them: a victim whose polluter runs early fails in every shuffled order.
+ */
+export function alwaysFailing(
+  runs: readonly { order: string[]; outcomes: Record<string, Outcome> }[],
+  suite: readonly string[],
+): { test: string; failingOrder: string[] }[] {
+  const out: { test: string; failingOrder: string[] }[] = [];
+  for (const test of suite) {
+    let longest: string[] | undefined;
+    let always = true;
+    for (const { order, outcomes } of runs) {
+      const at = order.indexOf(test);
+      if (at < 0) continue;
+      if (!failedOutcome(outcomes[test])) {
+        always = false;
+        break;
+      }
+      if ((longest?.length ?? 0) < at + 1) longest = order.slice(0, at + 1);
+    }
+    if (always && longest) out.push({ test, failingOrder: longest });
+  }
+  return out;
+}
+
+/**
+ * Runs each of the first `max` always-failing tests alone once, as `exec([test], 0)`: the key of the
+ * Detective's first alibi replicate, so the Detective is served that run from the record.
+ */
+export async function checkAlone(
+  candidates: readonly { test: string; failingOrder: string[] }[],
+  exec: (order: string[], replicate: number) => Promise<ExperimentResult>,
+  max = ALONE_CHECKS_MAX,
+): Promise<{ checks: AloneChecks; failingOrders: Record<string, string[]> }> {
+  const checked = candidates.slice(0, Math.max(0, max));
+  const promoted: string[] = [];
+  const failedAlone: string[] = [];
+  const failingOrders: Record<string, string[]> = {};
+  for (const { test, failingOrder } of checked) {
+    if ((await exec([test], 0)).outcomes[test] === "passed") {
+      promoted.push(test);
+      failingOrders[test] = failingOrder;
+    } else failedAlone.push(test);
+  }
+  return {
+    checks: { alwaysFailing: candidates.length, checked: checked.length, promoted, failedAlone, unchecked: candidates.length - checked.length },
+    failingOrders,
+  };
+}
+
 /** The case verdict from its suspects: proven if any is, brittle if all are, else the first other verdict. */
 export function caseVerdict(investigations: readonly Pick<SuspectInvestigation, "verdict">[]): { verdict: string; primary?: number } {
   const proven = investigations.findIndex((inv) => inv.verdict === "proven");
@@ -305,6 +382,7 @@ export function writeCaseRecord(ctx: Pick<StepContext, "stateDir" | "runId">, st
     leak: state.leak,
     repair: state.repair,
     judgement: state.judgement,
+    ...(state.discovery?.aloneChecks?.alwaysFailing ? { aloneChecks: state.discovery.aloneChecks } : {}),
     runId: ctx.runId,
     updatedAt: new Date().toISOString(),
   };
@@ -478,10 +556,28 @@ export async function discoverStep(state: CaseState, ctx: StepContext): Promise<
     }
     found = findSuspects(runs);
   }
-  // New victims first: a known victim whose fix passed the gate (or whose PR is open) comes last.
-  const discovery: Discovery = { seeds, ...found, suspects: rankSuspects(found.suspects, knownCases), handoffChain: last?.handoffChain ?? [] };
   const decision = last?.decision;
-  if (decision?.action === "skip" || found.suspects.length === 0) {
+  // Tests that failed in every order are run alone once each, unless the Scout chose to skip the
+  // repo (a rule's skip after all S orders only means it found no suspects, so it does not count).
+  const scoutSkipped = decision?.action === "skip" && last?.decidedBy !== "rule";
+  let aloneChecks: AloneChecks | undefined;
+  if (seeds.length > 0 && !scoutSkipped) {
+    const alone = await checkAlone(alwaysFailing(runs, prepared.suite), exp);
+    aloneChecks = alone.checks;
+    found = {
+      suspects: [...found.suspects, ...alone.checks.promoted].sort(byCodeUnits),
+      failingOrders: { ...found.failingOrders, ...alone.failingOrders },
+    };
+  }
+  // New victims first: a known victim whose fix passed the gate (or whose PR is open) comes last.
+  const discovery: Discovery = {
+    seeds,
+    ...found,
+    suspects: rankSuspects(found.suspects, knownCases),
+    handoffChain: last?.handoffChain ?? [],
+    ...(aloneChecks ? { aloneChecks } : {}),
+  };
+  if (scoutSkipped || found.suspects.length === 0) {
     const verdict = found.suspects.length === 0 && seeds.length > 0 ? "no victims" : `skipped: ${decision?.action === "skip" ? decision.reason : "no suspects"}`;
     return { ...state, decisions, discovery, verdict, reason: decision?.reason };
   }
