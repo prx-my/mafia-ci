@@ -1,17 +1,7 @@
-import { verdictCopy, verdictHeading } from "../report/copy.js";
-import {
-  attentionLines,
-  caseLines,
-  caseTestIds,
-  evidenceTable,
-  needsHuman,
-  leadOf,
-  totalsLines,
-  type GazetteCase,
-  type GazetteFacts,
-  type GazetteProse,
-} from "../report/gazette.js";
+import { verdictCopy } from "../report/copy.js";
+import { leadOf, type GazetteCase, type GazetteFacts, type GazetteProse } from "../report/gazette.js";
 import { importModule, type ModuleLoader } from "./discord.js";
+import { SLACK, attentionHeading, attentionList, caseFacts, caseTitle, clip, gazetteTitle, plainSafe, prUrl, projectLine, spendLine } from "./format.js";
 import type { ReviewAction, Reviewer, ReviewOutcome } from "./review.js";
 
 export interface SlackConfig {
@@ -40,10 +30,13 @@ export interface SlackMessage {
   blocks: SlackBlock[];
 }
 
-const SECTION_MAX = 3000;
-const clamp = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
-const plain = (text: string, max = 150) => ({ type: "plain_text", text: clamp(text, max), emoji: true });
+/** Slack's Block Kit limits. */
+export const SLACK_LIMITS = { section: 3000, header: 150, blocks: 50, text: 3000 } as const;
+const SECTION_MAX = SLACK_LIMITS.section;
+const clamp = clip;
+const plain = (text: string, max: number = SLACK_LIMITS.header) => ({ type: "plain_text", text: clamp(plainSafe(text), max), emoji: true });
 const section = (text: string): SlackBlock => ({ type: "section", text: { type: "mrkdwn", text: clamp(text, SECTION_MAX) } });
+const message = (text: string, blocks: SlackBlock[]): SlackMessage => ({ text: clamp(text, SLACK_LIMITS.text), blocks: blocks.slice(0, SLACK_LIMITS.blocks) });
 
 export const ACTION_IDS: Readonly<Record<ReviewAction, string>> = {
   approve: "mafia_approve",
@@ -66,29 +59,33 @@ export function caseBlocks(c: GazetteCase, night: string): SlackMessage {
     ...(c.pr ? [button("approve", "✅ Approve", "primary"), button("reject", "❌ Reject", "danger")] : []),
     button("evidence", "🔁 Evidence"),
   ];
-  const blocks: SlackBlock[] = [
-    { type: "header", text: plain(`Case ${c.caseId}: ${verdictHeading(c.verdict)}`) },
-    section([verdictCopy(c.verdict).explanation, ...caseLines(c)].join("\n")),
+  const project = projectLine(c);
+  const url = prUrl(c);
+  const lines = [
+    SLACK.text(verdictCopy(c.verdict).explanation),
+    ...(project ? [SLACK.text(project)] : []),
+    ...caseFacts(c, SLACK).map(([name, value]) => `${SLACK.bold(`${name}:`)} ${value}`),
+    ...(c.pr && url ? [`${SLACK.bold("Pull request:")} <${url}|#${c.pr.number}>`] : []),
   ];
-  if (c.evidence.length) {
-    blocks.push(section(["*What we ran*", ...evidenceTable(c.evidence, caseTestIds(c), c.victim).map((line) => `• ${line}`)].join("\n")));
-  }
+  const blocks: SlackBlock[] = [{ type: "header", text: plain(caseTitle(c)) }, section(lines.join("\n"))];
   blocks.push({ type: "actions", block_id: `mafia_case_${c.caseId}`.slice(0, 255), elements });
-  return { text: `Case ${c.caseId}: ${verdictHeading(c.verdict)}`, blocks };
+  return message(caseTitle(c, SLACK), blocks);
 }
 
-/** The Gazette's header: prose (if any), totals and "Needs a human". */
+/**
+ * The Gazette's header: a plain-text header with the dated title, the bold headline and intro, one
+ * "Needs a human" section and the spend and score as context. The fallback text names the date,
+ * the headline and how many cases need a human.
+ */
 export function totalsBlocks(facts: GazetteFacts, prose?: GazetteProse): SlackMessage {
-  const title = `📰 The Night Shift Gazette: ${facts.night}`;
-  const blocks: SlackBlock[] = [{ type: "header", text: plain(title) }];
+  const title = gazetteTitle(facts.night);
   const lead = leadOf(facts, prose);
-  blocks.push(section(`*${lead.headline}*\n${lead.intro}`));
-  blocks.push(section(totalsLines(facts.counts, facts.score).map((line) => `• ${line}`).join("\n")));
-  if (facts.needsAttention.length) {
-    blocks.push(section([`*${needsHuman(facts.needsAttention.length)}*`, ...attentionLines(facts).map((item) => `• *${item.caseId}*: ${item.reason}`)].join("\n")));
-  }
-  if (prose) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: clamp(prose.signoff, SECTION_MAX) }] });
-  return { text: title, blocks };
+  const blocks: SlackBlock[] = [{ type: "header", text: plain(title) }, section(`${SLACK.bold(SLACK.text(lead.headline))}\n${SLACK.text(lead.intro)}`)];
+  const heading = attentionHeading(facts);
+  if (heading) blocks.push(section([SLACK.bold(heading), ...attentionList(facts, SLACK).map((line) => `• ${line}`)].join("\n")));
+  blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: clamp(SLACK.text(spendLine(facts)), SECTION_MAX) }] });
+  const fallback = `${title}: ${SLACK.text(lead.headline)} ${heading ?? "No case needs a human."}`;
+  return message(fallback, blocks);
 }
 
 export interface SlackPoster {

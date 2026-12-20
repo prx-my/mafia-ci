@@ -14,6 +14,9 @@ The Night Shift Gazette posts to one Discord channel: a header with the night's 
    and invite the bot to your server.
 4. In Discord, enable **Developer Mode** (User Settings → Advanced), right-click the channel the
    Gazette goes to and **Copy Channel ID**.
+5. Give the bot its face: on the **Bot** tab, upload
+   [`assets/report/cat-avatar.png`](../assets/report/cat-avatar.png) as the icon and set the
+   username to `Mafia CI`. Discord's API can't set this from code, so do it once here.
 
 ## 2. Configure
 

@@ -1,18 +1,8 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
-import { verdictCopy, verdictHeading } from "../report/copy.js";
-import {
-  attentionLines,
-  caseLines,
-  caseTestIds,
-  evidenceTable,
-  needsHuman,
-  leadOf,
-  totalsLines,
-  type GazetteCase,
-  type GazetteFacts,
-  type GazetteProse,
-} from "../report/gazette.js";
+import { verdictCopy } from "../report/copy.js";
+import { leadOf, type GazetteCase, type GazetteFacts, type GazetteProse } from "../report/gazette.js";
+import { DISCORD, attentionHeading, attentionList, caseFacts, caseTitle, clip, gazetteTitle, prUrl, projectLine, spendLine } from "./format.js";
 import { REVIEW_ACTIONS, type ReviewAction, type Reviewer, type ReviewOutcome } from "./review.js";
 
 export interface DiscordConfig {
@@ -46,22 +36,50 @@ export interface DiscordEmbed {
   color: number;
   fields: { name: string; value: string; inline?: boolean }[];
   url?: string;
+  footer?: { text: string };
 }
 export interface DiscordMessage {
   embeds: DiscordEmbed[];
   components: DiscordRow[];
+  /** discord.js send option: no message of the Gazette may ping anyone. */
+  allowedMentions: { parse: [] };
 }
 
 const EPHEMERAL = 64;
-const FIELD_MAX = 1024;
-const clamp = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
-const COLORS = { repaired: 0x2e7d32, rejected: 0xb71c1c, proven: 0x1565c0, other: 0x616161 };
+/** Discord's embed limits. */
+export const DISCORD_LIMITS = { title: 256, description: 4096, fieldName: 256, fieldValue: 1024, fields: 25, footer: 2048, embed: 6000, embeds: 10 } as const;
+const FIELD_MAX = DISCORD_LIMITS.fieldValue;
+const clamp = clip;
 
-function colorOf(verdict: string): number {
-  if (verdict === "repaired" || verdict === "verified-locally:no-gate") return COLORS.repaired;
-  if (verdict.startsWith("repair-rejected") || verdict === "failed") return COLORS.rejected;
-  if (verdict === "proven") return COLORS.proven;
-  return COLORS.other;
+/** The Gazette's embed colour (brand cobalt). */
+export const GAZETTE_COLOR = 0x2056b8;
+export const CASE_COLORS = { approved: 0xbeff46, awaiting: 0x8bc7ff, rejected: 0xff9f97, other: 0xa7c3ef } as const;
+
+/** Fixed and approved by SonarQube: lime; fixed, awaiting review or cause proven: sky; fix rejected or run failed: coral; else grey-blue. */
+export function colorOf(verdict: string): number {
+  if (verdict === "repaired") return CASE_COLORS.approved;
+  if (verdict.startsWith("repair-rejected") || verdict === "failed") return CASE_COLORS.rejected;
+  if (verdict === "verified-locally:no-gate" || verdict === "proven") return CASE_COLORS.awaiting;
+  return CASE_COLORS.other;
+}
+
+const embedSize = (e: DiscordEmbed) =>
+  [e.title, e.description ?? "", e.footer?.text ?? "", ...e.fields.flatMap((f) => [f.name, f.value])].reduce((n, s) => n + Array.from(s).length, 0);
+
+/** Every Discord limit applied: each part clipped, at most 25 fields, and fields dropped from the end past 6000 characters. */
+export function withinLimits(embed: DiscordEmbed): DiscordEmbed {
+  const e: DiscordEmbed = {
+    ...embed,
+    title: clamp(embed.title, DISCORD_LIMITS.title),
+    ...(embed.description !== undefined ? { description: clamp(embed.description, DISCORD_LIMITS.description) } : {}),
+    ...(embed.footer ? { footer: { text: clamp(embed.footer.text, DISCORD_LIMITS.footer) } } : {}),
+    fields: embed.fields
+      .slice(0, DISCORD_LIMITS.fields)
+      .map((f) => ({ ...f, name: clamp(f.name, DISCORD_LIMITS.fieldName), value: clamp(f.value || "\u200b", FIELD_MAX) })),
+  };
+  while (e.fields.length && embedSize(e) > DISCORD_LIMITS.embed) e.fields.pop();
+  if (embedSize(e) > DISCORD_LIMITS.embed && e.description) e.description = clamp(e.description, Math.max(1, DISCORD_LIMITS.embed - embedSize({ ...e, description: "" })));
+  return e;
 }
 
 /** `mafia:<action>:<night>:<caseId>`: the id of a button and of the Reject reason modal. */
@@ -84,51 +102,48 @@ const button = (style: DiscordButton["style"], emoji: string, label: string, id:
   custom_id: id,
 });
 
-/** One embed per case, with ✅ Approve and ❌ Reject when it has a PR, and always 🔁 Evidence. */
+/**
+ * One embed per case, coloured by outcome, with the friendly label, one compact proof line and the
+ * checks line (never a full order or a traceback); ✅ Approve and ❌ Reject when it has a PR, and always 🔁 Evidence.
+ */
 export function caseMessage(c: GazetteCase, night: string): DiscordMessage {
-  const fields: DiscordEmbed["fields"] = caseLines(c)
-    .filter((line) => !line.startsWith("Repo: "))
-    .map((line) => {
-      const at = line.indexOf(": ");
-      // A line without a "Name: " prefix (e.g. "Leak not classified") is its own value.
-      if (at < 0) return { name: "\u200b", value: clamp(line, FIELD_MAX) };
-      return { name: line.slice(0, at), value: clamp(line.slice(at + 2), FIELD_MAX) };
-    });
-  if (c.evidence.length) {
-    fields.push({ name: "What we ran", value: clamp(evidenceTable(c.evidence, caseTestIds(c), c.victim).map((line) => `• ${line}`).join("\n"), FIELD_MAX) });
-  }
+  const fields: DiscordEmbed["fields"] = caseFacts(c, DISCORD).map(([name, value]) => ({ name, value }));
+  const url = prUrl(c);
+  if (c.pr && url) fields.push({ name: "Pull request", value: `[#${c.pr.number}](${url})` });
   const buttons: DiscordButton[] = [];
   if (c.pr) {
     buttons.push(button(3, "✅", "Approve", customId("approve", night, c.caseId)));
     buttons.push(button(4, "❌", "Reject", customId("reject", night, c.caseId)));
   }
   buttons.push(button(2, "🔁", "Evidence", customId("evidence", night, c.caseId)));
-  const embed: DiscordEmbed = {
-    title: clamp(`Case ${c.caseId}: ${verdictHeading(c.verdict)}`, 256),
+  const project = projectLine(c);
+  const embed = withinLimits({
+    title: caseTitle(c, DISCORD),
     color: colorOf(c.verdict),
-    fields: fields.slice(0, 25),
-    description: clamp([verdictCopy(c.verdict).explanation, ...(c.repo ? [`${c.repo}${c.commit ? ` @ ${c.commit}` : ""}`] : [])].join("\n"), 4096),
-    ...(c.pr ? { url: c.pr.url } : {}),
-  };
-  return { embeds: [embed], components: [{ type: 1, components: buttons }] };
+    fields,
+    description: [DISCORD.text(verdictCopy(c.verdict).explanation), ...(project ? [DISCORD.text(project)] : [])].join("\n"),
+    ...(url ? { url } : {}),
+  });
+  return { embeds: [embed], components: [{ type: 1, components: buttons }], allowedMentions: { parse: [] } };
 }
 
-/** The Gazette's header: totals, then "Needs a human" when anything was rejected or failed. */
+/**
+ * The Gazette embed: "The Night Shift Gazette · 20 Dec 2026" in cobalt, the bold headline then the
+ * intro, one "Needs a human" field (five cases, then "and N more"), and the spend and score in the footer.
+ */
 export function totalsMessage(facts: GazetteFacts, prose?: GazetteProse): DiscordMessage {
   const lead = leadOf(facts, prose);
-  const description = [`**${lead.headline}**`, lead.intro, "", ...totalsLines(facts.counts, facts.score)].join("\n");
   const fields: DiscordEmbed["fields"] = [];
-  if (facts.needsAttention.length) {
-    fields.push({
-      name: needsHuman(facts.needsAttention.length),
-      value: clamp(attentionLines(facts).map((item) => `• ${item.caseId}: ${item.reason}`).join("\n"), FIELD_MAX),
-    });
-  }
-  if (prose) fields.push({ name: "\u200b", value: clamp(prose.signoff, FIELD_MAX) });
-  return {
-    embeds: [{ title: `📰 The Night Shift Gazette: ${facts.night}`, description: clamp(description, 4096), color: 0x1d1c1d, fields }],
-    components: [],
-  };
+  const heading = attentionHeading(facts);
+  if (heading) fields.push({ name: heading, value: attentionList(facts, DISCORD).join("\n") });
+  const embed = withinLimits({
+    title: gazetteTitle(facts.night),
+    description: `${DISCORD.bold(DISCORD.text(lead.headline))}\n${DISCORD.text(lead.intro)}`,
+    color: GAZETTE_COLOR,
+    fields,
+    footer: { text: spendLine(facts) },
+  });
+  return { embeds: [embed], components: [], allowedMentions: { parse: [] } };
 }
 
 export interface DiscordChannel {

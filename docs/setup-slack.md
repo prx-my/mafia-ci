@@ -13,6 +13,9 @@ over **Socket Mode**, so no public URL or webhook is needed.
 3. **Install App** → **Install to Workspace**, then copy the **Bot User OAuth Token** (`xoxb-...`).
 4. In Slack, invite the bot to the Gazette's channel (`/invite @Mafia CI`), and copy the channel ID
    (channel name → **About** → bottom of the panel).
+5. Give the app its face: **Basic Information → Display Information**, upload
+   [`assets/report/cat-avatar.png`](../assets/report/cat-avatar.png) as the app icon and set the
+   name to `Mafia CI`. The manifest has no icon field and the API can't set it, so do it once here.
 
 ## 2. Configure
 
