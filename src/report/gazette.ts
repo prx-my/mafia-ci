@@ -74,10 +74,22 @@ export interface GazetteCase {
   attempts: number;
   /** Verification checks of the last judged attempt. */
   checks?: { passed: number; total: number };
+  /** Every check of the last judged attempt, in order. */
+  checkList?: { name: string; pass: boolean; detail: string }[];
+  /** The last succeeded repair attempt's patch: its size and an excerpt of its biggest hunk. */
+  fix?: GazetteFix;
   pr?: { number: number; url: string };
   gate?: GateStatus;
   /** Why the case was rejected or failed. */
   reasons: string[];
+}
+
+export interface GazetteFix {
+  files: number;
+  additions: number;
+  deletions: number;
+  /** At most 8 lines of the biggest hunk that changes more than imports (one context line, then the changes), each cut at 70 characters. */
+  excerpt: string;
 }
 
 export interface GazetteFacts {
@@ -135,9 +147,85 @@ function caseIdsOf(log: readonly Record<string, unknown>[]): string[] {
   return ids;
 }
 
+const EXCERPT_LINES = 8;
+const EXCERPT_WIDTH = 70;
+const cut = (text: string, max: number) => {
+  const chars = Array.from(text);
+  return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
+};
+
+const IMPORT_LINE = /^(?:import\s|from\s+\S+\s+import\s)/;
+const isChanged = (line: string) => line.startsWith("+") || line.startsWith("-");
+/** A changed line that only adds or removes an import (a blank changed line counts as one). */
+const isImport = (line: string) => {
+  const code = line.slice(1).trim();
+  return !code || IMPORT_LINE.test(code);
+};
+
+/**
+ * A unified diff's size and its excerpt: the hunk with the most changed lines (hunks that only
+ * change imports left out), from one context line before its first change, at most 8 lines.
+ */
+export function patchFix(diff: string): GazetteFix {
+  const lines = diff.split("\n").map((line) => line.replace(/\r$/, ""));
+  let files = 0;
+  let additions = 0;
+  let deletions = 0;
+  const hunks: string[][] = [];
+  let hunk: string[] | undefined;
+  for (const [i, line] of lines.entries()) {
+    if (line.startsWith("diff --git ")) {
+      files++;
+      hunk = undefined;
+    } else if (line.startsWith("--- ") && lines[i + 1]?.startsWith("+++ ")) {
+      hunk = undefined;
+    } else if (line.startsWith("@@")) {
+      hunk = [];
+      hunks.push(hunk);
+    } else if (hunk) {
+      if (line.startsWith("+")) additions++;
+      else if (line.startsWith("-")) deletions++;
+      if (!line.startsWith("\\")) hunk.push(line);
+    }
+  }
+  if (!files) files = lines.filter((line) => line.startsWith("+++ ")).length || (hunks.length ? 1 : 0);
+  let best: string[] | undefined;
+  let most = 0;
+  for (const h of hunks) {
+    const changed = h.filter(isChanged);
+    if (changed.length > most && !changed.every(isImport)) [best, most] = [h, changed.length];
+  }
+  let excerpt: string[] = [];
+  if (best) {
+    const from = best.findIndex(isChanged);
+    const to = best.length - [...best].reverse().findIndex(isChanged);
+    const start = from > 0 && best[from - 1]?.startsWith(" ") ? from - 1 : from;
+    excerpt = best.slice(start, to).slice(0, EXCERPT_LINES).map((line) => cut(line, EXCERPT_WIDTH));
+  }
+  return { files, additions, deletions, excerpt: excerpt.join("\n") };
+}
+
+/** The last succeeded repair attempt's fix, or undefined when there is none or its patch file is gone. */
+function fixOf(record: CaseRecord): GazetteFix | undefined {
+  if (record.repair?.status !== "attempted") return undefined;
+  const attempts = record.repair.attempts;
+  for (let i = attempts.length - 1; i >= 0; i--) {
+    const attempt = attempts[i];
+    if (attempt?.outcome !== "succeeded" || !attempt.patchPath) continue;
+    if (!existsSync(attempt.patchPath)) return undefined;
+    try {
+      return patchFix(readFileSync(attempt.patchPath, "utf8"));
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 /** One case's Gazette summary from its record. */
 export function caseFromRecord(record: CaseRecord): GazetteCase {
   const last = record.judgement?.attempts.at(-1);
+  const fix = fixOf(record);
   const withPr = [...(record.judgement?.attempts ?? [])].reverse().find((attempt) => attempt.pr);
   const attempts = record.repair?.status === "attempted" ? record.repair.attempts.length : 0;
   return {
@@ -152,6 +240,8 @@ export function caseFromRecord(record: CaseRecord): GazetteCase {
     evidence: record.evidence,
     attempts,
     ...(last && last.checks.length ? { checks: { passed: last.checks.filter((c) => c.pass).length, total: last.checks.length } } : {}),
+    ...(last && last.checks.length ? { checkList: last.checks.map((c) => ({ name: c.name, pass: c.pass, detail: c.detail })) } : {}),
+    ...(fix ? { fix } : {}),
     ...(withPr?.pr ? { pr: { number: withPr.pr.number, url: withPr.pr.url } } : {}),
     ...(withPr?.gate ? { gate: withPr.gate } : {}),
     reasons: record.verdict.startsWith("repair-rejected") ? (last?.reasons ?? []) : [],
