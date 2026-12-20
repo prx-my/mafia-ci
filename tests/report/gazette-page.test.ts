@@ -208,6 +208,32 @@ describe("empty and partial states", () => {
   });
 });
 
+describe("a repaired case waiting on its open pull request", () => {
+  const pr = { number: 42, url: "https://github.com/prx-my/mdutils-mafia/pull/42" };
+  const repaired = { caseId: "mdutils", repo: "r", commit: "c", verdict: "repaired", culprits: [], accomplices: [], evidence: [], attempts: 1, reasons: [], pr };
+  const desk = (html: string) => html.slice(html.indexOf('<section class="queue"'), html.indexOf("</section>", html.indexOf('<section class="queue"')));
+
+  it("is listed under Needs a human with its PR link and case file, never as nested links", () => {
+    const html = renderGazettePage({ night: "2026-12-20", cases: [repaired], needsAttention: [{ caseId: "mdutils", reason: "approve or reject the fix", pr }] }, undefined, {
+      casePages: new Set(["mdutils.html"]),
+    });
+    expect(html).not.toContain("No case needs a human this morning.");
+    expect(attentionIds(html)).toEqual(["mdutils"]);
+    expect(desk(html)).toContain(
+      '<div class="item"><b>mdutils</b><span><strong class="ok">Fixed and approved by SonarQube:</strong> approve or reject the fix. <a href="https://github.com/prx-my/mdutils-mafia/pull/42">Pull request #42</a> · <a href="cases/mdutils.html">Case file</a></span></div>',
+    );
+  });
+
+  it("is derived from the case list when the saved list is missing, and an unsafe PR link is dropped", () => {
+    const derived = renderGazettePage({ night: "2026-12-20", cases: [repaired] });
+    expect(attentionIds(derived)).toEqual(["mdutils"]);
+    expect(desk(derived)).toContain("approve or reject the fix");
+    const unsafe = renderGazettePage({ night: "2026-12-20", cases: [repaired], needsAttention: [{ caseId: "mdutils", reason: "x", pr: { number: 1, url: "javascript:alert(1)" } }] });
+    expect(desk(unsafe)).not.toContain("javascript:");
+    expect(desk(unsafe)).not.toContain("Pull request #1");
+  });
+});
+
 describe("caseFileNames and safeExternalUrl", () => {
   it("keeps safe unique ids and generates names for missing, duplicate or unsafe ones", () => {
     expect(caseFileNames(["mdutils", "proxy.py-fec682b", "../x", "", "mdutils", "MDUTILS", undefined, "case-03", "a/b", ".."])).toEqual([

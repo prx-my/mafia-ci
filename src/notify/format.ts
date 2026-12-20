@@ -27,6 +27,8 @@ export interface Markup {
   text(value: string): string;
   code(value: string): string;
   bold(value: string): string;
+  /** A link to a safe web address (see safeExternalUrl) with a plain label. */
+  link(label: string, url: string): string;
 }
 
 const ZWSP = "\u200b";
@@ -38,6 +40,7 @@ export const DISCORD: Markup = {
   text: (value) => unmention(value).replace(/[\\*_~`|>[\]]/g, "\\$&"),
   code: (value) => `\`${unmention(value.replace(/`/g, "'"))}\``,
   bold: (value) => `**${value}**`,
+  link: (label, url) => `[${DISCORD.text(label)}](${url.replace(/\(/g, "%28").replace(/\)/g, "%29")})`,
 };
 
 const slackEntities = (value: string) => value.replace(/&/g, "&amp;amp;").replace(/</g, "&amp;lt;").replace(/>/g, "&gt;");
@@ -51,6 +54,7 @@ export const SLACK: Markup = {
       .replace(/(?<!\w)_|_(?!\w)/g, `${ZWSP}_${ZWSP}`),
   code: (value) => `\`${slackEntities(value.replace(/`/g, "'").replace(/@/g, `@${ZWSP}`))}\``,
   bold: (value) => `*${value}*`,
+  link: (label, url) => `<${url.replace(/\|/g, "%7C").replace(/>/g, "%3E")}|${SLACK.text(label)}>`,
 };
 
 /** Plain text (Discord button labels, Slack plain_text): only mentions are broken. */
@@ -64,10 +68,17 @@ export function caseTitle(c: GazetteCase, m: Pick<Markup, "text"> = PLAIN): stri
   return `Case ${m.text(c.caseId || "unnamed")}: ${verdictCopy(c.verdict).label}`;
 }
 
-/** One line per case needing a human, at most five, then "and N more cases". */
+/**
+ * One line per case needing a human, at most five, then "and N more cases"; a case waiting on its
+ * open pull request links it.
+ */
 export function attentionList(facts: GazetteFacts, m: Markup): string[] {
   const items = attentionLines(facts);
-  const lines = items.slice(0, MAX_ATTENTION).map((item) => `${m.bold(m.text(item.caseId || "unnamed"))}: ${m.text(item.reason)}`);
+  const lines = items.slice(0, MAX_ATTENTION).map((item) => {
+    const url = item.pr ? safeExternalUrl(item.pr.url) : undefined;
+    const pr = item.pr && url ? ` ${m.link(`Pull request #${item.pr.number}`, url)}` : "";
+    return `${m.bold(m.text(item.caseId || "unnamed"))}: ${m.text(item.reason)}${pr}`;
+  });
   const rest = items.length - MAX_ATTENTION;
   if (rest > 0) lines.push(`and ${rest} more ${rest === 1 ? "case" : "cases"}`);
   return lines;

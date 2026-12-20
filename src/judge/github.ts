@@ -19,6 +19,9 @@ export const MDUTILS_TARGET: PrTarget = {
   base: "main",
 };
 
+/** Where GitHub Pages publishes every night's Gazette (`<night>/`, `<night>/cases/<caseId>.html`). */
+export const GAZETTE_PAGES_URL = "https://prx-my.github.io/mafia-ci";
+
 /** Runs `gh` with the arguments; resolves to stdout. */
 export type GhRun = (args: string[]) => Promise<string>;
 /** Runs `git` in `cwd`; resolves to stdout. */

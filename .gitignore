@@ -17,6 +17,7 @@ worktrees/
 patches/
 .cache/
 runs/**/raw/
+_site/
 
 # Python, inside target repos and fixtures
 __pycache__/

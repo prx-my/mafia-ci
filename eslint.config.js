@@ -4,7 +4,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["node_modules/", "dist/", "coverage/", "state/", "worktrees/", "patches/", "runs/", "scratch/"] },
+  { ignores: ["node_modules/", "dist/", "coverage/", "state/", "worktrees/", "patches/", "runs/", "scratch/", "_site/"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

@@ -160,7 +160,9 @@ describe("prBody", () => {
       </details>
 
       ---
-      <img src="https://raw.githubusercontent.com/prx-my/mafia-ci/main/assets/report/cat-avatar.png" width="20"> Found and verified overnight by [Mafia CI](https://github.com/prx-my/mafia-ci) · night 19 December 2026 · case \`mdutils\` · attempt 1 · patch \`9f86d08\`"
+      <img src="https://raw.githubusercontent.com/prx-my/mafia-ci/main/assets/report/cat-avatar.png" width="20"> Found and verified overnight by [Mafia CI](https://github.com/prx-my/mafia-ci) · night 19 December 2026 · case \`mdutils\` · attempt 1 · patch \`9f86d08\`
+
+      [Full case file](https://prx-my.github.io/mafia-ci/2026-12-19/cases/mdutils.html), published with the morning Gazette"
     `);
   });
 
@@ -218,6 +220,15 @@ describe("prBody", () => {
     expect(prBody(input({ checks: full }))).toContain("| 8 failing | 1 failing (**check failed**) |");
   });
 
+  it("links the case file on the published Gazette, by the case's page name", () => {
+    expect(prBody(input())).toContain(
+      "\n\n[Full case file](https://prx-my.github.io/mafia-ci/2026-12-19/cases/mdutils.html), published with the morning Gazette",
+    );
+    const odd = prBody(input({ c: { ...mdutilsCase(), caseId: "a b/c" } }));
+    expect(odd).toContain("(https://prx-my.github.io/mafia-ci/2026-12-19/cases/case-01.html)");
+    expect(prBody(input({ c: { ...mdutilsCase(), night: "../x" } }))).not.toContain("Full case file");
+  });
+
   it("shows the gate once it is known", () => {
     expect(prBody(input({ gate: "OK" }))).toContain("| SonarQube quality gate |  | passed |");
     expect(prBody(input({ gate: "ERROR" }))).toContain("| SonarQube quality gate |  | **failed** |");
@@ -233,6 +244,7 @@ describe("prBody", () => {
     expect(body).not.toContain("Accomplices");
     expect(body).not.toContain("Tirion's explanation");
     expect(body).not.toContain("· night");
+    expect(body).not.toContain("Full case file");
     expect(body).toContain("| Culprit, then victim | not run | not run |");
   });
 

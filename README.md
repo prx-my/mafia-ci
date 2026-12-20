@@ -4,6 +4,8 @@
 
 Quality gate: Sonar way (default, unchanged), checked on every push to main by [CI](.github/workflows/ci.yml).
 
+Read every morning's Gazette on the web: [prx-my.github.io/mafia-ci](https://prx-my.github.io/mafia-ci/).
+
 Omega agents run overnight. They find order-dependent pytest victims, prove the culprit by experiment, repair the leak, verify the repair (including the SonarQube gate), and post a morning Gazette to Discord and Slack.
 
 > Work in progress.

@@ -84,9 +84,34 @@ export interface GazetteFacts {
   night: string;
   counts: GazetteCounts;
   cases: GazetteCase[];
-  needsAttention: { caseId: string; reason: string }[];
+  needsAttention: AttentionItem[];
   /** The benchmark score totals, if the night was scored. */
   score?: ScoreTotals;
+}
+
+/** A case a person should look at; `pr` is set when the case waits on its open pull request. */
+export interface AttentionItem {
+  caseId: string;
+  reason: string;
+  pr?: { number: number; url: string };
+}
+
+/** The reason a repaired case with an open, unmerged pull request needs a human. */
+export const AWAITING_REVIEW = "approve or reject the fix";
+
+/** Cases whose pull request a morning review already merged or closed (a successful approve or reject). */
+export function reviewedCases(log: readonly Record<string, unknown>[]): Set<string> {
+  const reviewed = new Set<string>();
+  for (const line of log) {
+    const caseId = str(line.caseId);
+    if (line.event === "review" && line.ok === true && (line.action === "approve" || line.action === "reject") && caseId) reviewed.add(caseId);
+  }
+  return reviewed;
+}
+
+/** Whether a case waits on a human: a repaired case whose pull request no review has merged or closed yet. */
+export function awaitsReview(c: Pick<GazetteCase, "caseId" | "verdict" | "pr">, reviewed: ReadonlySet<string> = new Set()): boolean {
+  return c.verdict === "repaired" && Boolean(c.pr) && !reviewed.has(c.caseId);
 }
 
 /** The model's words around the facts; it may not add or change a number. */
@@ -178,9 +203,11 @@ export function buildGazette(night: NightData): GazetteFacts {
     repeated: night.repeated,
     costUsd: cents(night.spendUsd),
   };
-  const needsAttention = cases
-    .filter((c) => c.verdict.startsWith("repair-rejected") || c.verdict === "failed" || c.verdict === "open")
-    .map((c) => ({ caseId: c.caseId, reason: c.reasons[0] ?? c.verdict }));
+  const reviewed = reviewedCases(night.log);
+  const needsAttention = cases.flatMap((c): AttentionItem[] => {
+    if (c.verdict.startsWith("repair-rejected") || c.verdict === "failed" || c.verdict === "open") return [{ caseId: c.caseId, reason: c.reasons[0] ?? c.verdict }];
+    return awaitsReview(c, reviewed) && c.pr ? [{ caseId: c.caseId, reason: AWAITING_REVIEW, pr: { number: c.pr.number, url: c.pr.url } }] : [];
+  });
   return { night: night.night, counts, cases, needsAttention, ...(night.score ? { score: night.score } : {}) };
 }
 
@@ -297,12 +324,13 @@ export function leadOf(facts: GazetteFacts, prose?: GazetteProse): Lead {
     : offlineLead(facts.counts, facts.cases?.map((c) => c.verdict));
 }
 
-/** One line per attention item: the case and its short reason. */
-export function attentionLines(facts: GazetteFacts): { caseId: string; reason: string }[] {
+/** One line per attention item: the case, its short reason and, when it waits on one, its pull request. */
+export function attentionLines(facts: GazetteFacts): AttentionItem[] {
   const verdicts = new Map(facts.cases.map((c) => [c.caseId, c.verdict]));
   return facts.needsAttention.map((item) => ({
     caseId: item.caseId,
     reason: shortReason(item.reason, verdictCopy(verdicts.get(item.caseId)).label),
+    ...(item.pr ? { pr: item.pr } : {}),
   }));
 }
 
@@ -314,7 +342,10 @@ export function renderGazette(facts: GazetteFacts, prose?: GazetteProse): string
   if (facts.needsAttention.length) {
     const n = facts.needsAttention.length;
     out.push(`## ${needsHuman(n)}`, "");
-    for (const item of attentionLines(facts)) out.push(`- **${item.caseId}**: ${item.reason}`);
+    for (const item of attentionLines(facts)) {
+      const pr = item.pr ? ` [Pull request #${item.pr.number}](${item.pr.url})` : "";
+      out.push(`- **${item.caseId}**: ${item.reason}${pr}`);
+    }
     out.push("");
   }
   out.push("## Every case", "");

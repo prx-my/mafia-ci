@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EvidenceRow } from "../detective/investigate.js";
 import { EXPLAINER, leakCopy, leakKind, offlineLead, rowSentence, shortReason, shortTestName, verdictCopy } from "./copy.js";
-import { checkProse, type GazetteCase, type GazetteCounts, type GazetteFacts, type GazetteProse } from "./gazette.js";
+import { AWAITING_REVIEW, awaitsReview, checkProse, type GazetteCase, type GazetteCounts, type GazetteFacts, type GazetteProse } from "./gazette.js";
 import type { ScoreTotals } from "./score.js";
 import { evidenceNotes, wallNote } from "./wall-notes.js";
 
@@ -146,6 +146,13 @@ export const escapeHtml = (value: unknown): string =>
 const esc = escapeHtml;
 
 /** An http(s) URL without credentials, normalised, or undefined. */
+/** A saved pull request with a number and a safe web address, else undefined. */
+function prLink(raw: unknown): { number: number; url: string } | undefined {
+  const pr = raw as { number?: unknown; url?: unknown } | undefined;
+  const url = safeExternalUrl(pr?.url);
+  return url && typeof pr?.number === "number" ? { number: pr.number, url } : undefined;
+}
+
 export function safeExternalUrl(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   let url: URL;
@@ -532,9 +539,12 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
   for (const entry of entries) if (entry.c.caseId && !byId.has(entry.c.caseId)) byId.set(entry.c.caseId, entry);
 
   // Needs attention: the saved list (or derived like buildGazette), rejections first, then stopped runs.
+  // A repaired case with an open pull request waits on a human too (derived lists assume no review yet).
   const rawAttention = Array.isArray(loose.needsAttention)
-    ? loose.needsAttention.map((item) => ({ caseId: text(item?.caseId), reason: text(item?.reason) }))
-    : (cases ?? []).filter((c) => isRejected(c) || isStopped(c)).map((c) => ({ caseId: c.caseId, reason: c.reasons[0] ?? "" }));
+    ? loose.needsAttention.map((item) => ({ caseId: text(item?.caseId), reason: text(item?.reason), pr: prLink(item?.pr) }))
+    : (cases ?? [])
+        .filter((c) => isRejected(c) || isStopped(c) || awaitsReview(c))
+        .map((c) => (awaitsReview(c) ? { caseId: c.caseId, reason: AWAITING_REVIEW, pr: prLink(c.pr) } : { caseId: c.caseId, reason: c.reasons[0] ?? "", pr: undefined }));
   const group = (entry?: Entry) => (!entry ? 2 : isRejected(entry.c) ? 0 : isStopped(entry.c) ? 1 : 2);
   const attention = rawAttention
     .map((item, index) => ({ ...item, index, entry: byId.get(item.caseId) }))
@@ -594,8 +604,15 @@ ${leadLinks.length ? `<nav class="links" aria-label="In this edition">${leadLink
   for (const item of attention) {
     const label = verdictCopy(item.entry?.c.verdict).label;
     const reason = shortReason(item.reason || item.entry?.c.reasons[0]);
-    const body = `<b>${esc(item.caseId || "Unnamed case")}</b><span>${labelled(label, reason, "fail")}</span>`;
-    desk.push(item.entry ? `<a href="${esc(item.entry.href)}">${body}</a>` : `<div class="item">${body}</div>`);
+    const name = `<b>${esc(item.caseId || "Unnamed case")}</b>`;
+    if (item.pr) {
+      // Two links in one row (the pull request and the case file), so the row itself is not a link.
+      const links = [`<a href="${esc(item.pr.url)}">Pull request #${item.pr.number}</a>`, ...(item.entry ? [`<a href="${esc(item.entry.href)}">Case file</a>`] : [])];
+      desk.push(`<div class="item">${name}<span>${labelled(label, reason, "ok")} ${links.join(" · ")}</span></div>`);
+    } else {
+      const body = `${name}<span>${labelled(label, reason, "fail")}</span>`;
+      desk.push(item.entry ? `<a href="${esc(item.entry.href)}">${body}</a>` : `<div class="item">${body}</div>`);
+    }
   }
   desk.push(`</section>`);
   html.push(`<div class="columns">`, featured ? leadArticle(featured) : "", desk.join("\n"), `</div>`);
@@ -705,12 +722,12 @@ article{border-right:1px solid var(--rule);padding-right:32px}
 .repo{margin-bottom:12px}
 code,pre,.record,.queue b{font:500 16px/1.5 var(--mono);font-variant-ligatures:none}
 article p{margin-bottom:12px}
-.row,.queue a,.queue .item,summary,.entry{border-top:1px solid var(--rule);padding:12px 0}
+.row,.queue>a,.queue .item,summary,.entry{border-top:1px solid var(--rule);padding:12px 0}
 .row{font-size:16px;gap:4px 12px}
 .fail{color:var(--fail)}.ok{color:var(--lime)}
-.queue a,.queue .item{display:grid;grid-template-columns:1fr auto;text-decoration:none;gap:2px 12px}
-.queue a:after{content:"→";grid-column:2;grid-row:1/3;align-self:center;font-size:22px}
-.queue a:hover b,.entry:hover .record{text-decoration:underline}
+.queue>a,.queue .item{display:grid;grid-template-columns:1fr auto;text-decoration:none;gap:2px 12px}
+.queue>a:after{content:"→";grid-column:2;grid-row:1/3;align-self:center;font-size:22px}
+.queue>a:hover b,.entry:hover .record{text-decoration:underline}
 .queue span,.muted,footer{color:var(--muted);font-size:16px}
 details{border-bottom:1px solid var(--rule)}
 summary{font-weight:600;cursor:pointer;color:var(--muted);min-height:48px}
@@ -727,7 +744,7 @@ details[open] summary{margin-bottom:8px}
 .entry small{font:500 15px var(--mono);color:var(--muted)}
 .record small{display:block;font-weight:400;font-size:15px}
 .entry:after{content:"→";font-size:20px;text-align:right}
-.entry:hover,.queue a:hover{background:var(--panel)}
+.entry:hover,.queue>a:hover{background:var(--panel)}
 .entry .note{color:var(--muted);font-size:15px}
 .ledger{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px 24px;padding-bottom:16px}
 .ledger div{display:flex;flex-direction:column-reverse;justify-content:flex-end;gap:2px;border-top:1px solid var(--rule);padding-top:8px}

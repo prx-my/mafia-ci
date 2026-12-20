@@ -20,7 +20,8 @@
     "build-backlog": "tsc -p tsconfig.json && node dist/scripts/build-backlog.js",
     "gazette": "tsc -p tsconfig.json && node dist/src/cli.js gazette",
     "score": "tsc -p tsconfig.json && node dist/src/cli.js score",
-    "bots": "tsc -p tsconfig.json && node dist/src/cli.js bots"
+    "bots": "tsc -p tsconfig.json && node dist/src/cli.js bots",
+    "pages": "tsc -p tsconfig.json && node dist/scripts/pages-site.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

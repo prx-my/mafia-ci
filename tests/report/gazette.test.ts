@@ -3,7 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  AWAITING_REVIEW,
+  awaitsReview,
   buildGazette,
+  reviewedCases,
   checkProse,
   latestNight,
   loadNight,
@@ -62,10 +65,33 @@ describe("buildGazette", () => {
     expect(facts.cases[0]).toMatchObject({ pr: { number: 42 }, gate: "OK", checks: { passed: 2, total: 2 }, attempts: 1 });
   });
 
-  it("lists rejections and failures as needing attention, and nothing else", () => {
+  it("lists rejections, failures and repaired cases whose PR is still open as needing attention, and nothing else", () => {
     const facts = buildGazette(night());
-    expect(facts.needsAttention.map((item) => item.caseId)).toEqual(["odrepo", "crashed"]);
-    expect(facts.needsAttention[0]?.reason).toContain("quality gate ERROR");
+    expect(facts.needsAttention.map((item) => item.caseId)).toEqual(["mdutils", "odrepo", "crashed"]);
+    expect(facts.needsAttention[0]).toEqual({
+      caseId: "mdutils",
+      reason: AWAITING_REVIEW,
+      pr: { number: 42, url: "https://github.com/prx-my/mdutils-mafia/pull/42" },
+    });
+    expect(facts.needsAttention[1]?.reason).toContain("quality gate ERROR");
+  });
+
+  it("stops listing a repaired case once a morning review merged or closed its PR", () => {
+    const review = (action: string, ok: boolean) => ({ at: `${NIGHT}T08:00:00.000Z`, event: "review", action, caseId: "mdutils", ok });
+    const listed = (extra: Record<string, unknown>[]) => buildGazette(night({ log: [...nightLog(), ...extra] })).needsAttention.map((i) => i.caseId);
+    expect(listed([review("approve", true)])).toEqual(["odrepo", "crashed"]);
+    expect(listed([review("reject", true)])).toEqual(["odrepo", "crashed"]);
+    // A failed press or an evidence request leaves the PR open: still waiting.
+    expect(listed([review("approve", false), review("evidence", true)])).toEqual(["mdutils", "odrepo", "crashed"]);
+  });
+
+  it("pins the rule: a repaired case with an open PR needs a human, without one it does not", () => {
+    const pr = { number: 9, url: "https://example.test/pull/9" };
+    expect(awaitsReview({ caseId: "a", verdict: "repaired", pr })).toBe(true);
+    expect(awaitsReview({ caseId: "a", verdict: "repaired", pr }, new Set(["a"]))).toBe(false);
+    expect(awaitsReview({ caseId: "a", verdict: "repaired" })).toBe(false);
+    expect(awaitsReview({ caseId: "a", verdict: "verified-locally:no-gate", pr })).toBe(false);
+    expect(reviewedCases([{ event: "review", action: "approve", ok: true }, { event: "case", caseId: "b" }])).toEqual(new Set());
   });
 
   it("ignores a case record whose case did not finish this night", () => {
@@ -109,14 +135,18 @@ describe("renderGazette", () => {
 
   it("has a Needs a human section when any repair is rejected", () => {
     const text = renderGazette(buildGazette(night()));
-    expect(text).toContain("## Needs a human · 2 cases");
+    expect(text).toContain("## Needs a human · 3 cases");
     expect(text).toMatch(/Needs a human[\s\S]*odrepo/);
+    expect(text).toContain("- **mdutils**: Approve or reject the fix. [Pull request #42](https://github.com/prx-my/mdutils-mafia/pull/42)");
   });
 
   it("has no Needs a human section on a clean night", () => {
     const clean = nightRecords().filter((record) => !record.verdict.startsWith("repair-rejected"));
     const log = nightLog().filter((line) => line.caseId !== "odrepo" && line.caseId !== "crashed");
-    const text = renderGazette(buildGazette(night({ cases: clean, log })));
+    // Until the repaired case's PR is merged, it still needs a human.
+    expect(renderGazette(buildGazette(night({ cases: clean, log })))).toContain("## Needs a human · 1 case");
+    const merged = [...log, { at: `${NIGHT}T08:00:00.000Z`, event: "review", action: "approve", caseId: "mdutils", ok: true }];
+    const text = renderGazette(buildGazette(night({ cases: clean, log: merged })));
     expect(text).not.toContain("Needs a human");
   });
 

@@ -1,4 +1,5 @@
-import { nightDate } from "../report/gazette-page.js";
+import { caseFileNames, nightDate } from "../report/gazette-page.js";
+import { GAZETTE_PAGES_URL } from "./github.js";
 import { diffStats, isTestPath } from "./integrity.js";
 import type { GateStatus } from "./sonar.js";
 import type { Check, CheckData, CheckName, JudgeCase } from "./verify.js";
@@ -270,5 +271,12 @@ function footer(input: PrBodyInput): string {
     `case ${code(input.c.caseId)}`,
     `attempt ${input.attempt}`,
     `patch ${code(input.patchHash.slice(0, 7))}`,
-  ].join(" · ");
+  ].join(" · ") + caseFileLink(input.c);
+}
+
+/** "[Full case file](…/<night>/cases/<caseId>.html), published with the morning Gazette", for a case with a night. */
+function caseFileLink(c: JudgeCase): string {
+  if (!c.night || !/^\d{4}-\d{2}-\d{2}$/.test(c.night)) return "";
+  const file = encodeURIComponent(caseFileNames([c.caseId])[0] as string);
+  return `\n\n[Full case file](${GAZETTE_PAGES_URL}/${c.night}/cases/${file}), published with the morning Gazette`;
 }

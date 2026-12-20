@@ -83,7 +83,9 @@ describe("Discord messages", () => {
   it("prints the totals and the attention list, with only the facts' numbers", () => {
     const embed = totalsMessage(facts()).embeds[0];
     const text = [embed?.title, embed?.description, ...(embed?.fields ?? []).flatMap((f) => [f.name, f.value])].join("\n");
-    expect(text).toContain("Needs a human · 2 cases");
+    expect(text).toContain("Needs a human · 3 cases");
+    // The repaired case's open pull request waits on a human, linked like the Gazette lists it.
+    expect(text).toContain("**mdutils**: Approve or reject the fix. [Pull request #42](https://github.com/prx-my/mdutils-mafia/pull/42)");
     expect(unknownNumbers(text, facts())).toEqual([]);
   });
 
@@ -325,7 +327,8 @@ describe("Slack messages", () => {
       const text = (block as { text?: { text: string } }).text?.text ?? "";
       expect(text.length).toBeLessThanOrEqual(3000);
     }
-    expect(JSON.stringify(blocks)).toContain("Needs a human · 2 cases");
+    expect(JSON.stringify(blocks)).toContain("Needs a human · 3 cases");
+    expect(JSON.stringify(blocks)).toContain("*mdutils*: Approve or reject the fix. <https://github.com/prx-my/mdutils-mafia/pull/42|Pull request #42>");
     expect(unknownNumbers(JSON.stringify(blocks), facts())).toEqual([]);
   });
 
