@@ -2,7 +2,8 @@
   {
     "id": "beam",
     "repo": "https://github.com/apache/beam",
-    "commit": "faae168fa34e97475df70b707f4df91c4946c6ca"
+    "commit": "faae168fa34e97475df70b707f4df91c4946c6ca",
+    "subdir": "sdks/python"
   },
   {
     "id": "mdutils",

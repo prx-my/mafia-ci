@@ -86,6 +86,11 @@ describe("envHashOf", () => {
     expect(envHashOf("mafia-py:3.12", "3.12")).toBe(envHashOf("mafia-py:3.12", "3.12"));
     expect(envHashOf("mafia-py:3.12", "3.12")).not.toBe(envHashOf("mafia-py:3.11", "3.11"));
   });
+
+  it("depends on the subdirectory pytest runs from, and is unchanged without one", () => {
+    expect(envHashOf("mafia-py:3.12", "3.12", undefined)).toBe(envHashOf("mafia-py:3.12", "3.12"));
+    expect(envHashOf("mafia-py:3.12", "3.12", "sdks/python")).not.toBe(envHashOf("mafia-py:3.12", "3.12"));
+  });
 });
 
 describe("caseVerdict", () => {

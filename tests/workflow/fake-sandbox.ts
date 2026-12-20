@@ -12,7 +12,7 @@ export const ODREPO_SUITE = [LEAK, VICTIM, OK, PARAM];
  * fails when test_leak ran before it. `delayMs` makes each experiment take time,
  * so a test can kill the process mid-investigation.
  */
-export function fakeOdrepo(opts: { delayMs?: number; failAfter?: number; installOk?: boolean } = {}) {
+export function fakeOdrepo(opts: { delayMs?: number; failAfter?: number; installOk?: boolean; collectNotes?: string[] } = {}) {
   const runs: string[][] = [];
   const sandbox: SandboxDeps = {
     async prepareRepo(url, commit, python) {
@@ -21,7 +21,7 @@ export function fakeOdrepo(opts: { delayMs?: number; failAfter?: number; install
       return { workdir: `/fake/${url.replace(/\W+/g, "_")}-${commit}`, image, installOk: true };
     },
     async listTests() {
-      return [...ODREPO_SUITE];
+      return { tests: [...ODREPO_SUITE], ...(opts.collectNotes ? { notes: opts.collectNotes } : {}) };
     },
     async runOrder(workdir, _image, order): Promise<ExperimentResult> {
       // A workdir with the repair applied: test_leak no longer leaks.

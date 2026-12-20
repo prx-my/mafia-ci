@@ -72,16 +72,76 @@ describe("Night: the investigate workflow", () => {
     expect(night.store.counters().repeated).toBe(0);
   });
 
+  it("prepares, collects and runs a monorepo case from its subdir", async () => {
+    const { sandbox } = fakeOdrepo();
+    const seen: string[] = [];
+    const spy: typeof sandbox = {
+      prepareRepo: (url, commit, python, subdir) => (seen.push(`prepare:${subdir}`), sandbox.prepareRepo(url, commit, python, subdir)),
+      listTests: (workdir, image, subdir) => (seen.push(`list:${subdir}`), sandbox.listTests(workdir, image, subdir)),
+      runOrder: (workdir, image, order, subdir) => (seen.push(`run:${subdir}`), sandbox.runOrder(workdir, image, order, subdir)),
+    };
+    const result = await new Night(paths, { sandbox: spy, model: { env: {} } }).start({ ...odrepo(), subdir: "sdks/python" });
+
+    expect(result.state.verdict).toBe("proven");
+    expect(seen.slice(0, 3)).toEqual(["prepare:sdks/python", "list:sdks/python", "run:sdks/python"]);
+    expect(new Set(seen.slice(2))).toEqual(new Set(["run:sdks/python"]));
+  });
+
+  it("records a collection fallback in the case's evidence", async () => {
+    const note = 'pytest plugin autoload disabled (PYTEST_DISABLE_PLUGIN_AUTOLOAD=1, -p mafia_runner kept): Error while loading plugin "pytest11".';
+    const { sandbox } = fakeOdrepo({ collectNotes: [note] });
+    const result = await new Night(paths, { sandbox, model: { env: {} } }).start(odrepo("full"));
+
+    expect(result.state.notes).toEqual([note]);
+    const record = JSON.parse(readFileSync(join(paths.stateDir, "cases", "odrepo", "case.json"), "utf8"));
+    expect(record.notes).toEqual([note]);
+  });
+
   it("records a repo that will not install as skipped, without experiments", async () => {
     const { sandbox, runs } = fakeOdrepo({ installOk: false });
-    const result = await new Night(paths, { sandbox, model: { env: {} } }).start(odrepo());
+    const result = await new Night(paths, { sandbox, model: { env: {} } }).start(odrepo("full"));
 
     expect(result.status).toBe("succeeded");
     expect(result.state.verdict).toBe("skipped: won't install");
     expect(runs).toHaveLength(0);
+    const record = JSON.parse(readFileSync(join(paths.stateDir, "cases", "odrepo", "case.json"), "utf8"));
+    expect(record).toMatchObject({ verdict: "skipped: won't install", reason: "install failed" });
+    const line = readRunsLog(paths.runsDir, NIGHT).find((l) => l.event === "case");
+    expect(line).toMatchObject({ verdict: "skipped: won't install", reason: "install failed" });
   });
 
-  it("resumes a failed run from its checkpoint with a new run id and a resumed_from line", async () => {
+  it("closes a run that ended failed, so it is neither open nor resumed by default", async () => {
+    const broken = fakeOdrepo({ failAfter: 12 });
+    const first = await new Night(paths, { sandbox: broken.sandbox, model: { env: {} } }).start(odrepo());
+    expect(first.status).toBe("failed");
+
+    const night = new Night(paths, { sandbox: fakeOdrepo().sandbox, model: { env: {} } });
+    expect(await night.openRuns()).toEqual([]);
+    await expect(night.resume()).rejects.toThrow(/nothing to resume/);
+  });
+
+  it("lists a run still in flight as open for its own night only", async () => {
+    const { sandbox } = fakeOdrepo();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((done) => (release = done));
+    const slow = { ...sandbox, runOrder: async (...args: Parameters<typeof sandbox.runOrder>) => (await gate, sandbox.runOrder(...args)) };
+    const night = new Night(paths, { sandbox: slow, model: { env: {} } });
+    const running = night.start(odrepo());
+    let open = await night.openRuns();
+    for (let i = 0; i < 200 && open.length === 0; i++) {
+      await new Promise((wake) => setTimeout(wake, 10));
+      open = await night.openRuns();
+    }
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ caseId: "odrepo", night: NIGHT, live: true });
+    expect(await night.openRuns(NIGHT)).toHaveLength(1);
+    expect(await night.openRuns("2026-12-21")).toEqual([]);
+    release();
+    expect((await running).status).toBe("succeeded");
+    expect(await night.openRuns(NIGHT)).toEqual([]);
+  });
+
+  it("resumes a failed run by its id from its checkpoint with a new run id and a resumed_from line", async () => {
     const broken = fakeOdrepo({ failAfter: 12 });
     const first = await new Night(paths, { sandbox: broken.sandbox, model: { env: {} } }).start(odrepo());
     expect(first.status).toBe("failed");
@@ -89,11 +149,8 @@ describe("Night: the investigate workflow", () => {
 
     const fixed = fakeOdrepo();
     const night = new Night(paths, { sandbox: fixed.sandbox, model: { env: {} } });
-    const open = await night.openRuns();
-    expect(open).toHaveLength(1);
-    expect(open[0]).toMatchObject({ id: first.runId, caseId: "odrepo", live: false });
 
-    const resumed = await night.resume();
+    const resumed = await night.resume(first.runId);
 
     expect(resumed.runId).not.toBe(first.runId);
     expect(resumed.resumedFrom).toBe(first.runId);

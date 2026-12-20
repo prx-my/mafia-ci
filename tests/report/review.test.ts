@@ -6,8 +6,9 @@ import { MDUTILS_TARGET, type GhRun, type PrTarget } from "../../src/judge/githu
 import type { GateStatus } from "../../src/judge/sonar.js";
 import { createReviewer, nightIsOpen, type ReviewerDeps } from "../../src/notify/review.js";
 import { appendRecord } from "../../src/store/records.js";
-import { readRunsLog } from "../../src/workflow/night.js";
+import { Night, readRunsLog } from "../../src/workflow/night.js";
 import { caseRecordPath } from "../../src/workflow/steps.js";
+import { fakeOdrepo } from "../workflow/fake-sandbox.js";
 import { NIGHT, nightLog, nightRecords } from "./fixtures.js";
 
 const ODREPO: PrTarget = { repo: "prx-my/odrepo-mafia", sonarProjectKey: "prx-my_odrepo-mafia", base: "main" };
@@ -164,6 +165,14 @@ describe("nightIsOpen", () => {
   it("is open when a later night loop started again after a restart", async () => {
     for (const line of [...nightLog(), { at: "x", event: "night-started" }]) appendRecord(join(dir, "runs", `${NIGHT}.jsonl`), line);
     expect(await nightIsOpen(paths(), NIGHT)).toBe(true);
+  });
+
+  it("is closed once the loop finished, even when a case run ended failed", async () => {
+    const night = new Night(paths(), { sandbox: fakeOdrepo({ failAfter: 3 }).sandbox, model: { env: {} } });
+    const failed = await night.start({ caseId: "pingouin", repo: "file:///fixtures/odrepo", commit: "abc123", python: "3.12", mode: "investigate", night: NIGHT });
+    expect(failed.status).toBe("failed");
+    for (const line of nightLog()) appendRecord(join(dir, "runs", `${NIGHT}.jsonl`), line);
+    expect(await nightIsOpen(paths(), NIGHT)).toBe(false);
   });
 
   it("is open when the night has no log at all", async () => {

@@ -5,12 +5,12 @@
 // Neither file names a test or a label: the agents find victims and culprits by experiment.
 // The clean controls live in <out>/controls.json, which this script never writes.
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { bin } from "../src/bin.js";
 import { parseArgs } from "../src/cli.js";
-import { buildQueueFiles } from "../src/queue/queue.js";
+import { buildQueueFiles, keepSubdirs, readEntries } from "../src/queue/queue.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -33,6 +33,10 @@ const built = await buildQueueFiles(readFileSync(flags.csv, "utf8"), latestCommi
 mkdirSync(out, { recursive: true });
 const write = (name: string, value: unknown) => writeFileSync(join(out, name), `${JSON.stringify(value, null, 2)}\n`);
 write("backlog.json", built.backlog);
-if (flags["write-cases"]) write("cases.json", built.cases);
+if (flags["write-cases"]) {
+  // A monorepo's subdir (e.g. beam's sdks/python) is set by hand; keep it.
+  const file = join(out, "cases.json");
+  write("cases.json", existsSync(file) ? keepSubdirs(built.cases, readEntries(file)) : built.cases);
+}
 console.log(`backlog: ${built.backlog.length} repos; accepted-fix cases: ${built.cases.length}${flags["write-cases"] ? " (written)" : ""}`);
 for (const skip of built.skipped) console.log(`skipped ${skip.repo}: ${skip.reason}`);

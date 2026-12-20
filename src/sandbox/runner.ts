@@ -23,6 +23,12 @@ const OUTCOMES: ReadonlySet<string> = new Set(["passed", "failed", "error", "ski
 /** After `docker kill`, how long to wait for the client before forcing it down. */
 const KILL_GRACE_MS = 15_000;
 
+/** What `listTests` collected, with notes for the case's evidence (e.g. a plugin fallback). */
+export interface Collection {
+  tests: string[];
+  notes?: string[];
+}
+
 export interface PreparedRepo {
   workdir: string;
   image: string;
@@ -86,9 +92,31 @@ export function finalOutcomes(order: string[], recorded: Record<string, Outcome>
   return outcomes;
 }
 
-/** The pytest command for one ordered run; `runDir` is the run's directory inside the container. */
-export function pytestRunArgs(order: string[], runDir: string): string[] {
-  const files = [...new Set(order.map((id) => id.split("::")[0] ?? id))];
+/**
+ * A monorepo case's subdirectory (e.g. apache/beam's `sdks/python`): a relative path inside the
+ * repo, without a trailing slash. Throws for anything else.
+ */
+export function checkSubdir(subdir: string): string {
+  const trimmed = subdir.replace(/\/+$/, "");
+  const segments = trimmed.split("/");
+  if (!trimmed || !segments.every((segment) => /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(segment))) {
+    throw new Error(`invalid subdir ${JSON.stringify(subdir)}: expected a relative path inside the repo, like "sdks/python"`);
+  }
+  return trimmed;
+}
+
+/** Where the install and pytest run inside the container: the mount, or its `subdir`. */
+export function containerWorkdir(subdir: string | undefined): string {
+  return subdir ? `${MOUNT}/${checkSubdir(subdir)}` : MOUNT;
+}
+
+/**
+ * The pytest command for one ordered run; `runDir` is the run's directory inside the container.
+ * Node ids stay relative to the repo root (`--rootdir`); from a `subdir`, files are named by their
+ * path under the mount.
+ */
+export function pytestRunArgs(order: string[], runDir: string, subdir?: string): string[] {
+  const files = [...new Set(order.map((id) => id.split("::")[0] ?? id))].map((file) => (subdir ? `${MOUNT}/${file}` : file));
   return [
     VENV_PYTHON, "-m", "pytest",
     "-p", "mafia_runner", "-p", "no:randomly", "-p", "no:cacheprovider",
@@ -112,19 +140,88 @@ export function installArgs(repo: { installable: boolean; requirements: string[]
   return ["sh", "-ec", script, "sh", ...packages];
 }
 
+/** What pytest prints when a third-party plugin (an entry point) fails to import. */
+const PLUGIN_LOAD_ERROR = "Error while loading plugin";
+const AUTOLOAD_OFF = "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1";
+/** Written once a run needed plugin autoload off; its content is the plugin error. */
+const AUTOLOAD_OFF_MARKER = join(".mafia", "plugin-autoload-off");
+
+/** The first line of `log` saying pytest could not load a plugin, if any. */
+export function pluginLoadError(log: string): string | undefined {
+  return log
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line.includes(PLUGIN_LOAD_ERROR));
+}
+
+const fallbackNote = (error: string) => `pytest plugin autoload disabled (${AUTOLOAD_OFF}, -p mafia_runner kept): ${error}`;
+
+/**
+ * Runs one pytest attempt with the container env it gets. When it fails with pytest's "Error while
+ * loading plugin" (an old third-party plugin that no longer imports), retries once with
+ * PYTEST_DISABLE_PLUGIN_AUTOLOAD=1; our plugin is loaded with `-p mafia_runner` either way. The
+ * workdir remembers the fallback, so later runs start with autoload off. `fallback` says why.
+ */
+export async function withPluginFallback<T>(
+  workdir: string,
+  attempt: (env: string[]) => Promise<{ value: T; failed: boolean; logPath: string }>,
+): Promise<{ value: T; fallback?: string }> {
+  const marker = join(workdir, AUTOLOAD_OFF_MARKER);
+  if (existsSync(marker)) {
+    const error = readText(marker);
+    return { value: (await attempt([AUTOLOAD_OFF])).value, fallback: fallbackNote(error) };
+  }
+  const first = await attempt([]);
+  const error = first.failed ? pluginLoadError(readText(first.logPath)) : undefined;
+  if (!error) return { value: first.value };
+  mkdirSync(dirname(marker), { recursive: true });
+  writeFileSync(marker, error);
+  appendFileSync(first.logPath, `\n[mafia-ci] ${error}: retrying with ${AUTOLOAD_OFF}\n`);
+  return { value: (await attempt([AUTOLOAD_OFF])).value, fallback: fallbackNote(error) };
+}
+
+/** Lines of the install log a failed install's reason ends with. */
+const INSTALL_TAIL_LINES = 20;
+
+/**
+ * Why an install failed: the exit code and the log's first error line (uv's `×` or an `error:`),
+ * then the log's last 20 lines, for the verdict and the evidence page.
+ */
+export function installFailureReason(code: number | null, log: string): string {
+  const lines = log.trimEnd().split("\n");
+  if (!log.trim()) return `install failed (exit ${code}): the install log is empty`;
+  const first = lines.map((line) => line.trim()).find((line) => /^(×|error\b|fatal\b)/i.test(line));
+  return [
+    `install failed (exit ${code})${first ? `: ${first}` : ""}`,
+    `--- last ${INSTALL_TAIL_LINES} lines of the install log ---`,
+    ...lines.slice(-INSTALL_TAIL_LINES),
+  ].join("\n");
+}
+
+function readText(file: string): string {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Clones `url` at `commit` into the work root, builds or reuses `mafia-py:<python>`, and
- * installs the repo into `<workdir>/.venv` inside the container (network on, 300 s limit).
- * A workdir already installed at this commit with this image is reused as is.
+ * installs the repo into `<workdir>/.venv` inside the container (network on, 300 s limit); with
+ * `subdir`, the package and requirements files of that subdirectory are installed, from there.
+ * A workdir already installed at this commit with this image (and subdir) is reused as is.
  */
-export async function prepareRepo(url: string, commit: string, python: string): Promise<PreparedRepo> {
+export async function prepareRepo(url: string, commit: string, python: string, subdir?: string): Promise<PreparedRepo> {
   if (!/^\d+\.\d+$/.test(python)) throw new Error(`unsupported python version: ${python}`);
+  const sub = subdir === undefined ? undefined : checkSubdir(subdir);
   const image = `mafia-py:${python}`;
   const workdir = join(workRoot(), workdirName(url, commit, python));
   await ensureImage(image, python);
 
   const marker = join(workdir, INSTALL_MARKER);
-  if (existsSync(marker) && readFileSync(marker, "utf8") === image && (await headIs(workdir, commit))) {
+  const installed = sub ? `${image}\n${sub}` : image;
+  if (existsSync(marker) && readFileSync(marker, "utf8") === installed && (await headIs(workdir, commit))) {
     return { workdir, image, installOk: true };
   }
 
@@ -140,13 +237,18 @@ export async function prepareRepo(url: string, commit: string, python: string): 
   appendFileSync(join(workdir, ".git", "info", "exclude"), "\n.venv/\n.mafia/\n");
   mkdirSync(join(workdir, ".mafia"), { recursive: true });
 
-  const entries = readdirSync(workdir);
+  const packageDir = sub ? join(workdir, sub) : workdir;
+  if (!existsSync(packageDir)) {
+    return { workdir, image, installOk: false, reason: `subdir ${sub} not found in the repo at ${commit}` };
+  }
+  const entries = readdirSync(packageDir);
   const installable = ["pyproject.toml", "setup.py", "setup.cfg"].some((f) => entries.includes(f));
   const requirements = requirementsFiles(entries);
   const logFile = join(workdir, ".mafia", "install.log");
   const run = await runContainer({
     image,
     workdir,
+    cwd: containerWorkdir(sub),
     network: true,
     timeoutMs: INSTALL_TIMEOUT_MS,
     logFile,
@@ -156,67 +258,95 @@ export async function prepareRepo(url: string, commit: string, python: string): 
     return { workdir, image, installOk: false, reason: `install timed out after ${INSTALL_TIMEOUT_MS / 1000} s` };
   }
   if (run.code !== 0) {
-    return { workdir, image, installOk: false, reason: `install failed (exit ${run.code}): ${tail(logFile)}` };
+    return { workdir, image, installOk: false, reason: installFailureReason(run.code, readText(logFile)) };
   }
-  writeFileSync(marker, image);
+  writeFileSync(marker, installed);
   return { workdir, image, installOk: true };
 }
 
 /**
  * Runs exactly `order`, in order, in a fresh container with no network that mounts only the
- * workdir. On timeout the container is killed; finished tests keep their outcomes and the
- * rest are `timeout`.
+ * workdir, from its `subdir` if the case has one. On timeout the container is killed; finished
+ * tests keep their outcomes and the rest are `timeout`.
  */
-export async function runOrder(workdir: string, image: string, order: string[], timeoutMs = RUN_TIMEOUT_MS): Promise<ExperimentResult> {
+export async function runOrder(
+  workdir: string,
+  image: string,
+  order: string[],
+  subdir?: string,
+  timeoutMs = RUN_TIMEOUT_MS,
+): Promise<ExperimentResult> {
   const ids = [...new Set(order)];
-  const runId = randomUUID();
-  const hostRun = join(workdir, ".mafia", "runs", runId);
-  mkdirSync(hostRun, { recursive: true });
-  const logPath = join(hostRun, "log.txt");
-  writeFileSync(join(hostRun, "order.json"), JSON.stringify(ids));
-  const started = Date.now();
   if (ids.length === 0) {
+    const hostRun = join(workdir, ".mafia", "runs", randomUUID());
+    mkdirSync(hostRun, { recursive: true });
+    const logPath = join(hostRun, "log.txt");
     writeFileSync(logPath, "empty order: nothing to run\n");
     return { outcomes: {}, durationMs: 0, logPath };
   }
-  const run = await runContainer({
-    image,
-    workdir,
-    network: false,
-    timeoutMs,
-    logFile: logPath,
-    command: pytestRunArgs(ids, `${MOUNT}/.mafia/runs/${runId}`),
+  const { value } = await withPluginFallback(workdir, async (env) => {
+    const runId = randomUUID();
+    const hostRun = join(workdir, ".mafia", "runs", runId);
+    mkdirSync(hostRun, { recursive: true });
+    const logPath = join(hostRun, "log.txt");
+    writeFileSync(join(hostRun, "order.json"), JSON.stringify(ids));
+    const started = Date.now();
+    const run = await runContainer({
+      image,
+      workdir,
+      network: false,
+      timeoutMs,
+      logFile: logPath,
+      env,
+      cwd: containerWorkdir(subdir),
+      command: pytestRunArgs(ids, `${MOUNT}/.mafia/runs/${runId}`, subdir),
+    });
+    const durationMs = Date.now() - started;
+    failOnDockerError(run, logPath);
+    const resultFile = join(hostRun, "result.jsonl");
+    const recorded = existsSync(resultFile) ? parseResultLines(readFileSync(resultFile, "utf8")) : {};
+    const result: ExperimentResult = { outcomes: finalOutcomes(ids, recorded, run.timedOut), durationMs, logPath };
+    // Nothing reported and not killed: pytest may have died before collecting.
+    return { value: result, failed: !run.timedOut && Object.keys(recorded).length === 0, logPath };
   });
-  const durationMs = Date.now() - started;
-  failOnDockerError(run, logPath);
-  const resultFile = join(hostRun, "result.jsonl");
-  const recorded = existsSync(resultFile) ? parseResultLines(readFileSync(resultFile, "utf8")) : {};
-  return { outcomes: finalOutcomes(ids, recorded, run.timedOut), durationMs, logPath };
+  return value;
 }
 
-/** Every test pytest collects (`pytest --collect-only -q`), as node ids. */
-export async function listTests(workdir: string, image: string): Promise<string[]> {
-  const runId = randomUUID();
-  const hostRun = join(workdir, ".mafia", "runs", runId);
-  mkdirSync(hostRun, { recursive: true });
-  const logPath = join(hostRun, "log.txt");
-  const run = await runContainer({
-    image,
-    workdir,
-    network: false,
-    timeoutMs: INSTALL_TIMEOUT_MS,
-    logFile: logPath,
-    command: [
-      VENV_PYTHON, "-m", "pytest", "--collect-only", "-q",
-      "-p", "mafia_runner", "-p", "no:randomly", "-p", "no:cacheprovider",
-      `--rootdir=${MOUNT}`, "--mafia-collect", `${MOUNT}/.mafia/runs/${runId}/collected.json`,
-    ],
+/**
+ * Every test pytest collects (`pytest --collect-only -q`, from `subdir` if given), as node ids
+ * relative to the repo root; with plugin autoload off (and a note saying so) if a third-party
+ * plugin would not load.
+ */
+export async function listTests(workdir: string, image: string, subdir?: string): Promise<Collection> {
+  const { value, fallback } = await withPluginFallback(workdir, async (env) => {
+    const runId = randomUUID();
+    const hostRun = join(workdir, ".mafia", "runs", runId);
+    mkdirSync(hostRun, { recursive: true });
+    const logPath = join(hostRun, "log.txt");
+    const run = await runContainer({
+      image,
+      workdir,
+      network: false,
+      timeoutMs: INSTALL_TIMEOUT_MS,
+      logFile: logPath,
+      env,
+      cwd: containerWorkdir(subdir),
+      command: [
+        VENV_PYTHON, "-m", "pytest", "--collect-only", "-q",
+        "-p", "mafia_runner", "-p", "no:randomly", "-p", "no:cacheprovider",
+        `--rootdir=${MOUNT}`, "--mafia-collect", `${MOUNT}/.mafia/runs/${runId}/collected.json`,
+      ],
+    });
+    if (run.timedOut) throw new Error(`test collection timed out; see ${logPath}`);
+    failOnDockerError(run, logPath);
+    const collected = join(hostRun, "collected.json");
+    return { value: { collected, code: run.code, logPath }, failed: !existsSync(collected), logPath };
   });
-  if (run.timedOut) throw new Error(`test collection timed out; see ${logPath}`);
-  failOnDockerError(run, logPath);
-  const collected = join(hostRun, "collected.json");
-  if (!existsSync(collected)) throw new Error(`test collection failed (exit ${run.code}): ${tail(logPath)}`);
-  return JSON.parse(readFileSync(collected, "utf8")) as string[];
+  if (!existsSync(value.collected)) {
+    throw new Error(`test collection failed (exit ${value.code})${fallback ? ` with ${AUTOLOAD_OFF}` : ""}: ${tail(value.logPath)}`);
+  }
+  const tests = JSON.parse(readFileSync(value.collected, "utf8")) as string[];
+  return fallback ? { tests, notes: [fallback] } : { tests };
 }
 
 interface ContainerRun {
@@ -230,6 +360,10 @@ interface ContainerSpec {
   network: boolean;
   timeoutMs: number;
   logFile: string;
+  /** Extra `KEY=value` container env. */
+  env?: string[];
+  /** The container's working directory (default: the mount). */
+  cwd?: string;
   command: string[];
 }
 
@@ -245,9 +379,10 @@ function runContainer(spec: ContainerSpec): Promise<ContainerRun> {
     "--label", `mafia-ci.workdir=${spec.workdir}`,
     "--network", spec.network ? "bridge" : "none",
     "--mount", `type=bind,source=${spec.workdir},target=${MOUNT}`,
-    "--workdir", MOUNT,
+    "--workdir", spec.cwd ?? MOUNT,
     ...user,
     "--env", "HOME=/tmp",
+    ...(spec.env ?? []).flatMap((entry) => ["--env", entry]),
     spec.image,
     ...spec.command,
   ];

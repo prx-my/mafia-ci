@@ -84,10 +84,18 @@ export interface OpenRun {
   id: string;
   workflowId: string;
   caseId: string;
+  /** The night (YYYY-MM-DD) the run belongs to. */
+  night: string;
   status: string;
   startedAt: string;
   live: boolean;
 }
+
+/**
+ * Run statuses that ended the run: a succeeded, failed or refused run is closed (a failed one is
+ * resumed only by its id). `waiting` is a run in flight, or one a crash cut off.
+ */
+const CLOSED_STATUSES: ReadonlySet<string> = new Set(["succeeded", "failed", "refused"]);
 
 export interface CaseRunResult {
   runId: string;
@@ -209,9 +217,12 @@ export class Night {
     return this.execute(buildWorkflow(spec.mode), { input: toJson({ case: state }) as unknown as JsonObject });
   }
 
-  /** Continues `runId`, or the latest open run, from its latest checkpoint. Refuses a live run. */
+  /**
+   * Continues `runId` (an open run, or a failed one that was not resumed yet), or else the latest
+   * open run, from its latest checkpoint. Refuses a live run.
+   */
   async resume(runId?: string): Promise<CaseRunResult> {
-    const open = await this.openRuns();
+    const open = runId ? await this.resumableRuns() : await this.openRuns();
     const target = runId ? open.find((run) => run.id === runId) : open.at(-1);
     if (!target) throw new Error(runId ? `run ${runId} is not open` : "nothing to resume: every run finished");
     if (target.live) throw new Error(`run ${target.id} is still running; it is stale after ${STALE_AFTER_MS / 1000} s without a checkpoint`);
@@ -226,22 +237,36 @@ export class Night {
     );
   }
 
-  /** Runs that neither succeeded nor were resumed, oldest first, with whether their process is alive. */
-  async openRuns(): Promise<OpenRun[]> {
+  /**
+   * Runs that are still running or were cut off (a crash, a kill) and not resumed yet, oldest
+   * first, with whether their process is alive; only `night`'s when it is given. A run that ended,
+   * succeeded or failed, is closed.
+   */
+  async openRuns(night?: string): Promise<OpenRun[]> {
+    return (await this.resumableRuns(night)).filter((run) => !CLOSED_STATUSES.has(run.status));
+  }
+
+  /** Runs that did not succeed and were not resumed (open ones and failed ones), oldest first. */
+  private async resumableRuns(night?: string): Promise<OpenRun[]> {
     const ours = new Set(Object.values(WORKFLOW_IDS));
     const records = (await this.runs.list()).filter((record) => ours.has(record.workflowId));
     const resumed = new Set(records.map((record) => record.metadata?.resumedFromRunId).filter((id) => typeof id === "string"));
     const now = Date.now();
     return records
       .filter((record) => record.status !== "succeeded" && !resumed.has(record.id))
-      .map((record) => ({
-        id: record.id,
-        workflowId: record.workflowId,
-        caseId: caseOf(record.input).input.caseId,
-        status: record.status,
-        startedAt: record.startedAt,
-        live: !isStale(this.liveness(record.id), now),
-      }));
+      .map((record) => {
+        const spec = caseOf(record.input).input;
+        return {
+          id: record.id,
+          workflowId: record.workflowId,
+          caseId: spec.caseId,
+          night: spec.night,
+          status: record.status,
+          startedAt: record.startedAt,
+          live: !isStale(this.liveness(record.id), now),
+        };
+      })
+      .filter((run) => night === undefined || run.night === night);
   }
 
   private liveFile(runId: string): string {

@@ -6,6 +6,7 @@ import { Night, type CaseRecord, type CaseRunResult, type NightPaths, type Workf
 import { WorkQueue } from "./queue/queue.js";
 import { openWindow, runNightly } from "./workflow/nightly.js";
 import { caseRecordPath } from "./workflow/steps.js";
+import { checkSubdir } from "./sandbox/runner.js";
 import { publishGazette, startBots, writeGazetteFiles } from "./notify/publish.js";
 import { latestNight, readSavedGazette } from "./report/gazette.js";
 import { scoreNight, scoreTable } from "./report/score.js";
@@ -51,6 +52,8 @@ export interface CaseFile {
   repo: string;
   commit: string;
   python: string;
+  /** A monorepo's Python package directory, run from there. */
+  subdir?: string;
 }
 
 /** Reads `cases/<id>.json`. */
@@ -61,7 +64,8 @@ export function loadCaseFile(caseId: string, casesDir = join(projectRoot(), "cas
   for (const key of ["repo", "commit", "python"] as const) {
     if (typeof parsed[key] !== "string") throw new Error(`${file}: "${key}" must be a string`);
   }
-  return { repo: parsed.repo as string, commit: parsed.commit as string, python: parsed.python as string };
+  const subdir = parsed.subdir === undefined ? undefined : checkSubdir(typeof parsed.subdir === "string" ? parsed.subdir : "");
+  return { repo: parsed.repo as string, commit: parsed.commit as string, python: parsed.python as string, ...(subdir ? { subdir } : {}) };
 }
 
 const row = (label: string, value: string | number) => `${label.padEnd(22)}${String(value).padStart(5)}`;
@@ -70,6 +74,8 @@ const list = (items: readonly string[]) => (items.length ? items.join(", ") : "n
 /** The evidence of a case record, as `npm run evidence` prints it. */
 export function formatEvidence(record: CaseRecord): string {
   const lines = [`Case ${record.caseId}: ${record.verdict}`, `${"Repo".padEnd(13)}${record.repo} @ ${record.commit}`];
+  if (record.reason) lines.push(`${"Reason".padEnd(13)}${record.reason.split("\n").join(`\n${" ".repeat(13)}`)}`);
+  for (const note of record.notes ?? []) lines.push(`${"Note".padEnd(13)}${note}`);
   if (record.victim) lines.push(`${"Victim".padEnd(13)}${record.victim}`);
   if (record.culprits.length) lines.push(`${"Culprit".padEnd(13)}${list(record.culprits)}`);
   if (record.victim) lines.push(`${"Accomplices".padEnd(13)}${list(record.accomplices)}`);

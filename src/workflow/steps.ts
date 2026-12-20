@@ -11,7 +11,7 @@ import { investigate, type EvidenceRow, type Investigation, type Verdict } from 
 import type { GhRun, GitRun, PrTarget } from "../judge/github.js";
 import type { SonarDeps } from "../judge/sonar.js";
 import { judgeCase, shuffledOrder, type CaseJudgement, type JudgeCase } from "../judge/verify.js";
-import { workRoot, type PreparedRepo } from "../sandbox/runner.js";
+import { workRoot, type Collection, type PreparedRepo } from "../sandbox/runner.js";
 import type { EffectJournal } from "../store/effects.js";
 import {
   experimentKey,
@@ -66,6 +66,8 @@ export interface CaseSpec {
   python: string;
   mode: WorkflowMode;
   night: string;
+  /** A monorepo's Python package directory (e.g. `sdks/python`): installed, collected and run from there. */
+  subdir?: string;
 }
 
 export interface PreparedCase {
@@ -119,6 +121,8 @@ export interface CaseState {
   repair?: Repair;
   judgement?: CaseJudgement;
   decisions: DecisionLog[];
+  /** How the case was run when that differs from the default (e.g. a pytest plugin fallback). */
+  notes?: string[];
 }
 
 /** What `npm run evidence` reads: `state/cases/<id>/case.json`. */
@@ -127,6 +131,10 @@ export interface CaseRecord {
   repo: string;
   commit: string;
   verdict: string;
+  /** Why the case ended with its verdict (e.g. the install log's tail for `skipped: won't install`). */
+  reason?: string;
+  /** How the case was run when that differs from the default (e.g. a pytest plugin fallback). */
+  notes?: string[];
   victim?: string;
   culprits: string[];
   accomplices: string[];
@@ -141,9 +149,9 @@ export interface CaseRecord {
 
 /** The sandbox runner (Task 3); tests pass a fake. */
 export interface SandboxDeps {
-  prepareRepo(url: string, commit: string, python: string): Promise<PreparedRepo>;
-  listTests(workdir: string, image: string): Promise<string[]>;
-  runOrder(workdir: string, image: string, order: string[]): Promise<ExperimentResult>;
+  prepareRepo(url: string, commit: string, python: string, subdir?: string): Promise<PreparedRepo>;
+  listTests(workdir: string, image: string, subdir?: string): Promise<Collection>;
+  runOrder(workdir: string, image: string, order: string[], subdir?: string): Promise<ExperimentResult>;
 }
 
 /** Git worktrees for repairs: Tirion's per-attempt worktree, and a patched copy for verification. */
@@ -180,9 +188,9 @@ export function discoveryOrder(suite: readonly string[], seed: number): string[]
   return shuffledOrder(suite, seed);
 }
 
-/** The environment part of an experiment key. */
-export function envHashOf(image: string, python: string): string {
-  return createHash("sha256").update(JSON.stringify({ image, python })).digest("hex");
+/** The environment part of an experiment key; a case's subdir is part of it (none keeps the old hash). */
+export function envHashOf(image: string, python: string, subdir?: string): string {
+  return createHash("sha256").update(JSON.stringify(subdir ? { image, python, subdir } : { image, python })).digest("hex");
 }
 
 const failedOutcome = (outcome: Outcome | undefined) => outcome === "failed" || outcome === "error";
@@ -270,6 +278,8 @@ export function writeCaseRecord(ctx: Pick<StepContext, "stateDir" | "runId">, st
     repo: state.input.repo,
     commit: state.input.commit,
     verdict: state.verdict ?? "open",
+    ...(state.reason ? { reason: state.reason } : {}),
+    ...(state.notes?.length ? { notes: state.notes } : {}),
     victim: primary?.victim,
     culprits: primary?.culprits ?? [],
     accomplices: primary?.accomplices ?? [],
@@ -329,7 +339,7 @@ function experiments(ctx: StepContext, state: CaseState) {
   return (order: string[], replicate: number): Promise<ExperimentResult> =>
     runOrServe(ctx.store, { repo, commit, patchHash: "none", order, envHash: prepared.envHash, replicate }, (spec) => {
       markInFlight(ctx, spec);
-      return ctx.sandbox.runOrder(prepared.workdir, prepared.image, spec.order);
+      return ctx.sandbox.runOrder(prepared.workdir, prepared.image, spec.order, state.input.subdir);
     });
 }
 
@@ -340,13 +350,14 @@ function markInFlight(ctx: Pick<StepContext, "stateDir">, spec: ExperimentSpec):
 
 /** `prepare`: clone, image and install (install triage), then collect the suite. */
 export async function prepareStep(state: CaseState, ctx: StepContext): Promise<CaseState> {
-  const { repo, commit, python } = state.input;
-  const prepared = await ctx.sandbox.prepareRepo(repo, commit, python);
+  const { repo, commit, python, subdir } = state.input;
+  const prepared = await ctx.sandbox.prepareRepo(repo, commit, python, subdir);
   if (!prepared.installOk) return { ...state, verdict: "skipped: won't install", reason: prepared.reason };
-  const suite = await ctx.sandbox.listTests(prepared.workdir, prepared.image);
+  const { tests: suite, notes } = await ctx.sandbox.listTests(prepared.workdir, prepared.image, subdir);
   return {
     ...state,
-    prepared: { workdir: prepared.workdir, image: prepared.image, envHash: envHashOf(prepared.image, python), suite },
+    prepared: { workdir: prepared.workdir, image: prepared.image, envHash: envHashOf(prepared.image, python, subdir), suite },
+    ...(notes?.length ? { notes: [...(state.notes ?? []), ...notes] } : {}),
   };
 }
 
@@ -546,7 +557,7 @@ export async function judgeStep(state: CaseState, ctx: StepContext): Promise<Cas
         const workdir = patchPath
           ? await ctx.worktrees.patchedWorkdir(prepared.workdir, state.input.caseId, patchPath, spec.patchHash)
           : prepared.workdir;
-        return ctx.sandbox.runOrder(workdir, prepared.image, spec.order);
+        return ctx.sandbox.runOrder(workdir, prepared.image, spec.order, state.input.subdir);
       },
     },
   );
@@ -561,6 +572,7 @@ export async function recordStep(state: CaseState, ctx: StepContext): Promise<Ca
     runId: ctx.runId,
     caseId: record.caseId,
     verdict: record.verdict,
+    reason: record.reason,
     victim: record.victim,
     culprits: record.culprits,
     accomplices: record.accomplices,

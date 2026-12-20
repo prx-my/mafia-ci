@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { checkSubdir } from "../sandbox/runner.js";
 import { appendRecord, readRecords } from "../store/records.js";
 
 /** Python for an item that names none (install triage reports it if the repo won't install). */
@@ -14,6 +15,8 @@ export interface QueueEntry {
   repo: string;
   commit: string;
   python?: string;
+  /** A monorepo's Python package directory (e.g. apache/beam's `sdks/python`). */
+  subdir?: string;
 }
 
 export interface WorkItem {
@@ -22,6 +25,7 @@ export interface WorkItem {
   commit: string;
   python: string;
   source: QueueSource;
+  subdir?: string;
 }
 
 /** The files of each tier, under the benchmark directory; only cases.json is required. */
@@ -39,7 +43,8 @@ export const CONTROLS_FILE = "controls.json";
 
 const CASE_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
-function readEntries(file: string): QueueEntry[] {
+/** Reads and checks one queue file. */
+export function readEntries(file: string): QueueEntry[] {
   const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
   if (!Array.isArray(parsed)) throw new Error(`${file}: expected a JSON array of {id, repo, commit, python?}`);
   return parsed.map((raw: Partial<QueueEntry>, i) => {
@@ -48,7 +53,19 @@ function readEntries(file: string): QueueEntry[] {
     }
     if (!CASE_ID.test(raw.id as string)) throw new Error(`${file} [${i}]: invalid case id ${JSON.stringify(raw.id)}`);
     if (raw.python !== undefined && typeof raw.python !== "string") throw new Error(`${file} [${i}]: "python" must be a string`);
-    return { id: raw.id as string, repo: raw.repo as string, commit: raw.commit as string, ...(raw.python ? { python: raw.python } : {}) };
+    let subdir: string | undefined;
+    try {
+      if (raw.subdir !== undefined) subdir = checkSubdir(typeof raw.subdir === "string" ? raw.subdir : "");
+    } catch (error) {
+      throw new Error(`${file} [${i}]: ${(error as Error).message}`, { cause: error });
+    }
+    return {
+      id: raw.id as string,
+      repo: raw.repo as string,
+      commit: raw.commit as string,
+      ...(raw.python ? { python: raw.python } : {}),
+      ...(subdir ? { subdir } : {}),
+    };
   });
 }
 
@@ -72,11 +89,11 @@ export class WorkQueue {
     for (const source of Object.keys(QUEUE_FILES) as QueueSource[]) {
       for (const entry of tiers[source] ?? []) {
         const python = entry.python ?? DEFAULT_PYTHON;
-        const target = JSON.stringify([entry.repo, entry.commit, python]);
+        const target = JSON.stringify([entry.repo, entry.commit, python, entry.subdir ?? ""]);
         if (ids.has(entry.id) || targets.has(target)) continue;
         ids.add(entry.id);
         targets.add(target);
-        this.items.push({ id: entry.id, repo: entry.repo, commit: entry.commit, python, source });
+        this.items.push({ id: entry.id, repo: entry.repo, commit: entry.commit, python, source, ...(entry.subdir ? { subdir: entry.subdir } : {}) });
       }
     }
     this.takenIds = new Set((readRecords(takenFile) as { id: string }[]).map((record) => record.id));
@@ -110,6 +127,12 @@ export class WorkQueue {
   taken(): string[] {
     return this.items.filter((item) => this.takenIds.has(item.id)).map((item) => item.id);
   }
+}
+
+/** `fresh` entries with the hand-set `subdir` of the `previous` entry for the same repo (IDoFT has none). */
+export function keepSubdirs(fresh: readonly QueueEntry[], previous: readonly QueueEntry[]): QueueEntry[] {
+  const subdirs = new Map(previous.filter((entry) => entry.subdir).map((entry) => [entry.repo, entry.subdir as string]));
+  return fresh.map((entry) => (subdirs.has(entry.repo) && !entry.subdir ? { ...entry, subdir: subdirs.get(entry.repo) as string } : entry));
 }
 
 /** RFC 4180 CSV: quoted fields may hold commas, doubled quotes and newlines. */

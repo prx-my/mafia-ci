@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_PYTHON, WorkQueue, buildQueueFiles, parseCsv, type QueueEntry } from "../../src/queue/queue.js";
+import { DEFAULT_PYTHON, WorkQueue, buildQueueFiles, keepSubdirs, parseCsv, type QueueEntry } from "../../src/queue/queue.js";
 
 let dir: string;
 let benchmarkDir: string;
@@ -26,6 +26,31 @@ const entry = (id: string, commit = "c0ffee", python?: string): QueueEntry => ({
 function write(name: string, entries: QueueEntry[]): void {
   writeFileSync(join(benchmarkDir, name), JSON.stringify(entries));
 }
+
+describe("WorkQueue subdir", () => {
+  it("serves an entry's optional subdir, and refuses one outside the repo", () => {
+    write("cases.json", [{ ...entry("beam"), subdir: "sdks/python" } as QueueEntry, entry("mdutils")]);
+    const queue = WorkQueue.load(benchmarkDir, takenFile);
+    expect(queue.nextItem()).toMatchObject({ id: "beam", subdir: "sdks/python" });
+    expect(queue.nextItem()).not.toHaveProperty("subdir");
+
+    write("cases.json", [{ ...entry("beam"), subdir: "../etc" } as QueueEntry]);
+    expect(() => WorkQueue.load(benchmarkDir, takenFile)).toThrow(/\[0\]: .*subdir/);
+  });
+
+  it("keeps a hand-set subdir when the cases are rebuilt from IDoFT", () => {
+    const fresh = [entry("beam", "new"), entry("mdutils")];
+    const previous = [{ ...entry("beam", "old"), subdir: "sdks/python" }];
+    expect(keepSubdirs(fresh, previous)).toEqual([{ ...entry("beam", "new"), subdir: "sdks/python" }, entry("mdutils")]);
+  });
+
+  it("runs beam's python SDK from sdks/python", () => {
+    const queue = WorkQueue.load(join(import.meta.dirname, "..", "..", "benchmark"), takenFile);
+    let item = queue.nextItem();
+    while (item && item.id !== "beam") item = queue.nextItem();
+    expect(item).toMatchObject({ id: "beam", subdir: "sdks/python" });
+  });
+});
 
 describe("WorkQueue order", () => {
   it("serves benchmark cases, then the backlog, then extra-repos.json", () => {

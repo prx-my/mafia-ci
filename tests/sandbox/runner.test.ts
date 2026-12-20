@@ -75,8 +75,56 @@ describe("prepareRepo", () => {
 
 describe("listTests", () => {
   it("lists every collected node id", async () => {
-    expect((await listTests(workdir, image)).sort()).toEqual([LEAK, VICTIM, OK, PARAM].sort());
+    const collection = await listTests(workdir, image);
+    expect(collection.tests.sort()).toEqual([LEAK, VICTIM, OK, PARAM].sort());
+    expect(collection.notes).toBeUndefined();
   }, 120_000);
+
+  it("falls back to plugin autoload off when a third-party pytest plugin will not load", async () => {
+    // pingouin's case: an installed pytest11 entry point whose module no longer imports.
+    writeFileSync(join(source, "broken_plugin.py"), "from py.builtin import _basestring\n");
+    writeFileSync(
+      join(source, "pyproject.toml"),
+      [
+        "[build-system]",
+        'requires = ["setuptools"]',
+        'build-backend = "setuptools.build_meta"',
+        "[project]",
+        'name = "odrepo-broken-plugin"',
+        'version = "0.0.1"',
+        "[tool.setuptools]",
+        'py-modules = ["broken_plugin"]',
+        "[project.entry-points.pytest11]",
+        'broken = "broken_plugin"',
+        "",
+      ].join("\n"),
+    );
+    git("add", "-A");
+    git("commit", "-q", "-m", "broken plugin");
+    const broken = await prepareRepo(source, git("rev-parse", "HEAD"), "3.12");
+    expect(broken.reason).toBeUndefined();
+
+    const collection = await listTests(broken.workdir, broken.image);
+    expect(collection.tests).toContain(VICTIM);
+    expect(collection.notes?.[0]).toMatch(/^pytest plugin autoload disabled \(PYTEST_DISABLE_PLUGIN_AUTOLOAD=1, -p mafia_runner kept\): Error while loading plugin/);
+    const result = await runOrder(broken.workdir, broken.image, [LEAK, VICTIM]);
+    expect(result.outcomes).toEqual({ [LEAK]: "passed", [VICTIM]: "failed" });
+  }, 900_000);
+});
+
+describe("a monorepo case's subdir", () => {
+  it("installs, collects and runs from the subdir, with node ids relative to the repo root", async () => {
+    cpSync(join(import.meta.dirname, "..", "fixtures", "odrepo"), join(source, "sdk", "python"), { recursive: true });
+    git("add", "-A");
+    git("commit", "-q", "-m", "monorepo layout");
+    const sub = await prepareRepo(source, git("rev-parse", "HEAD"), "3.12", "sdk/python");
+    expect(sub.reason).toBeUndefined();
+
+    const { tests } = await listTests(sub.workdir, sub.image, "sdk/python");
+    expect(tests.sort()).toEqual([LEAK, VICTIM, OK, PARAM].map((id) => `sdk/python/${id}`).sort());
+    const result = await runOrder(sub.workdir, sub.image, [`sdk/python/${LEAK}`, `sdk/python/${VICTIM}`], "sdk/python");
+    expect(result.outcomes).toEqual({ [`sdk/python/${LEAK}`]: "passed", [`sdk/python/${VICTIM}`]: "failed" });
+  }, 900_000);
 });
 
 describe("runOrder", () => {

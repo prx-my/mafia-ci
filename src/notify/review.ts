@@ -38,14 +38,15 @@ export const RUN_OPEN = "The night run is still open; the buttons work once it e
 
 /**
  * Whether the night's run is still open: no runs log yet, a night loop that started and has not
- * finished (a restarted loop starts again), or a case run that is still running or would be resumed.
+ * finished (a restarted loop starts again), or a case run of this night that is still running or
+ * would be resumed. A run that ended failed is closed.
  */
 export async function nightIsOpen(paths: NightPaths, night: string): Promise<boolean> {
   const log = readRunsLog(paths.runsDir, night);
   if (!log.length) return true;
   const loop = log.filter((line) => line.event === "night-started" || line.event === "night-finished").at(-1);
   if (loop && loop.event !== "night-finished") return true;
-  return (await new Night(paths).openRuns()).length > 0;
+  return (await new Night(paths).openRuns(night)).length > 0;
 }
 
 function readCase(paths: NightPaths, caseId: string): CaseRecord | undefined {

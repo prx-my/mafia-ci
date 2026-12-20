@@ -199,7 +199,15 @@ export async function runNightly(opts: NightlyOptions): Promise<NightlyResult> {
       stopReason = "queue empty";
       break;
     }
-    const spec: CaseSpec = { caseId: item.id, repo: item.repo, commit: item.commit, python: item.python, mode: opts.mode ?? "full", night: opts.night };
+    const spec: CaseSpec = {
+      caseId: item.id,
+      repo: item.repo,
+      commit: item.commit,
+      python: item.python,
+      mode: opts.mode ?? "full",
+      night: opts.night,
+      ...(item.subdir ? { subdir: item.subdir } : {}),
+    };
     started.push(item.id);
     log({ event: "case-started", caseId: item.id, source: item.source });
     launch(item.id, () => opts.runner.start(spec), targetOf(spec));

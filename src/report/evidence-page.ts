@@ -137,7 +137,7 @@ export function renderEvidencePage(input: EvidencePageInput): string {
 <table>
 ${facts.map(([k, v]) => `<tr><th>${escape(k)}</th><td>${escape(v)}</td></tr>`).join("\n")}
 </table>
-<h2>The suspect list shrinking</h2>
+${record.reason ? `<h2>Why</h2>\n<pre>${escape(record.reason)}</pre>\n` : ""}${record.notes?.length ? `<h2>Notes</h2>\n<ul>\n${record.notes.map((note) => `<li>${escape(note)}</li>`).join("\n")}\n</ul>\n` : ""}<h2>The suspect list shrinking</h2>
 ${shrinkSection(input.shrink)}
 <h2>Evidence</h2>
 <table>

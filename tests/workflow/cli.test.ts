@@ -69,6 +69,43 @@ describe("main", () => {
     expect(text).toContain("Repair       not attempted (skipped: no key)");
   });
 
+  it("prints why a case was skipped", async () => {
+    const record: CaseRecord = {
+      caseId: "clashogram",
+      repo: "r",
+      commit: "c",
+      verdict: "skipped: won't install",
+      reason: "install failed (exit 1): × No solution found\nline two",
+      culprits: [],
+      accomplices: [],
+      evidence: [],
+      investigations: [],
+      updatedAt: "2026-12-20T00:00:00.000Z",
+    };
+    mkdirSync(join(dir, "state", "cases", "clashogram"), { recursive: true });
+    writeFileSync(join(dir, "state", "cases", "clashogram", "case.json"), JSON.stringify(record));
+
+    const { text } = await run("evidence", "--case", "clashogram", "--state", join(dir, "state"));
+
+    expect(text).toContain("Reason       install failed (exit 1): × No solution found\n             line two");
+  });
+
+  it("prints the case's notes", () => {
+    const record: CaseRecord = {
+      caseId: "pingouin",
+      repo: "r",
+      commit: "c",
+      verdict: "no victims",
+      notes: ["pytest plugin autoload disabled"],
+      culprits: [],
+      accomplices: [],
+      evidence: [],
+      investigations: [],
+      updatedAt: "2026-12-20T00:00:00.000Z",
+    };
+    expect(formatEvidence(record)).toContain("Note         pytest plugin autoload disabled");
+  });
+
   it("explains a missing case record, a missing --case and a bad --after", async () => {
     await expect(run("evidence", "--case", "odrepo", "--state", join(dir, "state"))).rejects.toThrow(/no case record for odrepo/);
     await expect(run("evidence")).rejects.toThrow(/--case <id> is required/);
@@ -93,6 +130,14 @@ describe("main", () => {
 
   it("has nothing to resume in an empty state directory", async () => {
     await expect(run("resume", "--state", join(dir, "state"), "--runs", join(dir, "runs"))).rejects.toThrow(/nothing to resume/);
+  });
+
+  it("reads a case file's optional subdir", () => {
+    mkdirSync(join(dir, "cases"));
+    writeFileSync(join(dir, "cases", "beam.json"), JSON.stringify({ repo: "r", commit: "c", python: "3.12", subdir: "sdks/python" }));
+    writeFileSync(join(dir, "cases", "bad.json"), JSON.stringify({ repo: "r", commit: "c", python: "3.12", subdir: "/etc" }));
+    expect(loadCaseFile("beam", join(dir, "cases"))).toEqual({ repo: "r", commit: "c", python: "3.12", subdir: "sdks/python" });
+    expect(() => loadCaseFile("bad", join(dir, "cases"))).toThrow(/subdir/);
   });
 
   it("refuses a case file without its fields", () => {

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { WorkItem } from "../../src/queue/queue.js";
+import { WorkQueue, type WorkItem } from "../../src/queue/queue.js";
 import { workdirName } from "../../src/sandbox/runner.js";
 import { Night, readRunsLog, type CaseSpec } from "../../src/workflow/night.js";
 import {
@@ -63,7 +63,7 @@ function controlledRunner(open: { id: string; caseId: string; live: boolean }[] 
     });
   const runner: CaseRunner = {
     async openRuns() {
-      return open.map((r) => ({ ...r, workflowId: "mafia-case", status: "waiting", startedAt: "" }));
+      return open.map((r) => ({ ...r, workflowId: "mafia-case", night: NIGHT, status: "waiting", startedAt: "" }));
     },
     start(spec) {
       started.push(spec.caseId);
@@ -111,6 +111,22 @@ function base(overrides: Partial<Parameters<typeof runNightly>[0]> = {}): Parame
     ...overrides,
   };
 }
+
+describe("runNightly subdir", () => {
+  it("hands a queue item's subdir to the case", async () => {
+    const specs: CaseSpec[] = [];
+    const runner: CaseRunner = {
+      openRuns: async () => [],
+      start: async (spec) => (specs.push(spec), { runId: "r", status: "succeeded", state: { input: spec, verdict: "no victims", decisions: [] } }),
+      resume: async () => {
+        throw new Error("no resume");
+      },
+    };
+    const queue = new WorkQueue({ benchmark: [{ id: "beam", repo: "https://github.com/apache/beam", commit: "faae168", subdir: "sdks/python" }] }, join(paths.stateDir, "q.jsonl"));
+    await runNightly(base({ queue, runner }));
+    expect(specs[0]).toMatchObject({ caseId: "beam", subdir: "sdks/python" });
+  });
+});
 
 describe("runNightly", () => {
   it("never runs more than 2 cases at once and pulls the next item as a slot frees", async () => {

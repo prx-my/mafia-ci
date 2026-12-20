@@ -69,6 +69,20 @@ describe("renderEvidencePage", () => {
     expect(html).not.toContain("<a b>");
   });
 
+  it("shows why a case was skipped, with the install log's tail", () => {
+    const reason = "install failed (exit 1): × No solution found\n--- last 20 lines of the install log ---\n<pkg> was not found";
+    const record: CaseRecord = { ...(nightRecords()[2] as CaseRecord), verdict: "skipped: won't install", reason };
+    const html = renderEvidencePage({ record, night: NIGHT, shrink: [] });
+    expect(html).toContain("<h2>Why</h2>");
+    expect(html).toContain("<pre>install failed (exit 1): × No solution found\n--- last 20 lines of the install log ---\n&lt;pkg&gt; was not found</pre>");
+  });
+
+  it("lists the case's notes, such as a pytest plugin fallback", () => {
+    const record: CaseRecord = { ...(nightRecords()[2] as CaseRecord), notes: ["pytest plugin autoload disabled: <x>"] };
+    const html = renderEvidencePage({ record, night: NIGHT, shrink: [] });
+    expect(html).toContain("<h2>Notes</h2>\n<ul>\n<li>pytest plugin autoload disabled: &lt;x&gt;</li>\n</ul>");
+  });
+
   it("says so when there is no repair, PR or gate", () => {
     const html = renderEvidencePage({ record: nightRecords()[2] as CaseRecord, night: NIGHT, shrink: [] });
     expect(html).toContain("No pull request");
