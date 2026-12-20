@@ -8,10 +8,25 @@ features:
   bot_user:
     display_name: Mafia CI
     always_online: false
+  # Socket Mode delivers the commands, so they need no request URL.
+  slash_commands:
+    - command: /goodnight
+      description: "Night falls: start the night shift (operators)"
+      usage_hint: "[hours, default 6.5, at most 8]"
+      should_escape: false
+    - command: /wakeup
+      description: "Town, wake up: deliver the morning paper"
+      should_escape: false
+    - command: /nightshift
+      description: How the night shift is doing
+      should_escape: false
 oauth_config:
   scopes:
     bot:
       - chat:write
+      - commands
+      # The Gazette's art uploads (files.uploadV2).
+      - files:write
 settings:
   interactivity:
     is_enabled: true

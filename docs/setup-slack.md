@@ -25,16 +25,33 @@ In `.env` (git-ignored; see `.env.example`):
 SLACK_BOT_TOKEN=xoxb-...
 SLACK_APP_TOKEN=xapp-...
 SLACK_CHANNEL_ID=C...
+MAFIA_OPERATORS_SLACK=U...   # comma-separated user ids
 ```
+
+Only operators may run `/goodnight`, the early edition, a `/wakeup` that posts, ✅ Approve and ❌
+Reject. A user id is under the person's profile → **⋮** → **Copy member ID**. With
+`MAFIA_OPERATORS_SLACK` empty, those all refuse and say which variable to set.
+
+### Updating an installed app
+
+The manifest now asks for the `commands` and `files:write` scopes (`files:write` also carries the
+Gazette's art) and declares `/goodnight`, `/wakeup` and `/nightshift`. An app created from the
+older manifest needs both once: **App Manifest** → paste [`slack/manifest.yml`](../slack/manifest.yml)
+→ **Save**, then **Install App → Reinstall to Workspace**. That is Prakhar's step: the commands
+and the art uploads don't work until the app is reinstalled.
 
 ## 3. Use
 
 ```sh
-npm run gazette   # write and post the latest ended night's Gazette (once per night)
-npm run bots      # keep running in the morning: answers the buttons over Socket Mode
+npm run bots      # keep running: the buttons, the commands and the daily schedule, over Socket Mode
+npm run gazette   # write and post the latest ended night's Gazette by hand (once per night)
 ```
 
+The commands, `/goodnight [hours]`, `/wakeup` and `/nightshift`, and the daily schedule behave as
+in Discord (see [setup-discord.md](setup-discord.md#3-use)). Slack has no command
+registration step: the manifest declares them, and Socket Mode delivers them without a URL.
+
 The buttons behave exactly as in Discord (see [setup-discord.md](setup-discord.md)): they work
-only after the night's run has ended, Approve merges only a `repaired` PR whose gate is OK when
+only after the night's run has ended, Approve and Reject are for operators only, Approve merges only a `repaired` PR whose gate is OK when
 pressed, Reject opens a dialog for the reason and closes the PR with it, and every answer is
 ephemeral.

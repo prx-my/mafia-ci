@@ -25,17 +25,44 @@ In `.env` (git-ignored; see `.env.example`):
 ```sh
 DISCORD_BOT_TOKEN=...
 DISCORD_CHANNEL_ID=...
+MAFIA_OPERATORS_DISCORD=...   # comma-separated user ids or role ids
 ```
 
-Anyone who can press the buttons in that channel can approve a merge, so use a channel only the
-team can see.
+Only operators may start a night, call it in, post the paper, or press ✅ Approve and ❌ Reject.
+Copy a user id with **Copy User ID** (Developer Mode), or a role id under **Server Settings →
+Roles**. With `MAFIA_OPERATORS_DISCORD` empty, those all refuse and say which variable to set;
+they are never open to everyone. 🔎 Evidence and `/nightshift` are open to everyone.
 
 ## 3. Use
 
 ```sh
-npm run gazette   # write and post the latest ended night's Gazette (once per night)
-npm run bots      # keep running in the morning: answers the buttons
+npm run bots      # keep running: the buttons, the commands below and the daily schedule
+npm run gazette   # write and post the latest ended night's Gazette by hand (once per night)
 ```
+
+`npm run bots` registers the slash commands on the server of `DISCORD_CHANNEL_ID` when it starts
+(guild commands appear at once; the invite's `applications.commands` scope covers them):
+
+- **`/goodnight [hours]`** (operators) starts the night shift for `hours` (default 6.5, at most 8):
+  `node dist/src/cli.js night` in the background with the bot's `--state`, `--runs` and
+  `--benchmark`, wrapped in `caffeinate -i` on macOS, its output timestamped in
+  `runs/<night>/night.log`. It answers in the channel, or privately when the shift is already out
+  or tonight's shift is done and its paper is waiting.
+- **`/wakeup`** posts the paper (operators): "☀️ Town, wake up…" and then the same Gazette as
+  `npm run gazette`. If today's paper is out, it links it instead. While the night is still out it
+  says how far it got, with a **Print the early edition** button (operators): the night stops
+  after the experiments in progress, checkpoints (a later night resumes it, repeating none), and
+  the Gazette of what is done is posted under "Early edition".
+- **`/nightshift`**: the status line (running or done, cases done, when it is back), privately.
+
+### The daily schedule
+
+For the days nobody says it, the bot itself starts the night at `MAFIA_NIGHT_AT` (default 01:00)
+if none ran tonight, and posts the paper at `MAFIA_PAPER_AT` (default 09:00) if it is not out, in
+the machine's local time. A bot started late catches up once: the night until the paper time, the
+paper until noon. Each is logged to `runs/<night>.jsonl` as `scheduled-night` or `scheduled-paper`.
+`MAFIA_SCHEDULE=off` turns it off. No cron or launchd is involved: the schedule runs while
+`npm run bots` does.
 
 `npm run gazette -- --night 2026-12-21` reports a given night; `--repost` posts it again.
 
@@ -49,5 +76,6 @@ nothing.
 - **🔁 Evidence** answers privately with the case's static evidence page
   (`runs/<night>/cases/<id>.html`).
 
-Every answer is ephemeral (only the presser sees it), and each Approve and Reject is logged to
+Approve and Reject refuse anyone who is not an operator. Every answer is ephemeral (only the
+presser sees it), and each Approve and Reject is logged to
 `runs/<night>.jsonl` as a `review` line. `gh` must be logged in on the machine running the bots.
