@@ -18,6 +18,7 @@ import {
   type JsonObject,
   type WorkflowRunRecord,
 } from "@future-agi/omega-core";
+import { withTraceSink } from "@future-agi/omega-sdk";
 import type { ModelDeps } from "../agents/crew.js";
 import { MDUTILS_TARGET, checkTarget, type GhRun, type GitRun, type PrTarget } from "../judge/github.js";
 import type { SonarDeps } from "../judge/sonar.js";
@@ -44,6 +45,7 @@ import {
   type WorkflowMode,
   type WorktreeDeps,
 } from "./steps.js";
+import { fileTraceSink, tracePath } from "./trace.js";
 
 export type { CaseRecord, CaseSpec, CaseState, WorkflowMode } from "./steps.js";
 
@@ -445,9 +447,10 @@ export class Night {
 
     let output: AgentWorkflowRunOutput;
     try {
-      output = from
-        ? await runner.resume(workflow, input, { checkpoint: from.checkpoint, runId: from.runId })
-        : await runner.run(workflow, input);
+      // Every traced step and agent call of the case appends its span to runs/<night>/trace.jsonl.
+      output = await withTraceSink(fileTraceSink(tracePath(this.paths.runsDir, spec.night)), () =>
+        from ? runner.resume(workflow, input, { checkpoint: from.checkpoint, runId: from.runId }) : runner.run(workflow, input),
+      );
     } finally {
       if (timer) clearInterval(timer);
     }

@@ -28,6 +28,7 @@ import { SKIPPED_TIRION_NOT_SIGNED_IN, repairReady } from "../tirion/auth.js";
 import { tirionResultFile, type TirionExec, type TirionResult } from "../tirion/worker.js";
 import type { NightBudget } from "./budget.js";
 import type { NightStop } from "./stop.js";
+import { agentOutcome, span } from "./trace.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -412,7 +413,9 @@ export async function discoverStep(state: CaseState, ctx: StepContext): Promise<
       ordersRun: seeds.length,
       suspects: found.suspects,
     };
-    const { value, note } = await underBudget(ctx, "scout", (deps) => scout(facts, deps));
+    const { value, note } = await underBudget(ctx, "scout", (deps) =>
+      span("agent.scout", { caseId: state.input.caseId }, () => scout(facts, deps), agentOutcome, "llm"),
+    );
     decisions.push(logged(STEP.discover, "scout", value, note));
     last = value;
     if (value.decision.action !== "shuffle") break;
@@ -453,7 +456,9 @@ export async function investigateStep(state: CaseState, ctx: StepContext): Promi
   let total = 0;
   for (const victim of discovery.suspects) {
     const facts = { caseId: state.input.caseId, victim, evidence: [], experiments: total };
-    const { value, note } = await underBudget(ctx, "detective", (deps) => decideCase(facts, deps));
+    const { value, note } = await underBudget(ctx, "detective", (deps) =>
+      span("agent.decideCase", { caseId: state.input.caseId, victim }, () => decideCase(facts, deps), agentOutcome, "llm"),
+    );
     decisions.push(logged(STEP.investigate, "detective", value, note));
     if (value.decision.action === "inconclusive") {
       investigations.push({ victim, verdict: "inconclusive:detective", reason: value.decision.reason, culprits: [], accomplices: [], evidence: [], experiments: 0 });
@@ -485,7 +490,12 @@ async function classify(ctx: StepContext, state: CaseState, inv: SuspectInvestig
   });
   const logPath = ctx.store.get(key)?.logPath;
   const log = logPath ? readOr(logPath, "(log unavailable)").slice(-8000) : "(log unavailable)";
-  return (await underBudget(ctx, "classifyLeak", (deps) => classifyLeak(source, log, deps))).value;
+  const ids = { caseId: state.input.caseId, victim: inv.victim };
+  return (
+    await underBudget(ctx, "classifyLeak", (deps) =>
+      span("agent.classifyLeak", ids, () => classifyLeak(source, log, deps), agentOutcome, "llm"),
+    )
+  ).value;
 }
 
 function readOr(file: string, fallback: string): string {
@@ -630,11 +640,19 @@ export async function recordStep(state: CaseState, ctx: StepContext): Promise<Ca
   return state;
 }
 
-export const STEP_FUNCTIONS: Readonly<Record<StepId, (state: CaseState, ctx: StepContext) => Promise<CaseState>>> = {
-  prepare: prepareStep,
-  discover: discoverStep,
-  investigate: investigateStep,
-  doctor: doctorStep,
-  judge: judgeStep,
-  record: recordStep,
+type StepFunction = (state: CaseState, ctx: StepContext) => Promise<CaseState>;
+
+/** `fn` as one `step.<id>` span (omega-sdk `traced()`): the step and case ids, the verdict so far. */
+const tracedStep =
+  (id: StepId, fn: StepFunction): StepFunction =>
+  (state, ctx) =>
+    span(`step.${id}`, { step: id, caseId: state.input.caseId }, () => fn(state, ctx), (next) => ({ verdict: next.verdict ?? null }));
+
+export const STEP_FUNCTIONS: Readonly<Record<StepId, StepFunction>> = {
+  prepare: tracedStep(STEP.prepare, prepareStep),
+  discover: tracedStep(STEP.discover, discoverStep),
+  investigate: tracedStep(STEP.investigate, investigateStep),
+  doctor: tracedStep(STEP.doctor, doctorStep),
+  judge: tracedStep(STEP.judge, judgeStep),
+  record: tracedStep(STEP.record, recordStep),
 };
