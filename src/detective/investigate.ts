@@ -35,6 +35,12 @@ export interface InvestigateOptions {
   known?: readonly string[];
   /** How many other prefix tests the shortcut's accomplice scan samples (default {@link ACCOMPLICE_SAMPLE}). */
   sample?: number;
+  /**
+   * Culprits recalled from case memory for this victim (an earlier night). A hint, never a
+   * verdict: ddmin tests them first as one candidate set, and one that no longer fails the victim
+   * tonight is ignored.
+   */
+  prior?: readonly string[];
 }
 
 /** At most `max` items of `items`, evenly spaced and in order (deterministic). */
@@ -61,6 +67,9 @@ function isFailure(outcome: Outcome | undefined): boolean {
  * alibi and repro. The first that fails the victim alone is the culprit: the
  * reverse control runs with it, ddmin is skipped, and the accomplice scan
  * covers only the other known suspects plus a capped sample of the rest.
+ *
+ * With `prior` culprits (recalled from an earlier night), ddmin tests them
+ * first; they count only if they fail the victim again tonight.
  *
  * Every distinct (order, replicate) is run at most once; `exec` is expected
  * to go through the experiment store, so a re-run after a crash is served.
@@ -132,7 +141,7 @@ export async function investigate(
     // Minimise: ddmin needs the prefix alone (without later tests) to fail.
     const fails = (subset: string[]) => victimFails([...subset, victim], 0);
     if (!(await fails(prefix))) return done("inconclusive:no-repro");
-    culprits = await ddmin(prefix, fails);
+    culprits = await ddmin(prefix, fails, options.prior);
   }
   evidence.push({ label: "culprit→victim", order: [...culprits, victim], result: "1/1 failed" });
 

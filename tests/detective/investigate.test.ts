@@ -290,3 +290,33 @@ describe("evenSample", () => {
     expect(evenSample([1, 2], 0)).toEqual([]);
   });
 });
+
+describe("investigate with prior culprits from case memory", () => {
+  it("proves the same culprit in fewer experiments when the prior culprit still reproduces", async () => {
+    const prefix = tests(60);
+    const c = prefix[41]!;
+    const plain = fakeExec((before) => before.includes(c));
+    const hinted = fakeExec((before) => before.includes(c));
+
+    const without = await investigate(VICTIM, [...prefix, VICTIM], plain);
+    const withPrior = await investigate(VICTIM, [...prefix, VICTIM], hinted, { prior: [c] });
+
+    expect(withPrior.verdict).toBe("proven");
+    expect(withPrior.culprits).toEqual(without.culprits);
+    expect(withPrior.accomplices).toEqual(without.accomplices);
+    expect(withPrior.experiments).toBeLessThan(without.experiments);
+  });
+
+  it("gives the no-hint result when the prior culprit no longer reproduces", async () => {
+    const prefix = tests(30);
+    const c = prefix[8]!;
+    const without = await investigate(VICTIM, [...prefix, VICTIM], fakeExec((before) => before.includes(c)));
+    const withPrior = await investigate(VICTIM, [...prefix, VICTIM], fakeExec((before) => before.includes(c)), {
+      prior: [prefix[20]!],
+    });
+
+    expect({ ...withPrior, experiments: 0 }).toEqual({ ...without, experiments: 0 });
+    // The stale hint is one pair, which the accomplice scan runs anyway.
+    expect(withPrior.experiments).toBeLessThanOrEqual(without.experiments + 1);
+  });
+});

@@ -7,10 +7,19 @@
  * subset is asked about at most once. The result is 1-minimal: it fails, and
  * removing any single test from it makes it pass.
  *
+ * `hint` (e.g. culprits recalled from an earlier night) is tested as the first
+ * candidate set, after the whole prefix: if it still fails, the search goes on
+ * inside it only; if not, the search runs as without a hint. A hint is never a
+ * verdict: only tonight's `fails` answers decide.
+ *
  * Throws if the whole prefix does not fail, because then there is nothing to
  * minimise.
  */
-export async function ddmin(prefix: string[], fails: (subset: string[]) => Promise<boolean>): Promise<string[]> {
+export async function ddmin(
+  prefix: string[],
+  fails: (subset: string[]) => Promise<boolean>,
+  hint: readonly string[] = [],
+): Promise<string[]> {
   const answers = new Map<string, boolean>();
   const test = async (subset: string[]): Promise<boolean> => {
     const key = JSON.stringify(subset);
@@ -25,6 +34,8 @@ export async function ddmin(prefix: string[], fails: (subset: string[]) => Promi
   if (!(await test(prefix))) throw new Error("ddmin: the whole prefix does not fail");
 
   let current = prefix;
+  const hinted = prefix.filter((test) => hint.includes(test));
+  if (hinted.length > 0 && hinted.length < prefix.length && (await test(hinted))) current = hinted;
   let n = 2;
   while (current.length >= 2) {
     const chunks = split(current, n);

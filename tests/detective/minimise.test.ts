@@ -67,6 +67,37 @@ describe("ddmin", () => {
     expect(fails).toHaveBeenCalledTimes(1);
   });
 
+  it("reaches the same minimal set in fewer questions with a hint that still fails", async () => {
+    const prefix = tests(50);
+    const needed = [prefix[11]!, prefix[37]!];
+    const failsWhen = (s: string[]) => needed.every((t) => s.includes(t));
+    const plain = predicate(failsWhen);
+    const hinted = predicate(failsWhen);
+
+    const without = await ddmin(prefix, plain);
+    const withHint = await ddmin(prefix, hinted, [prefix[37]!, prefix[11]!, "tests/gone.py::test_removed"]);
+
+    expect(withHint).toEqual(without);
+    expect(withHint).toEqual(needed);
+    expect(hinted.mock.calls.length).toBeLessThan(plain.mock.calls.length);
+    // The hint is asked right after the whole prefix, in the prefix's order.
+    expect(hinted.mock.calls[1]?.[0]).toEqual(needed);
+  });
+
+  it("ignores a hint that no longer fails: the result equals the no-hint result", async () => {
+    const prefix = tests(50);
+    const c = prefix[29]!;
+    const failsWhen = (s: string[]) => s.includes(c);
+    const plain = predicate(failsWhen);
+    const hinted = predicate(failsWhen);
+
+    const without = await ddmin(prefix, plain);
+    const withHint = await ddmin(prefix, hinted, [prefix[3]!]);
+
+    expect(withHint).toEqual(without);
+    expect(hinted.mock.calls.length).toBe(plain.mock.calls.length + 1);
+  });
+
   it("throws when the whole prefix does not fail", async () => {
     await expect(ddmin(tests(4), predicate(() => false))).rejects.toThrow(/does not fail/);
   });
