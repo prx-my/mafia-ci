@@ -2,7 +2,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_PYTHON, WorkQueue, buildQueueFiles, keepSubdirs, parseCsv, type QueueEntry } from "../../src/queue/queue.js";
+import {
+  DEFAULT_PYTHON,
+  WorkQueue,
+  buildQueueFiles,
+  keepSubdirs,
+  normalizeProjectUrl,
+  parseCsv,
+  type QueueEntry,
+} from "../../src/queue/queue.js";
 
 let dir: string;
 let benchmarkDir: string;
@@ -185,6 +193,18 @@ describe("buildQueueFiles", () => {
     expect(built.cases).toEqual([
       { id: "mdutils", repo: "https://github.com/didix21/mdutils", commit: "2ef859ecc1e4f1a3e24f4150c96f61180bc57ceb" },
     ]);
+  });
+
+  it("drops every trailing slash and .git from a non-GitHub Project URL", () => {
+    expect(normalizeProjectUrl(" https://gitlab.com/o/r.git/// ")).toBe("https://gitlab.com/o/r");
+    expect(normalizeProjectUrl("https://gitlab.com/o/r//")).toBe("https://gitlab.com/o/r");
+    expect(normalizeProjectUrl("https://github.com/o/r.git///")).toBe("https://github.com/o/r");
+  });
+
+  it("names a case after the repo even when its URL ends in several slashes", async () => {
+    const csv = [CSV.split("\n")[0], "https://gitlab.com/o/Some.Repo.git///,7777777777777777777777777777777777777777,tests/test_e.py::test_e,OD,,,"].join("\n");
+    const built = await buildQueueFiles(csv, async () => "dddddddddddddddddddddddddddddddddddddddd");
+    expect(built.backlog.map((item) => [item.id, item.repo])).toEqual([["some.repo-ddddddd", "https://gitlab.com/o/Some.Repo"]]);
   });
 
   it("refuses a CSV without the IDoFT columns", async () => {

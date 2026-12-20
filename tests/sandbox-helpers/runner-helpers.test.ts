@@ -284,6 +284,8 @@ describe("checkSubdir", () => {
   it("accepts a relative path inside the repo and refuses anything else", () => {
     expect(checkSubdir("sdks/python")).toBe("sdks/python");
     expect(checkSubdir("sdks/python/")).toBe("sdks/python");
+    expect(checkSubdir("sdks/python///")).toBe("sdks/python");
+    expect(() => checkSubdir("///")).toThrow(/subdir/);
     for (const bad of ["", "/abs", "../up", "a/../../b", "a//b", "a b", "a,b", "."]) {
       expect(() => checkSubdir(bad), bad).toThrow(/subdir/);
     }

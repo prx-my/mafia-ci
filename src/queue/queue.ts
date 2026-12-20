@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { checkSubdir } from "../sandbox/runner.js";
 import { appendRecord, readRecords } from "../store/records.js";
+import { trimTrailingSlashes } from "../strings.js";
 
 /** Python for an item that names none (install triage reports it if the repo won't install). */
 export const DEFAULT_PYTHON = "3.12";
@@ -170,7 +171,7 @@ export function parseCsv(text: string): string[][] {
 
 /** A case id from the repo name (lowercase), with `suffix` when given; unique among `used`. */
 function caseIdFor(repo: string, used: Set<string>, suffix?: string): string {
-  const name = basename(repo.replace(/\/+$/, "")).replace(/\.git$/, "").toLowerCase().replace(/[^a-z0-9_.-]/g, "-").replace(/^[^a-z0-9]+/, "") || "repo";
+  const name = basename(trimTrailingSlashes(repo)).replace(/\.git$/, "").toLowerCase().replace(/[^a-z0-9_.-]/g, "-").replace(/^[^a-z0-9]+/, "") || "repo";
   const base = suffix ? `${name}-${suffix}` : name;
   let id = base;
   for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
@@ -187,7 +188,7 @@ export function normalizeProjectUrl(url: string): string {
   const trimmed = url.trim();
   const github = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/\s]+)\/([^/\s#?]+)/i.exec(trimmed);
   if (github) return `https://github.com/${github[1]}/${(github[2] as string).replace(/\.git$/i, "")}`;
-  return trimmed.replace(/\/+$/, "").replace(/\.git$/i, "");
+  return trimTrailingSlashes(trimmed).replace(/\.git$/i, "");
 }
 
 export interface BuiltQueue {

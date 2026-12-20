@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { bin } from "../bin.js";
 import type { ExperimentResult, Outcome } from "../store/experiments.js";
+import { byCodeUnits, trimTrailingSlashes } from "../strings.js";
 import { collectionFailureReason, isPytestExit } from "./collection.js";
 import { declaredTestExtras, testDepsFromLog, testDepsScript, testRequirementFiles, type TestDeps } from "./test-deps.js";
 
@@ -61,18 +62,6 @@ export function workdirName(url: string, commit: string, python: string): string
   return `${name}-${urlHash}-${commit.slice(0, 12)}-py${python}`;
 }
 
-function trimTrailingSlashes(text: string): string {
-  let end = text.length;
-  while (end > 0 && text[end - 1] === "/") end--;
-  return text.slice(0, end);
-}
-
-/** Plain UTF-16 code unit order, the order `Array.prototype.sort()` uses by default. */
-function byCodeUnits(a: string, b: string): number {
-  if (a < b) return -1;
-  return a > b ? 1 : 0;
-}
-
 /** The top-level `requirements*.txt` files among a repo's entries, in code unit order. */
 export function requirementsFiles(entries: string[]): string[] {
   return entries.filter((f) => /^requirements.*\.txt$/.test(f)).sort(byCodeUnits);
@@ -110,7 +99,7 @@ export function finalOutcomes(order: string[], recorded: Record<string, Outcome>
  * repo, without a trailing slash. Throws for anything else.
  */
 export function checkSubdir(subdir: string): string {
-  const trimmed = subdir.replace(/\/+$/, "");
+  const trimmed = trimTrailingSlashes(subdir);
   const segments = trimmed.split("/");
   if (!trimmed || !segments.every((segment) => /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(segment))) {
     throw new Error(`invalid subdir ${JSON.stringify(subdir)}: expected a relative path inside the repo, like "sdks/python"`);
