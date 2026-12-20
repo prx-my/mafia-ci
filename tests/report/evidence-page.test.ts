@@ -54,12 +54,14 @@ describe("renderEvidencePage", () => {
     });
     expect(html).toMatch(/^<!doctype html>/i);
     expect(html).toContain("3 → 2 → 1");
-    expect(html).toContain("Culprit then victim · 2 tests");
+    expect(html).toContain("Culprit → Victim");
     expect(html).toContain("5/5 failed");
     expect(html).toContain("monkeypatch.chdir(tmp)");
     expect(html).toContain('href="https://github.com/prx-my/mdutils-mafia/pull/42"');
     expect(html).toContain(`href="${sonarLink(MDUTILS_TARGET, 42).replace(/&/g, "&amp;")}"`);
-    expect(html.match(/<script>/g)).toHaveLength(1);
+    expect(html).toContain('<script src="../assets/case.js" defer></script>');
+    expect(html).toContain('<span class="bk-link l-patch">View patch ↗</span>');
+    expect(html).toContain('<div class="bk-pr">PR #42 ↗</div>');
   });
 
   it("escapes test ids and diff text", () => {
@@ -74,14 +76,14 @@ describe("renderEvidencePage", () => {
     const reason = "install failed (exit 1): × No solution found\n--- last 20 lines of the install log ---\n<pkg> was not found";
     const record: CaseRecord = { ...(nightRecords()[2] as CaseRecord), verdict: "skipped: won't install", reason };
     const html = renderEvidencePage({ record, night: NIGHT, shrink: [] });
-    expect(html).toContain("<p>Installation failed. &lt;pkg&gt; was not found</p>");
+    expect(html).toContain("<p>Installation failed. &lt;pkg&gt; was not found.</p>");
     expect(html).toContain("<pre>install failed (exit 1): × No solution found\n--- last 20 lines of the install log ---\n&lt;pkg&gt; was not found</pre>");
   });
 
   it("lists the case's notes, such as a pytest plugin fallback", () => {
     const record: CaseRecord = { ...(nightRecords()[2] as CaseRecord), notes: ["pytest plugin autoload disabled: <x>"] };
     const html = renderEvidencePage({ record, night: NIGHT, shrink: [] });
-    expect(html).toContain("<ul><li>pytest plugin autoload disabled: &lt;x&gt;</li></ul>");
+    expect(html).toContain('<ul class="facts"><li>pytest plugin autoload disabled: &lt;x&gt;</li></ul>');
   });
 
   it("says so when there is no repair, PR or gate", () => {

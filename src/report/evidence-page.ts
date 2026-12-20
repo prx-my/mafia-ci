@@ -5,7 +5,7 @@ import type { ExperimentResult, ExperimentSpec } from "../store/experiments.js";
 import { readRecords } from "../store/records.js";
 import type { CaseRecord, NightPaths } from "../workflow/night.js";
 import { renderCasePage } from "./case-page.js";
-import { caseFileMap, caseFileNames } from "./gazette-page.js";
+import { caseFileMap, caseFileNames, copyNightAssets } from "./gazette-page.js";
 import { caseFromRecord, readSavedGazette, type GazetteCase, type GazetteCounts, type GazetteFacts } from "./gazette.js";
 
 /** One recorded experiment, as `state/experiments.jsonl` holds it. */
@@ -109,7 +109,8 @@ function matchingRecord(c: GazetteCase, records: readonly CaseRecord[]): CaseRec
 
 /**
  * Writes `runs/<night>/cases/<file>` for EVERY case of the facts (log-only cases too), named by the
- * Gazette's safe-id map; a matching record adds its shrink, patch, checks and notes. Returns the paths.
+ * Gazette's safe-id map, and the night's shared `assets/` (case.css, case.js, plates); a matching
+ * record adds its shrink, patch, checks and notes. Returns the page paths.
  */
 export function writeEvidencePages(
   paths: NightPaths,
@@ -120,6 +121,8 @@ export function writeEvidencePages(
 ): string[] {
   const experiments = readRecords(join(paths.stateDir, "experiments.jsonl")) as ExperimentFact[];
   const names = caseFileNames(facts.cases.map((c) => c.caseId));
+  // The stage's shared CSS, JS and plates, once per night (unchanged files are not rewritten).
+  if (facts.cases.length) copyNightAssets(join(paths.runsDir, night));
   return facts.cases.map((c, i) => {
     const file = join(paths.runsDir, night, "cases", names[i] as string);
     const record = matchingRecord(c, records);

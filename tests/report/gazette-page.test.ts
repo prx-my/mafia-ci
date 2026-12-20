@@ -229,7 +229,15 @@ describe("saveGazette", () => {
     saveGazette(dir, { facts });
     const night = join(dir, facts.night);
     expect(readdirSync(night).sort((a, b) => a.localeCompare(b))).toEqual(["assets", "gazette.json", "gazette.md", "index.html"]);
-    expect(readdirSync(join(night, "assets")).sort((a, b) => a.localeCompare(b))).toEqual(["cat.webp", "file.webp", "night-office.webp", "wall.webp"]);
+    expect(readdirSync(join(night, "assets")).sort((a, b) => a.localeCompare(b))).toEqual([
+      "case.css",
+      "case.js",
+      "cat.webp",
+      "file.webp",
+      "night-office.webp",
+      "title.webp",
+      "wall.webp",
+    ]);
     const html = readFileSync(join(night, "index.html"), "utf8");
     expect(html).toContain("By dawn, 3 cases had");
     expect(html).not.toContain('href="cases/');

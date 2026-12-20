@@ -3,7 +3,7 @@
  * escaped, one inline style, no script, no network. Every human-facing string comes from the copy
  * desk or from the facts. `copyNightAssets` ships the shared art next to it.
  */
-import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EvidenceRow } from "../detective/investigate.js";
@@ -11,8 +11,13 @@ import { leakCopy, offlineLead, orderSummary, shortReason, shortTestName, verdic
 import { checkProse, type GazetteCase, type GazetteCounts, type GazetteFacts, type GazetteProse } from "./gazette.js";
 import type { ScoreTotals } from "./score.js";
 
-/** The art a night folder ships (cat-avatar.png is for bot configuration only). */
-export const REPORT_ART = ["night-office.webp", "wall.webp", "file.webp", "cat.webp"] as const;
+/**
+ * What a night folder's `assets/` ships: the plates, the status-bar logo, and the case pages' shared
+ * stage CSS and JS (cat-avatar.png is for bot configuration only).
+ */
+export const REPORT_ART = ["night-office.webp", "wall.webp", "file.webp", "cat.webp", "title.webp", "case.css", "case.js"] as const;
+
+const sameFile = (a: string, b: string) => statSync(a).size === statSync(b).size && readFileSync(a).equals(readFileSync(b));
 
 /** `assets/report` of the project, found upwards from this module (src or dist). */
 export function defaultAssetsDir(): string {
@@ -33,7 +38,7 @@ export function copyNightAssets(nightDir: string, from: string = defaultAssetsDi
     const source = join(from, name);
     const target = join(to, name);
     if (!existsSync(source)) continue;
-    if (!existsSync(target) || statSync(target).size !== statSync(source).size) {
+    if (!existsSync(target) || !sameFile(source, target)) {
       mkdirSync(to, { recursive: true });
       copyFileSync(source, target);
     }
