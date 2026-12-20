@@ -17,6 +17,8 @@ export const INSTALL_TIMEOUT_MS = 300_000;
 /** Inside the container, the workdir is mounted here. */
 const MOUNT = "/work";
 const VENV_PYTHON = `${MOUNT}/.venv/bin/python`;
+/** The image's PYTHONPATH (docker/Dockerfile): where `mafia_runner.py` is installed. */
+const RUNNER_PYTHONPATH = "/opt/mafia";
 /** Written after a successful install; its content is the image it was installed with. */
 const INSTALL_MARKER = join(".mafia", "install-ok");
 const OUTCOMES: ReadonlySet<string> = new Set(["passed", "failed", "error", "skipped", "timeout"]);
@@ -34,6 +36,8 @@ export interface PreparedRepo {
   image: string;
   installOk: boolean;
   reason?: string;
+  /** For a package: the install step that worked, for the case evidence. */
+  installStep?: InstallStep;
 }
 
 /** Where case workdirs live. Colima shares only the home directory, hence the default. */
@@ -115,7 +119,7 @@ export function containerWorkdir(subdir: string | undefined): string {
  * Node ids stay relative to the repo root (`--rootdir`); from a `subdir`, files are named by their
  * path under the mount.
  */
-export function pytestRunArgs(order: string[], runDir: string, subdir?: string): string[] {
+export function pytestRunArgs(order: string[], runDir: string, subdir?: string, extra: readonly string[] = []): string[] {
   const files = [...new Set(order.map((id) => id.split("::")[0] ?? id))].map((file) => (subdir ? `${MOUNT}/${file}` : file));
   return [
     VENV_PYTHON, "-m", "pytest",
@@ -123,26 +127,92 @@ export function pytestRunArgs(order: string[], runDir: string, subdir?: string):
     "-q", `--rootdir=${MOUNT}`, "--continue-on-collection-errors",
     "--mafia-order", `${runDir}/order.json`,
     "--mafia-result", `${runDir}/result.jsonl`,
+    ...extra,
     ...files,
   ];
 }
 
-/** The install command: `uv venv`, then `uv pip install` of the package (if it is one), pytest and requirements files. */
+/**
+ * How the repo got installed, tried in this order: the package editable, then non-editable (an old
+ * build backend without `build_editable`, e.g. poetry's), then only pytest and the requirements
+ * files with the package on PYTHONPATH at run time. A plain test folder has only the last step.
+ */
+export type InstallStep = "editable" | "non-editable" | "requirements-only";
+const INSTALL_STEPS: readonly InstallStep[] = ["editable", "non-editable", "requirements-only"];
+const INSTALL_STEP_OK = "[mafia-ci] install step ok: ";
+/** Written after a successful install of a package; its content is the {@link InstallStep} that worked. */
+const INSTALL_STEP_FILE = join(".mafia", "install-step");
+
+/**
+ * The install command: `uv venv`, then `uv pip install` of pytest and the requirements files with
+ * the package editable, else non-editable, else without the package (see {@link InstallStep}). It
+ * logs `[mafia-ci] install step ok: <step>` for the step that worked.
+ */
 export function installArgs(repo: { installable: boolean; requirements: string[] }): string[] {
-  const script =
-    `uv venv --quiet --python /usr/local/bin/python3 ${MOUNT}/.venv && ` +
-    `uv pip install --quiet --python ${VENV_PYTHON} "$@"`;
-  const packages = [
-    ...(repo.installable ? ["-e", "."] : []),
-    "pytest",
-    ...repo.requirements.flatMap((file) => ["-r", file]),
+  const pip = `uv pip install --quiet --python ${VENV_PYTHON}`;
+  const steps: [InstallStep, string][] = [
+    ...(repo.installable ? ([["editable", "-e . "], ["non-editable", ". "]] as [InstallStep, string][]) : []),
+    ["requirements-only", ""],
   ];
-  return ["sh", "-ec", script, "sh", ...packages];
+  const script = [
+    `uv venv --quiet --python /usr/local/bin/python3 ${MOUNT}/.venv`,
+    ...steps.map(
+      ([step, pkg]) =>
+        `if ${pip} ${pkg}pytest "$@"; then echo '${INSTALL_STEP_OK}${step}'; exit 0; fi; ` +
+        `echo '[mafia-ci] install step failed: ${step}'`,
+    ),
+    "exit 1",
+  ].join("\n");
+  return ["sh", "-ec", script, "sh", ...repo.requirements.flatMap((file) => ["-r", file])];
+}
+
+/** The install step the install log says worked, if any. */
+export function installStepFromLog(log: string): InstallStep | undefined {
+  const line = log.split("\n").find((l) => l.startsWith(INSTALL_STEP_OK));
+  const step = line?.slice(INSTALL_STEP_OK.length).trim();
+  return INSTALL_STEPS.find((s) => s === step);
+}
+
+/** Container env a run needs for the install step: the package on PYTHONPATH when it was not installed. */
+export function installEnv(step: InstallStep | undefined, subdir: string | undefined): string[] {
+  // `--env PYTHONPATH` replaces the image's, which holds our pytest plugin: keep it first.
+  return step === "requirements-only" ? [`PYTHONPATH=${RUNNER_PYTHONPATH}:${containerWorkdir(subdir)}`] : [];
+}
+
+/** Lines of the container output an `error` outcome's result keeps. */
+const ERROR_TAIL_LINES = 20;
+
+/**
+ * For a run where a test ended `error` (not collected, or pytest died before reporting): the
+ * container output's last lines (stdout and stderr), so the record says why. Else undefined.
+ */
+export function errorTail(outcomes: Record<string, Outcome>, log: string): string | undefined {
+  if (!Object.values(outcomes).includes("error")) return undefined;
+  const text = log.trimEnd();
+  return text.trim() ? text.split("\n").slice(-ERROR_TAIL_LINES).join("\n") : "(the container printed nothing)";
+}
+
+/** The case-evidence note saying which install step installed the package. */
+export function installNote(step: InstallStep): string {
+  if (step === "editable") return "install: editable (uv pip install -e .)";
+  if (step === "non-editable") return "install: non-editable (uv pip install .), after the editable install failed";
+  return "install: requirements files only, with the package on PYTHONPATH at run time, after the editable and non-editable installs failed";
+}
+
+/** The install step recorded in a prepared workdir, if a package was installed there. */
+function recordedInstallStep(workdir: string): InstallStep | undefined {
+  const step = readText(join(workdir, INSTALL_STEP_FILE)).trim();
+  return INSTALL_STEPS.find((s) => s === step);
 }
 
 /** What pytest prints when a third-party plugin (an entry point) fails to import. */
 const PLUGIN_LOAD_ERROR = "Error while loading plugin";
 const AUTOLOAD_OFF = "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1";
+/**
+ * With autoload off, ini `addopts` may name options of plugins that no longer load (pingouin's
+ * setup.cfg has `--cov`), so the fallback clears them too.
+ */
+const CLEAR_ADDOPTS = ["-o", "addopts="];
 /** Written once a run needed plugin autoload off; its content is the plugin error. */
 const AUTOLOAD_OFF_MARKER = join(".mafia", "plugin-autoload-off");
 
@@ -154,30 +224,32 @@ export function pluginLoadError(log: string): string | undefined {
     .find((line) => line.includes(PLUGIN_LOAD_ERROR));
 }
 
-const fallbackNote = (error: string) => `pytest plugin autoload disabled (${AUTOLOAD_OFF}, -p mafia_runner kept): ${error}`;
+const fallbackNote = (error: string) =>
+  `pytest plugin autoload disabled (${AUTOLOAD_OFF} and ${CLEAR_ADDOPTS.join(" ")}, -p mafia_runner kept): ${error}`;
 
 /**
- * Runs one pytest attempt with the container env it gets. When it fails with pytest's "Error while
- * loading plugin" (an old third-party plugin that no longer imports), retries once with
- * PYTEST_DISABLE_PLUGIN_AUTOLOAD=1; our plugin is loaded with `-p mafia_runner` either way. The
- * workdir remembers the fallback, so later runs start with autoload off. `fallback` says why.
+ * Runs one pytest attempt with the container env and extra pytest args it gets. When it fails with
+ * pytest's "Error while loading plugin" (an old third-party plugin that no longer imports), retries
+ * once with PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 and `-o addopts=` (ini addopts may need the plugins
+ * now off); our plugin is loaded with `-p mafia_runner` either way. The workdir remembers the
+ * fallback, so later runs start with it. `fallback` says why.
  */
 export async function withPluginFallback<T>(
   workdir: string,
-  attempt: (env: string[]) => Promise<{ value: T; failed: boolean; logPath: string }>,
+  attempt: (env: string[], args: string[]) => Promise<{ value: T; failed: boolean; logPath: string }>,
 ): Promise<{ value: T; fallback?: string }> {
   const marker = join(workdir, AUTOLOAD_OFF_MARKER);
   if (existsSync(marker)) {
     const error = readText(marker);
-    return { value: (await attempt([AUTOLOAD_OFF])).value, fallback: fallbackNote(error) };
+    return { value: (await attempt([AUTOLOAD_OFF], [...CLEAR_ADDOPTS])).value, fallback: fallbackNote(error) };
   }
-  const first = await attempt([]);
+  const first = await attempt([], []);
   const error = first.failed ? pluginLoadError(readText(first.logPath)) : undefined;
   if (!error) return { value: first.value };
   mkdirSync(dirname(marker), { recursive: true });
   writeFileSync(marker, error);
-  appendFileSync(first.logPath, `\n[mafia-ci] ${error}: retrying with ${AUTOLOAD_OFF}\n`);
-  return { value: (await attempt([AUTOLOAD_OFF])).value, fallback: fallbackNote(error) };
+  appendFileSync(first.logPath, `\n[mafia-ci] ${error}: retrying with ${AUTOLOAD_OFF} ${CLEAR_ADDOPTS.join(" ")}\n`);
+  return { value: (await attempt([AUTOLOAD_OFF], [...CLEAR_ADDOPTS])).value, fallback: fallbackNote(error) };
 }
 
 /** Lines of the install log a failed install's reason ends with. */
@@ -222,7 +294,8 @@ export async function prepareRepo(url: string, commit: string, python: string, s
   const marker = join(workdir, INSTALL_MARKER);
   const installed = sub ? `${image}\n${sub}` : image;
   if (existsSync(marker) && readFileSync(marker, "utf8") === installed && (await headIs(workdir, commit))) {
-    return { workdir, image, installOk: true };
+    const installStep = recordedInstallStep(workdir);
+    return { workdir, image, installOk: true, ...(installStep ? { installStep } : {}) };
   }
 
   rmSync(workdir, { recursive: true, force: true });
@@ -260,8 +333,10 @@ export async function prepareRepo(url: string, commit: string, python: string, s
   if (run.code !== 0) {
     return { workdir, image, installOk: false, reason: installFailureReason(run.code, readText(logFile)) };
   }
+  const installStep = installable ? installStepFromLog(readText(logFile)) : undefined;
+  if (installStep) writeFileSync(join(workdir, INSTALL_STEP_FILE), installStep);
   writeFileSync(marker, installed);
-  return { workdir, image, installOk: true };
+  return { workdir, image, installOk: true, ...(installStep ? { installStep } : {}) };
 }
 
 /**
@@ -284,7 +359,7 @@ export async function runOrder(
     writeFileSync(logPath, "empty order: nothing to run\n");
     return { outcomes: {}, durationMs: 0, logPath };
   }
-  const { value } = await withPluginFallback(workdir, async (env) => {
+  const { value } = await withPluginFallback(workdir, async (env, extra) => {
     const runId = randomUUID();
     const hostRun = join(workdir, ".mafia", "runs", runId);
     mkdirSync(hostRun, { recursive: true });
@@ -297,15 +372,17 @@ export async function runOrder(
       network: false,
       timeoutMs,
       logFile: logPath,
-      env,
+      env: [...env, ...installEnv(recordedInstallStep(workdir), subdir)],
       cwd: containerWorkdir(subdir),
-      command: pytestRunArgs(ids, `${MOUNT}/.mafia/runs/${runId}`, subdir),
+      command: pytestRunArgs(ids, `${MOUNT}/.mafia/runs/${runId}`, subdir, extra),
     });
     const durationMs = Date.now() - started;
     failOnDockerError(run, logPath);
     const resultFile = join(hostRun, "result.jsonl");
     const recorded = existsSync(resultFile) ? parseResultLines(readFileSync(resultFile, "utf8")) : {};
-    const result: ExperimentResult = { outcomes: finalOutcomes(ids, recorded, run.timedOut), durationMs, logPath };
+    const outcomes = finalOutcomes(ids, recorded, run.timedOut);
+    const tailText = errorTail(outcomes, readText(logPath));
+    const result: ExperimentResult = { outcomes, durationMs, logPath, ...(tailText ? { errorTail: tailText } : {}) };
     // Nothing reported and not killed: pytest may have died before collecting.
     return { value: result, failed: !run.timedOut && Object.keys(recorded).length === 0, logPath };
   });
@@ -318,7 +395,7 @@ export async function runOrder(
  * plugin would not load.
  */
 export async function listTests(workdir: string, image: string, subdir?: string): Promise<Collection> {
-  const { value, fallback } = await withPluginFallback(workdir, async (env) => {
+  const { value, fallback } = await withPluginFallback(workdir, async (env, extra) => {
     const runId = randomUUID();
     const hostRun = join(workdir, ".mafia", "runs", runId);
     mkdirSync(hostRun, { recursive: true });
@@ -329,12 +406,13 @@ export async function listTests(workdir: string, image: string, subdir?: string)
       network: false,
       timeoutMs: INSTALL_TIMEOUT_MS,
       logFile: logPath,
-      env,
+      env: [...env, ...installEnv(recordedInstallStep(workdir), subdir)],
       cwd: containerWorkdir(subdir),
       command: [
         VENV_PYTHON, "-m", "pytest", "--collect-only", "-q",
         "-p", "mafia_runner", "-p", "no:randomly", "-p", "no:cacheprovider",
         `--rootdir=${MOUNT}`, "--mafia-collect", `${MOUNT}/.mafia/runs/${runId}/collected.json`,
+        ...extra,
       ],
     });
     if (run.timedOut) throw new Error(`test collection timed out; see ${logPath}`);

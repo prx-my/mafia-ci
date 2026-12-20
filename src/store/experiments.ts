@@ -16,6 +16,8 @@ export interface ExperimentResult {
   outcomes: Record<string, Outcome>;
   durationMs: number;
   logPath: string;
+  /** When a test ended `error`: the container output's last lines (stdout and stderr). */
+  errorTail?: string;
 }
 
 interface ExperimentRecord {

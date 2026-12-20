@@ -80,7 +80,7 @@ describe("listTests", () => {
     expect(collection.notes).toBeUndefined();
   }, 120_000);
 
-  it("falls back to plugin autoload off when a third-party pytest plugin will not load", async () => {
+  it("falls back to plugin autoload off, ini addopts cleared, when a third-party pytest plugin will not load", async () => {
     // pingouin's case: an installed pytest11 entry point whose module no longer imports.
     writeFileSync(join(source, "broken_plugin.py"), "from py.builtin import _basestring\n");
     writeFileSync(
@@ -96,6 +96,9 @@ describe("listTests", () => {
         'py-modules = ["broken_plugin"]',
         "[project.entry-points.pytest11]",
         'broken = "broken_plugin"',
+        // pingouin's setup.cfg: an addopt that needs a plugin autoload loads (pytest-cov).
+        "[tool.pytest.ini_options]",
+        'addopts = "--cov"',
         "",
       ].join("\n"),
     );
@@ -106,9 +109,35 @@ describe("listTests", () => {
 
     const collection = await listTests(broken.workdir, broken.image);
     expect(collection.tests).toContain(VICTIM);
-    expect(collection.notes?.[0]).toMatch(/^pytest plugin autoload disabled \(PYTEST_DISABLE_PLUGIN_AUTOLOAD=1, -p mafia_runner kept\): Error while loading plugin/);
+    expect(collection.notes?.[0]).toMatch(/^pytest plugin autoload disabled \(PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 and -o addopts=, -p mafia_runner kept\): Error while loading plugin/);
     const result = await runOrder(broken.workdir, broken.image, [LEAK, VICTIM]);
     expect(result.outcomes).toEqual({ [LEAK]: "passed", [VICTIM]: "failed" });
+  }, 900_000);
+});
+
+describe("the install fallback chain", () => {
+  it("installs requirements only and runs with the package on PYTHONPATH when the package will not build", async () => {
+    // pygraph's case: a build backend that cannot build the package (here: neither editable nor a wheel).
+    writeFileSync(join(source, "nobuild.py"), "def __getattr__(name):\n    raise AttributeError(name)\n");
+    writeFileSync(
+      join(source, "pyproject.toml"),
+      ['[build-system]', "requires = []", 'build-backend = "nobuild"', 'backend-path = ["."]', ""].join("\n"),
+    );
+    mkdirSync(join(source, "mylib"), { recursive: true });
+    writeFileSync(join(source, "mylib", "__init__.py"), "VALUE = 1\n");
+    mkdirSync(join(source, "tests_pkg"), { recursive: true });
+    writeFileSync(join(source, "tests_pkg", "test_import.py"), "import mylib\n\n\ndef test_import():\n    assert mylib.VALUE == 1\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "unbuildable package");
+    const head = git("rev-parse", "HEAD");
+
+    const prepared = await prepareRepo(source, head, "3.12");
+    expect(prepared).toMatchObject({ installOk: true, installStep: "requirements-only" });
+    const again = await prepareRepo(source, head, "3.12");
+    expect(again.installStep).toBe("requirements-only");
+    const result = await runOrder(prepared.workdir, prepared.image, ["tests_pkg/test_import.py::test_import"]);
+    expect(result.outcomes, result.errorTail).toEqual({ "tests_pkg/test_import.py::test_import": "passed" });
+    expect(result.errorTail).toBeUndefined();
   }, 900_000);
 });
 

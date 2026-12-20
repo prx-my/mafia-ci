@@ -1,3 +1,4 @@
+import type { InstallStep } from "../../src/sandbox/runner.js";
 import type { SandboxDeps } from "../../src/workflow/steps.js";
 import type { ExperimentResult, Outcome } from "../../src/store/experiments.js";
 
@@ -12,13 +13,20 @@ export const ODREPO_SUITE = [LEAK, VICTIM, OK, PARAM];
  * fails when test_leak ran before it. `delayMs` makes each experiment take time,
  * so a test can kill the process mid-investigation.
  */
-export function fakeOdrepo(opts: { delayMs?: number; failAfter?: number; installOk?: boolean; collectNotes?: string[] } = {}) {
+export function fakeOdrepo(
+  opts: { delayMs?: number; failAfter?: number; installOk?: boolean; collectNotes?: string[]; installStep?: InstallStep } = {},
+) {
   const runs: string[][] = [];
   const sandbox: SandboxDeps = {
     async prepareRepo(url, commit, python) {
       const image = `mafia-py:${python}`;
       if (opts.installOk === false) return { workdir: `/fake/${commit}`, image, installOk: false, reason: "install failed" };
-      return { workdir: `/fake/${url.replace(/\W+/g, "_")}-${commit}`, image, installOk: true };
+      return {
+        workdir: `/fake/${url.replace(/\W+/g, "_")}-${commit}`,
+        image,
+        installOk: true,
+        ...(opts.installStep ? { installStep: opts.installStep } : {}),
+      };
     },
     async listTests() {
       return { tests: [...ODREPO_SUITE], ...(opts.collectNotes ? { notes: opts.collectNotes } : {}) };
