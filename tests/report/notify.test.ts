@@ -94,7 +94,7 @@ describe("Discord messages", () => {
     const posted = JSON.stringify([totalsMessage(smoke), ...smoke.cases.map((c) => caseMessage(c, smoke.night))]);
     expect(posted).toContain("Collection stopped. Python couldn't find google.");
     expect(posted).toContain("By dawn, 3 cases had a culprit.");
-    expect(posted).toContain("Original order · 230 tests · 5/5 failed");
+    expect(posted).toContain("Original order · 98 tests · 5/5 failed");
     expect(posted).not.toContain("conftest.py:26");
     expect(posted).not.toContain("ModuleNotFoundError");
     expect(posted).not.toContain("test_case_17");
@@ -202,7 +202,7 @@ describe("Slack messages", () => {
     const posted = JSON.stringify([totalsBlocks(smoke), ...smoke.cases.map((c) => caseBlocks(c, smoke.night))]);
     expect(posted).toContain("Collection stopped. Python couldn't find typing_extensions.");
     expect(posted).toContain("Full suite: 2 new failures (test_loading, test_reloading).");
-    expect(posted).toContain("Original order · 230 tests · 5/5 failed");
+    expect(posted).toContain("Original order · 98 tests · 5/5 failed");
     expect(posted).not.toContain("conftest.py:10");
     expect(posted).not.toContain("test_case_17");
   });

@@ -11,6 +11,7 @@ import {
   writeEvidencePages,
   type ExperimentFact,
 } from "../../src/report/evidence-page.js";
+import { caseFromRecord } from "../../src/report/gazette.js";
 import { appendRecord } from "../../src/store/records.js";
 import type { CaseRecord } from "../../src/workflow/night.js";
 import { CULPRIT, NIGHT, VICTIM, nightRecords } from "./fixtures.js";
@@ -53,12 +54,12 @@ describe("renderEvidencePage", () => {
     });
     expect(html).toMatch(/^<!doctype html>/i);
     expect(html).toContain("3 → 2 → 1");
-    expect(html).toContain("culprit→victim");
+    expect(html).toContain("Culprit then victim · 2 tests");
     expect(html).toContain("5/5 failed");
     expect(html).toContain("monkeypatch.chdir(tmp)");
     expect(html).toContain('href="https://github.com/prx-my/mdutils-mafia/pull/42"');
     expect(html).toContain(`href="${sonarLink(MDUTILS_TARGET, 42).replace(/&/g, "&amp;")}"`);
-    expect(html).not.toMatch(/<script/i);
+    expect(html.match(/<script>/g)).toHaveLength(1);
   });
 
   it("escapes test ids and diff text", () => {
@@ -73,20 +74,21 @@ describe("renderEvidencePage", () => {
     const reason = "install failed (exit 1): × No solution found\n--- last 20 lines of the install log ---\n<pkg> was not found";
     const record: CaseRecord = { ...(nightRecords()[2] as CaseRecord), verdict: "skipped: won't install", reason };
     const html = renderEvidencePage({ record, night: NIGHT, shrink: [] });
-    expect(html).toContain("<h2>Why</h2>");
+    expect(html).toContain("<p>Installation failed. &lt;pkg&gt; was not found</p>");
     expect(html).toContain("<pre>install failed (exit 1): × No solution found\n--- last 20 lines of the install log ---\n&lt;pkg&gt; was not found</pre>");
   });
 
   it("lists the case's notes, such as a pytest plugin fallback", () => {
     const record: CaseRecord = { ...(nightRecords()[2] as CaseRecord), notes: ["pytest plugin autoload disabled: <x>"] };
     const html = renderEvidencePage({ record, night: NIGHT, shrink: [] });
-    expect(html).toContain("<h2>Notes</h2>\n<ul>\n<li>pytest plugin autoload disabled: &lt;x&gt;</li>\n</ul>");
+    expect(html).toContain("<ul><li>pytest plugin autoload disabled: &lt;x&gt;</li></ul>");
   });
 
   it("says so when there is no repair, PR or gate", () => {
     const html = renderEvidencePage({ record: nightRecords()[2] as CaseRecord, night: NIGHT, shrink: [] });
-    expect(html).toContain("No pull request");
-    expect(html).toContain("no gate configured");
+    expect(html).toContain("No repair attempted.");
+    expect(html).toContain("No quality gate verified it.");
+    expect(html).not.toContain("Pull request #");
   });
 });
 
@@ -108,7 +110,7 @@ describe("writeEvidencePages", () => {
       appendRecord(join(stateDir, "experiments.jsonl"), { key: JSON.stringify(experiment.spec), ...experiment });
     }
 
-    const written = writeEvidencePages({ stateDir, runsDir }, NIGHT, [record], { mdutils: MDUTILS_TARGET });
+    const written = writeEvidencePages({ stateDir, runsDir }, NIGHT, { cases: [caseFromRecord(record)] }, [record], { mdutils: MDUTILS_TARGET });
 
     const file = evidencePagePath(runsDir, NIGHT, "mdutils");
     expect(file).toBe(join(runsDir, NIGHT, "cases", "mdutils.html"));
@@ -122,8 +124,27 @@ describe("writeEvidencePages", () => {
   it("links to the mdutils PR target when the caller names none", () => {
     const stateDir = join(dir, "state");
     const record = repaired();
-    const [byDefault] = writeEvidencePages({ stateDir, runsDir: join(dir, "default") }, NIGHT, [record]);
-    const [explicit] = writeEvidencePages({ stateDir, runsDir: join(dir, "explicit") }, NIGHT, [record], { mdutils: MDUTILS_TARGET });
+    const facts = { cases: [caseFromRecord(record)] };
+    const [byDefault] = writeEvidencePages({ stateDir, runsDir: join(dir, "default") }, NIGHT, facts, [record]);
+    const [explicit] = writeEvidencePages({ stateDir, runsDir: join(dir, "explicit") }, NIGHT, facts, [record], { mdutils: MDUTILS_TARGET });
     expect(readFileSync(byDefault as string, "utf8")).toBe(readFileSync(explicit as string, "utf8"));
+    expect(readFileSync(byDefault as string, "utf8")).toContain("SonarQube analysis");
+  });
+
+  it("joins only a record of the same run, and resolves page paths through the Gazette's safe-id map", () => {
+    const stateDir = join(dir, "state");
+    const runsDir = join(dir, "runs");
+    const record = repaired();
+    const stale = { ...caseFromRecord(record), commit: "0000000" };
+    const other = { ...caseFromRecord(record), caseId: "MDUTILS" };
+    const written = writeEvidencePages({ stateDir, runsDir }, NIGHT, { cases: [other, stale] }, [record]);
+    expect(written).toEqual([join(runsDir, NIGHT, "cases", "MDUTILS.html"), join(runsDir, NIGHT, "cases", "case-02.html")]);
+    // The case-02 page summarises the case alone: no enrichment from a record of another commit.
+    expect(readFileSync(written[1] as string, "utf8")).not.toContain("Verification checks");
+
+    expect(evidencePagePath(runsDir, NIGHT, "mdutils")).toBe(join(runsDir, NIGHT, "cases", "mdutils.html"));
+    writeFileSync(join(runsDir, NIGHT, "gazette.json"), JSON.stringify({ facts: { night: NIGHT, cases: [other, stale] } }));
+    expect(evidencePagePath(runsDir, NIGHT, "mdutils")).toBe(join(runsDir, NIGHT, "cases", "case-02.html"));
+    expect(evidencePagePath(runsDir, NIGHT, "MDUTILS")).toBe(join(runsDir, NIGHT, "cases", "MDUTILS.html"));
   });
 });

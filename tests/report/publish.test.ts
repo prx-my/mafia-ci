@@ -123,8 +123,11 @@ describe("the gazette and bots commands", () => {
     expect(text).toContain(`front page: ${join(paths.runsDir, NIGHT, "index.html")}`);
     const html = readFileSync(join(paths.runsDir, NIGHT, "index.html"), "utf8");
     expect(html).toContain('href="cases/mdutils.html"');
-    expect(html).not.toContain("cases/crashed.html");
-    expect(html).toContain('<details id="report-crashed">');
+    // Every case gets a page, the log-only "crashed" too, and every register row links to it.
+    expect(html).toContain('href="cases/crashed.html"');
+    expect(html).not.toContain('<details id="report-');
+    for (const href of html.matchAll(/class="entry" href="([^"]+)"/g)) expect(existsSync(join(paths.runsDir, NIGHT, href[1] as string))).toBe(true);
+    expect(readFileSync(join(paths.runsDir, NIGHT, "cases", "crashed.html"), "utf8")).toContain("docker died");
     expect(existsSync(join(paths.runsDir, NIGHT, "assets", "night-office.webp"))).toBe(true);
     expect(text).toMatch(/discord: skipped/);
     expect(text).toMatch(/slack: skipped/);

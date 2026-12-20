@@ -106,7 +106,7 @@ const external = (url: string, text: string) =>
   `<a href="${esc(url)}" rel="external noopener noreferrer">${esc(text)} <span class="ext">↗ opens online</span></a>`;
 
 /** `owner/repo` when the URL's path has exactly that shape, else undefined. */
-function repoName(repo: string): string | undefined {
+export function repoName(repo: string): string | undefined {
   const url = safeExternalUrl(repo);
   if (!url) return undefined;
   const parts = new URL(url).pathname.split("/").filter(Boolean);
@@ -118,7 +118,7 @@ function repoName(repo: string): string | undefined {
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /** The night's calendar date, parsed from its components (never today's date). */
-function nightDate(night: unknown): { iso: string; short: string; long: string } | undefined {
+export function nightDate(night: unknown): { iso: string; short: string; long: string } | undefined {
   if (typeof night !== "string") return undefined;
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(night);
   if (!match) return undefined;
@@ -164,7 +164,7 @@ function normalise(raw: Partial<GazetteCase>): GazetteCase {
 type CountKey = keyof GazetteCounts;
 const isRejected = (c: GazetteCase) => c.verdict.startsWith("repair-rejected");
 const isStopped = (c: GazetteCase) => c.verdict === "failed" || c.verdict === "open";
-const isProven = (c: GazetteCase) => Boolean(c.victim) && c.culprits.length > 0;
+export const isProven = (c: GazetteCase) => Boolean(c.victim) && c.culprits.length > 0;
 
 /** The counts buildGazette derives from the case list (the same predicates). */
 const DERIVABLE: Partial<Record<CountKey, (c: GazetteCase) => boolean>> = {
@@ -199,7 +199,7 @@ function resolveCounts(raw: Partial<GazetteCounts> | undefined, cases: GazetteCa
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** "f/r failed" as numbers, or undefined when the result is not such a fraction. */
-function parseResult(result: string): { failures: number; runs: number } | undefined {
+export function parseResult(result: string): { failures: number; runs: number } | undefined {
   const match = /^(\d+)\/(\d+) failed$/.exec(result.trim());
   if (!match) return undefined;
   const failures = Number(match[1]);
@@ -207,7 +207,7 @@ function parseResult(result: string): { failures: number; runs: number } | undef
   return failures <= runs && runs > 0 ? { failures, runs } : undefined;
 }
 
-interface Proof {
+export interface Proof {
   victim: string;
   culprits: string[];
   alone?: EvidenceRow;
@@ -217,7 +217,7 @@ interface Proof {
 }
 
 /** A complete proof: the reduced forward row [...culprits, victim] and the reverse row [victim, ...culprits]. */
-function proofOf(c: GazetteCase): Proof | undefined {
+export function proofOf(c: GazetteCase): Proof | undefined {
   if (!c.victim || !c.culprits.length) return undefined;
   const victim = c.victim;
   const reduced = c.evidence.find((r) => r.label === "culprit→victim" && same(r.order, [...c.culprits, victim]));

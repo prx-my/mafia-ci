@@ -3,7 +3,6 @@ import { dirname, join } from "node:path";
 import type { ModelDeps } from "../agents/crew.js";
 import type { PrTarget } from "../judge/github.js";
 import { writeEvidencePages } from "../report/evidence-page.js";
-import { caseFileMap } from "../report/gazette-page.js";
 import {
   buildGazette,
   loadNight,
@@ -31,7 +30,7 @@ export interface Connectors {
 const REAL_CONNECTORS: Connectors = { discord: (config) => connectDiscord(config), slack: (config) => connectSlack(config) };
 
 /**
- * Writes the night's Gazette files from the records: one evidence page per case record, then
+ * Writes the night's Gazette files from the records: one illustrated case page per Gazette case, then
  * `runs/<night>/gazette.{json,md}` and the front page `index.html` with its `assets/`. With `model`, the prose is written once (kept in gazette.json and charged
  * to the night's budget); without it, any prose saved before is kept.
  */
@@ -52,7 +51,7 @@ export async function writeGazetteFiles(
     note = written.note;
   }
   const saved: SavedGazette = { facts, ...(prose ? { prose } : {}), ...(note ? { note } : {}) };
-  const pages = writeEvidencePages(paths, night, data.cases, opts.targets, caseFileMap(facts.cases));
+  const pages = writeEvidencePages(paths, night, facts, data.cases, opts.targets);
   const markdown = saveGazette(paths.runsDir, saved);
   return { saved, markdown, html: gazettePaths(paths.runsDir, facts.night).html, pages };
 }

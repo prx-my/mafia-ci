@@ -110,7 +110,8 @@ function caseIdsOf(log: readonly Record<string, unknown>[]): string[] {
   return ids;
 }
 
-function fromRecord(record: CaseRecord): GazetteCase {
+/** One case's Gazette summary from its record. */
+export function caseFromRecord(record: CaseRecord): GazetteCase {
   const last = record.judgement?.attempts.at(-1);
   const withPr = [...(record.judgement?.attempts ?? [])].reverse().find((attempt) => attempt.pr);
   const attempts = record.repair?.status === "attempted" ? record.repair.attempts.length : 0;
@@ -159,7 +160,7 @@ export function buildGazette(night: NightData): GazetteFacts {
   const records = new Map(night.cases.map((record) => [record.caseId, record]));
   const cases = caseIdsOf(night.log).map((caseId) => {
     const record = records.get(caseId);
-    return record && finished.has(caseId) ? fromRecord(record) : unfinishedCase(caseId, night.log);
+    return record && finished.has(caseId) ? caseFromRecord(record) : unfinishedCase(caseId, night.log);
   });
   const count = (test: (c: GazetteCase) => boolean) => cases.filter(test).length;
   const counts: GazetteCounts = {

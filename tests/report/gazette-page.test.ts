@@ -77,7 +77,7 @@ describe("renderGazettePage", () => {
     expect(lead).toContain(
       "<p><code>test_create_md_file</code> didn't fail when it ran alone. It failed when <code>test_create_file</code> ran first. Put the victim first and it didn't fail.</p>",
     );
-    expect(lead).toContain("Original order · 230 tests");
+    expect(lead).toContain("Original order · 98 tests");
     expect(lead).toContain("Culprit then victim · 2 tests");
     expect(lead).toContain("8/8 checks passed · No gate");
     expect(lead).toContain("Leak not classified");

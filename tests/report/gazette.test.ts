@@ -143,7 +143,7 @@ describe("renderGazette", () => {
     expect(text).toContain("- **beam**: Collection stopped. Python couldn't find google.");
     expect(text).toContain("- **pyro5**: Fresh orders, seed 9: testGetInterface failed.");
     expect(text).toContain("- **breathe**: Full suite: 2 new failures (test_loading, test_reloading).");
-    expect(text).toContain("culprit→victim  Original order · 230 tests · 5/5 failed");
+    expect(text).toContain("culprit→victim  Original order · 98 tests · 5/5 failed");
     expect(text).not.toContain("conftest.py:26");
     expect(text).not.toContain("test_case_17");
     for (const line of text.split("\n")) expect(line.length).toBeLessThanOrEqual(200);

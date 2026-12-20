@@ -47,6 +47,25 @@ const empty = (caseId: string, verdict: string, repo = `https://github.com/examp
 
 const failed = (caseId: string, reason: string): GazetteCase => ({ ...empty(caseId, "failed", ""), commit: "", reasons: [reason] });
 
+const BN = "tests/test_bottle_neck.py";
+
+/** bottle-neck-ebc670a: persuasive-looking rows, but no proven victim (inconclusive). */
+function bottleNeck(): GazetteCase {
+  const [handler, cbv, mount, plugin] = ["test_handler_register_class_pass", "test_router_register_handler_cbv_pass", "test_router_mount_pass", "test_handler_add_plugin_class_based"].map(
+    (name) => `${BN}::${name}`,
+  ) as [string, string, string, string];
+  return {
+    ...empty("bottle-neck-ebc670a", "inconclusive:no-repro", "https://github.com/agile4you/bottle-neck"),
+    evidence: [
+      { label: "alone", order: [handler], result: "0/5 failed" },
+      { label: "culprit→victim", order: [cbv, mount, plugin, handler], result: "5/5 failed" },
+      { label: "culprit→victim", order: [cbv, mount, handler], result: "1/1 failed" },
+      { label: "reverse", order: [handler, cbv, mount], result: "0/1 failed" },
+      { label: "alone", order: [mount], result: "5/5 failed" },
+    ],
+  };
+}
+
 /** The smoke night's facts, reduced to what the copy desk reads (13 cases, the real counts). */
 export function smokeFacts(): GazetteFacts {
   const accomplices = ["test_append_end", "test_read", "test_create_file_case_1", "test_create_file_case_0", "test_rewrite_all_file", "test_append_second_line"].map(
@@ -61,7 +80,8 @@ export function smokeFacts(): GazetteFacts {
     leakExplanation: "ANTHROPIC_API_KEY is not set; no model was called",
     evidence: [
       { label: "alone", order: [MD_VICTIM], result: "0/5 failed" },
-      { label: "culprit→victim", order: longOrder().map((t, i) => (i === 100 ? MD_CULPRIT : t)), result: "5/5 failed" },
+      // The smoke night's original order has 98 tests, the culprit among them and the victim last.
+      { label: "culprit→victim", order: longOrder(98).map((t, i) => (i === 40 ? MD_CULPRIT : t)), result: "5/5 failed" },
       { label: "culprit→victim", order: [MD_CULPRIT, MD_VICTIM], result: "1/1 failed" },
       { label: "reverse", order: [MD_VICTIM, MD_CULPRIT], result: "0/1 failed" },
     ],
@@ -112,7 +132,7 @@ export function smokeFacts(): GazetteFacts {
     empty("mdutils-clean", "no victims"),
     failed("proxy.py-fec682b", PROXY_REASON),
     empty("ecs-crd-cli-d90757d", "skipped: fewer than two tests: no order to shuffle"),
-    empty("bottle-neck-ebc670a", "inconclusive:no-repro"),
+    bottleNeck(),
     failed("typeguard-0322f44", TYPEGUARD_REASON),
   ];
   return {
