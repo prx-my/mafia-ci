@@ -13,6 +13,8 @@ export interface TestDeps {
   failed: string[];
   /** Extras tried on a guess (setup.py) that the package turned out not to have. */
   undeclared: string[];
+  /** Distributions a missing module asked for but the project does not declare (never installed). */
+  notInstalled?: string[];
 }
 
 const LOG = "[mafia-ci] test deps";
@@ -123,12 +125,158 @@ export function testDepsFromLog(log: string): TestDeps {
   return { installed: labelled(OK), failed: labelled(FAILED), undeclared: labelled(UNDECLARED) };
 }
 
+/**
+ * Import names whose distribution on PyPI is named otherwise. Any other module's distribution is
+ * its name with `_` → `-` (see {@link distributionFor}).
+ */
+export const MODULE_DISTRIBUTIONS: ReadonlyMap<string, string> = new Map([
+  ["google", "protobuf"],
+  ["yaml", "PyYAML"],
+  ["PIL", "Pillow"],
+  ["cv2", "opencv-python-headless"],
+  ["sklearn", "scikit-learn"],
+  ["bs4", "beautifulsoup4"],
+  ["dateutil", "python-dateutil"],
+  ["attr", "attrs"],
+  ["jwt", "PyJWT"],
+  ["dotenv", "python-dotenv"],
+  ["serial", "pyserial"],
+  ["zmq", "pyzmq"],
+  ["git", "GitPython"],
+  ["OpenSSL", "pyOpenSSL"],
+  ["Crypto", "pycryptodome"],
+  ["pytest_cov", "pytest-cov"],
+  ["magic", "python-magic"],
+]);
+
+/** A top-level module name: the only thing the missing-module step will ever install for. */
+const MODULE_NAME = /^[A-Za-z_]\w*$/;
+/** A dotted module path, like `google.protobuf.wrappers_pb2`. */
+const DOTTED_MODULE = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$/;
+
+/** The distribution that provides top-level module `module`, or undefined for a name that is not one. */
+export function distributionFor(module: string): string | undefined {
+  if (!MODULE_NAME.test(module)) return undefined;
+  return MODULE_DISTRIBUTIONS.get(module) ?? module.replace(/_/g, "-");
+}
+
+const MISSING_MODULE = /No module named '([^']*)'/;
+const PLUGIN_IMPORT = /Error importing plugin (?:'([^']*)'|"([^"]*)")/;
+
+/**
+ * The top-level module a failed collection log says is missing: from the first line with pytest's
+ * `Error importing plugin 'X'` / `"X"` or Python's `No module named 'X'` (a dotted `X` gives its first
+ * part). Undefined when there is none, or when that first one is not a plain module path (a path,
+ * a URL, shell text) or is a submodule of a module that exists (`'py' is not a package`).
+ */
+export function missingModuleFromLog(log: string): string | undefined {
+  for (const line of log.split("\n")) {
+    const match = PLUGIN_IMPORT.exec(line) ?? MISSING_MODULE.exec(line);
+    if (!match) continue;
+    const name = match.slice(1).find((group) => group !== undefined) ?? "";
+    if (!DOTTED_MODULE.test(name) || line.includes("is not a package")) return undefined;
+    return name.split(".")[0];
+  }
+  return undefined;
+}
+
+/** How many missing modules the install container installs, at most, before it stops. */
+export const MAX_MISSING_MODULE_ROUNDS = 3;
+
+/** PEP 503 name normalization: lowercase, runs of `-`, `_` and `.` as one `-`. */
+export const normalizeDistribution = (name: string): string => name.toLowerCase().replace(/[-_.]+/g, "-");
+
+/**
+ * The project files whose text may declare a distribution, besides the top-level
+ * `requirements*.txt` and `requirements/*.txt`.
+ */
+export const DECLARING_FILES = ["pyproject.toml", "setup.cfg", "setup.py", "tox.ini", "noxfile.py", "Pipfile", "environment.yml"] as const;
+
+/**
+ * Every name-like token in the project's dependency files, PEP 503 normalized: a distribution is
+ * declared when its normalized name is one of them (a requirement line, a TOML or ini value, a
+ * quoted string in setup.py or noxfile.py, a conda or Pipfile entry).
+ */
+export function declaredNames(texts: readonly string[]): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const text of texts) {
+    for (const token of text.match(/[A-Za-z0-9][A-Za-z0-9._-]*/g) ?? []) names.add(normalizeDistribution(token));
+  }
+  return names;
+}
+
+/**
+ * What happened to one module the collection check said was missing: its distribution installed,
+ * failed to install, or refused because it is neither in {@link MODULE_DISTRIBUTIONS} nor declared
+ * by the project (a guessed name could be anyone's package on PyPI).
+ */
+export interface MissingModuleStep {
+  module: string;
+  distribution: string;
+  status: "installed" | "failed" | "not declared";
+}
+
+/**
+ * The install container's safety net: runs `check` (a collection; its log when it failed, else
+ * undefined) and, while it fails on a missing module, installs that module's distribution and
+ * checks again, for at most `maxRounds` installs. Installs only a distribution the module maps to
+ * in {@link MODULE_DISTRIBUTIONS} or one the project declares (`declared`, PEP 503 normalized names,
+ * see {@link declaredNames}); any other is recorded `not declared` and ends it. Also stops at the
+ * first install that fails, a distribution already tried, a module the repo has itself
+ * (`isLocal`), or a failure that names no module. Never used in a test run.
+ */
+export async function installMissingModules(
+  io: {
+    check: () => Promise<string | undefined>;
+    install: (distribution: string) => Promise<boolean>;
+    declared: ReadonlySet<string>;
+    isLocal?: (module: string) => boolean;
+  },
+  maxRounds = MAX_MISSING_MODULE_ROUNDS,
+): Promise<MissingModuleStep[]> {
+  const steps: MissingModuleStep[] = [];
+  const tried = new Set<string>();
+  for (let round = 0; round < maxRounds; round++) {
+    const log = await io.check();
+    if (log === undefined) break;
+    const module = missingModuleFromLog(log);
+    if (module === undefined || io.isLocal?.(module)) break;
+    const distribution = distributionFor(module);
+    if (distribution === undefined || tried.has(distribution)) break;
+    tried.add(distribution);
+    if (!MODULE_DISTRIBUTIONS.has(module) && !io.declared.has(normalizeDistribution(distribution))) {
+      steps.push({ module, distribution, status: "not declared" });
+      break;
+    }
+    const ok = await io.install(distribution);
+    steps.push({ module, distribution, status: ok ? "installed" : "failed" });
+    if (!ok) break;
+  }
+  return steps;
+}
+
+/**
+ * The test dependencies with the missing-module steps added, labelled `<distribution> for the
+ * missing module <module>`; a refused one goes to `notInstalled` by its distribution name.
+ */
+export function withMissingModules(deps: TestDeps, steps: readonly MissingModuleStep[]): TestDeps {
+  const label = (step: MissingModuleStep) => `${step.distribution} for the missing module ${step.module}`;
+  const refused = steps.filter((s) => s.status === "not declared").map((s) => s.distribution);
+  return {
+    ...deps,
+    installed: [...deps.installed, ...steps.filter((s) => s.status === "installed").map(label)],
+    failed: [...deps.failed, ...steps.filter((s) => s.status === "failed").map(label)],
+    ...(refused.length ? { notInstalled: [...(deps.notInstalled ?? []), ...refused] } : {}),
+  };
+}
+
 /** The case-evidence note saying which test dependencies were installed, if any step ran. */
 export function testDepsNote(deps: TestDeps): string | undefined {
   const parts = [
     ...(deps.installed.length ? [`installed ${deps.installed.join(", ")}`] : []),
     ...(deps.failed.length ? [`failed (best effort): ${deps.failed.join(", ")}`] : []),
     ...(deps.undeclared.length ? [`extra not declared: ${deps.undeclared.join(", ")}`] : []),
+    ...(deps.notInstalled ?? []).map((name) => `not installed: ${name} is not declared by the project`),
   ];
   return parts.length ? `test dependencies: ${parts.join("; ")}` : undefined;
 }
