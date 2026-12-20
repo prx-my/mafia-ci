@@ -118,4 +118,12 @@ describe("writeEvidencePages", () => {
     expect(html).toContain("monkeypatch.chdir(tmp)");
     expect(html).toContain("3 → 1");
   });
+
+  it("links to the mdutils PR target when the caller names none", () => {
+    const stateDir = join(dir, "state");
+    const record = repaired();
+    const [byDefault] = writeEvidencePages({ stateDir, runsDir: join(dir, "default") }, NIGHT, [record]);
+    const [explicit] = writeEvidencePages({ stateDir, runsDir: join(dir, "explicit") }, NIGHT, [record], { mdutils: MDUTILS_TARGET });
+    expect(readFileSync(byDefault as string, "utf8")).toBe(readFileSync(explicit as string, "utf8"));
+  });
 });

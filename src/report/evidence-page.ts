@@ -162,12 +162,15 @@ function judgedDiff(record: CaseRecord): string | undefined {
   return attempt?.patchPath && existsSync(attempt.patchPath) ? readFileSync(attempt.patchPath, "utf8") : undefined;
 }
 
+/** The PR targets an evidence page links to when the caller names none. */
+const DEFAULT_TARGETS: Readonly<Record<string, PrTarget>> = Object.freeze({ mdutils: MDUTILS_TARGET });
+
 /** Writes `runs/<night>/cases/<id>.html` for each case record; returns the paths written. */
 export function writeEvidencePages(
   paths: NightPaths,
   night: string,
   records: readonly CaseRecord[],
-  targets: Readonly<Record<string, PrTarget>> = { mdutils: MDUTILS_TARGET },
+  targets: Readonly<Record<string, PrTarget>> = DEFAULT_TARGETS,
 ): string[] {
   const experiments = readRecords(join(paths.stateDir, "experiments.jsonl")) as ExperimentFact[];
   return records.map((record) => {
