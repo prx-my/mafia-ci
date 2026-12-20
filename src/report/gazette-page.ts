@@ -7,10 +7,10 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "nod
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EvidenceRow } from "../detective/investigate.js";
-import { EXPLAINER, leakCopy, offlineLead, rowSentence, shortReason, shortTestName, verdictCopy } from "./copy.js";
+import { EXPLAINER, leakCopy, leakKind, offlineLead, rowSentence, shortReason, shortTestName, verdictCopy } from "./copy.js";
 import { checkProse, type GazetteCase, type GazetteCounts, type GazetteFacts, type GazetteProse } from "./gazette.js";
 import type { ScoreTotals } from "./score.js";
-import { wallNote } from "./wall-notes.js";
+import { evidenceNotes, wallNote } from "./wall-notes.js";
 
 /**
  * What a night folder's `assets/` ships: the plates, the status-bar logo, and the case pages' shared
@@ -441,6 +441,7 @@ function wall(entry: Entry): string {
     `<img loading="lazy" src="assets/wall.webp" width="1672" height="941" alt="">`,
     wallNote("left", names.slice(1).join(" + "), "check", esc),
     wallNote("right", names[0] as string, "x", esc),
+    evidenceNotes({ tests: proof.reduced.order.length, result: parseResult(proof.reduced.result) }, leakKind(entry.c.leak), esc),
     `</div>`,
     `<figcaption class="caption">The failing test is ${code(names[0] as string)}. The test that breaks it is ${joinNames(names.slice(1).map(code))}. ${esc(
       rowSentence(proof.reduced, all, proof.victim),

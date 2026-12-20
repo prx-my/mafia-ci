@@ -37,21 +37,47 @@ export function fitNote(label: string, box: Box, extra = 0): number | undefined 
   const room = height * RATIO;
   const one = Math.min(NOTE_MAX, width / ((label.length + extra) * GLYPH), room / LINE);
   let widest = Infinity;
-  for (let i = 0; i < label.length - 1; i++) if (label[i] === "_") widest = Math.min(widest, Math.max(i + 1, label.length - i - 1 + extra));
+  // Two lines: broken after an underscore (kept on the first line) or at a space (dropped).
+  for (let i = 0; i < label.length - 1; i++) {
+    if (label[i] === "_") widest = Math.min(widest, Math.max(i + 1, label.length - i - 1 + extra));
+    else if (label[i] === " " && i > 0) widest = Math.min(widest, Math.max(i, label.length - i - 1 + extra));
+  }
   const two = Number.isFinite(widest) ? Math.min(NOTE_MAX, width / (widest * GLYPH), room / (2 * LINE)) : 0;
   const size = Math.floor(Math.max(one, two) * 100) / 100;
   return size >= NOTE_MIN ? size : undefined;
 }
 
 /**
- * A wall note: the test name sized to fit the note's bounds, breakable after underscores, with its
- * ✓ or × mark; "" when it can't fit. `escape` escapes text for HTML.
+ * A wall note: the text sized to fit the note's bounds, breakable after underscores and at spaces,
+ * with an optional ✓ or × mark; "" when it can't fit. `escape` escapes text for HTML.
  */
-export function wallNote(key: keyof typeof NOTE_BOUNDS, label: string, mark: "check" | "x", escape: (text: string) => string): string {
+export function wallNote(key: keyof typeof NOTE_BOUNDS, label: string, mark: "check" | "x" | undefined, escape: (text: string) => string): string {
   const [l, t, w, h] = NOTE_BOUNDS[key];
-  const size = fitNote(label, NOTE_BOUNDS[key], 2);
+  const size = fitNote(label, NOTE_BOUNDS[key], mark ? 2 : 0);
   if (size === undefined) return "";
-  const glyph = mark === "check" ? `<i aria-hidden="true">✓</i>` : `<i class="x" aria-hidden="true">×</i>`;
+  const glyph = mark === "check" ? `<i aria-hidden="true">✓</i>` : mark === "x" ? `<i class="x" aria-hidden="true">×</i>` : "";
   const text = label.split("_").map(escape).join("_<wbr>");
   return `<b class="note n-${key}" style="left:${l}%;top:${t}%;width:${w}%;height:${h}%;font-size:${size}cqw"><span>${text}</span>${glyph}</b>`;
+}
+
+/** The slip's plain result for the proving order: "failed every time" or "failed 2 of 5 times"; "" when unknown. */
+export function slipResult(result: { failures: number; runs: number } | undefined): string {
+  if (!result || result.runs <= 0) return "";
+  return result.failures === result.runs ? "failed every time" : `failed ${result.failures} of ${result.runs} ${result.runs === 1 ? "time" : "times"}`;
+}
+
+/**
+ * The two evidence notes of a proven case: the centre note names the leak in plain words when it was
+ * classified ("changed working folder") and fits, else the proving order's length ("2 tests"); the slip
+ * under the failing test's note carries that order's result.
+ */
+export function evidenceNotes(
+  proving: { tests: number; result: { failures: number; runs: number } | undefined },
+  leakKind: string | undefined,
+  escape: (text: string) => string,
+): string {
+  const kind = leakKind?.replace(/^(?:a|an|the) /i, "") ?? "";
+  const centre = (kind && fitNote(kind, NOTE_BOUNDS.centre) ? kind : "") || `${proving.tests} ${proving.tests === 1 ? "test" : "tests"}`;
+  const slip = slipResult(proving.result);
+  return wallNote("centre", centre, undefined, escape) + (slip ? wallNote("result", slip, undefined, escape) : "");
 }

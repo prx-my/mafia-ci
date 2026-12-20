@@ -10,7 +10,7 @@ import type { CaseRecord } from "../workflow/night.js";
 import { EXPLAINER, checkLabel, joinWords, leakCopy, leakKind, rowSentence, shortReason, shortTestName, verdictCopy } from "./copy.js";
 import { escapeHtml as esc, isProven, nightDate, parseResult, proofOf, repoName, safeExternalUrl, slipWords, type Proof } from "./gazette-page.js";
 import type { GazetteCase, GazetteCounts } from "./gazette.js";
-import { NOTE_TACKS, wallNote, type Box } from "./wall-notes.js";
+import { NOTE_TACKS, evidenceNotes, wallNote, type Box } from "./wall-notes.js";
 
 export interface CasePageInput {
   case: GazetteCase;
@@ -299,10 +299,15 @@ const FOLDER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h8l2 2h
 const THREAD =
   '<svg class="web" hidden viewBox="0 0 1672 941" fill="none" aria-hidden="true"><path pathLength="1" d="M389 323L798 499L1012 505L1142 442L1194 294" stroke="#befb39" stroke-width="3"/></svg>';
 
-/** The wall's notes: only the test names, the test that breaks it ✓ and the failing test ×. An unproven case names none. */
+/**
+ * The wall's notes: the test that breaks it ✓, the failing test ×, and the evidence: the proving
+ * order's length (or the leak) in the centre and its result on the slip. An unproven case names none.
+ */
 function wallType(f: Facts): string {
   if (!f.hasWall || !f.proven) return "";
+  const reduced = f.proof?.reduced;
   const notes = [wallNote("left", f.culprits.join(" + "), "check", esc), wallNote("right", f.victim, "x", esc)];
+  if (reduced) notes.push(evidenceNotes({ tests: reduced.order.length, result: parseResult(reduced.result ?? "") }, leakKind(f.c.leak), esc));
   return `<div class="type wall" data-view="wall" hidden>${notes.join("")}</div>`;
 }
 

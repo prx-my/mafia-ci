@@ -91,9 +91,11 @@ describe("the ported case stage", () => {
     const stage = stageOf(html);
     expect(stage).toContain("<span>test_<wbr>create_<wbr>file</span><i aria-hidden=\"true\">✓</i></b>");
     expect(stage).toContain('<span>test_<wbr>create_<wbr>md_<wbr>file</span><i class="x" aria-hidden="true">×</i></b>');
-    // Only the test names on the wall: no result slip, no order count.
-    expect(stage).not.toContain("<span>Failed 1 of 1</span></b>");
-    expect(stage).not.toContain("<span>2 tests</span></b>");
+    // The evidence notes: the proving order's length in the centre, its plain result on the slip.
+    expect(stage).toMatch(/<b class="note n-centre" style="[^"]*"><span>2 tests<\/span><\/b>/);
+    expect(stage).toMatch(/<b class="note n-result" style="[^"]*"><span>failed every time<\/span><\/b>/);
+    const wallNotes = stage.slice(stage.indexOf('<div class="type wall"'), stage.indexOf('<div class="type book"'));
+    expect(wallNotes).not.toMatch(/Culprit|Victim|Failed 1 of 1/);
     expect(stage).toContain('<p class="explain" data-view="office">Some tests only fail when another test runs before them');
     expect(stage).toContain('<svg class="web" hidden');
     expect(stage).toContain('<div class="bk-parties"><span>Culprit</span><span>test_create_file</span><span>Victim</span><span>test_create_md_file</span></div>');

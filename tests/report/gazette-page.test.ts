@@ -100,11 +100,13 @@ describe("renderGazettePage", () => {
     expect(html).toContain("The failing test is <code>test_create_md_file</code>. The test that breaks it is <code>test_create_file</code>.");
     expect(lead).toContain('href="https://github.com/didix21/mdutils" rel="external noopener noreferrer">didix21/mdutils <span class="ext">↗ opens online</span>');
     expect(html).toContain('src="assets/wall.webp"');
-    // The wall's notes carry only the test names with their marks, no Culprit / Victim captions.
+    // The wall's notes carry the test names with their marks and the evidence, no Culprit / Victim captions.
     const board = html.slice(html.indexOf('<details id="board">'), html.indexOf("<figcaption"));
     expect(board).toContain('<span>test_<wbr>create_<wbr>file</span><i aria-hidden="true">✓</i></b>');
     expect(board).toContain('<span>test_<wbr>create_<wbr>md_<wbr>file</span><i class="x" aria-hidden="true">×</i></b>');
-    expect(board).not.toMatch(/Culprit|Victim|2 tests|Failed 1 of 1/);
+    expect(board).toContain("<span>2 tests</span></b>");
+    expect(board).toContain("<span>failed every time</span></b>");
+    expect(board).not.toMatch(/Culprit|Victim|Failed 1 of 1/);
     expect(html).not.toContain("test_case_17");
   });
 
