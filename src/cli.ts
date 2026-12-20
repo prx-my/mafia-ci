@@ -191,6 +191,8 @@ const HELP = `Mafia CI
   npm run plug-test [-- --case <id> --after <n>]
                                        kill the investigation mid-way, resume, print the recovery table
   npm run evidence -- --case <id>      print the case's evidence rows
+  node dist/src/cli.js run --case <id> the full case: investigate, then repair with Tirion, judge and
+                                       record (after npm run build; no npm script)
   npm run night -- --hours <h>         work the queue (benchmark, backlog, extras) for h hours (default 6.5),
                                        2 cases at a time; a restart resumes the same window; SIGTERM stops
                                        it cleanly after the experiments in progress

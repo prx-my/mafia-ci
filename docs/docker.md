@@ -8,7 +8,7 @@ docker compose run --rm mafia-ci evidence --case mdutils      # print its eviden
 docker compose --profile bots up -d bots                      # the bots, after filling in .env
 ```
 
-Any CLI command works the same way: `docker compose run --rm mafia-ci <command> [flags]` matches `npm run <command> -- [flags]`.
+Any CLI command works the same way: `docker compose run --rm mafia-ci <command> [flags]` matches `npm run <command> -- [flags]`, and `run`, which has no npm script, matches `node dist/src/cli.js run [flags]`.
 
 ## Mounts
 
@@ -25,7 +25,7 @@ The container runs as root, because the socket's owner and group differ between 
 
 ## Repairs
 
-There is no Tirion in the image, so **the Doctor makes no repairs in the container**. `investigate` needs neither keys nor Tirion. With `run` or a night, the Doctor reports the repair as skipped (Tirion not found), as it does on any machine without Tirion. The case still ends with its proven culprit and evidence. Repairs happen where Tirion is installed and signed in: run `npm run night` or `npm run run -- --case <id>` there (see the README's Quick start).
+There is no Tirion in the image, so **the Doctor makes no repairs in the container**. `investigate` needs neither keys nor Tirion. With `run` or a night, the Doctor reports the repair as skipped (Tirion not found), as it does on any machine without Tirion. The case still ends with its proven culprit and evidence. Repairs happen where Tirion is installed and signed in: run `npm run night` or `npm run build && node dist/src/cli.js run --case <id>` there (see the README's [Without Docker](../README.md#without-docker-for-mafia-ci-itself)). In the container, `docker compose run --rm mafia-ci run --case <id>` runs the same full case, and the Doctor reports the repair as skipped.
 
 ## Running a night
 
