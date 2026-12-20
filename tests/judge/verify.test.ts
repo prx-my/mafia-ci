@@ -130,7 +130,7 @@ function tirion(patch: { path: string; hash: string }): TirionResult {
 describe("seeds and shuffles", () => {
   it("shuffles deterministically per seed and keeps every test", () => {
     expect(seededShuffle(SUITE, 9)).toEqual(seededShuffle(SUITE, 9));
-    expect([...seededShuffle(SUITE, 9)].sort()).toEqual([...SUITE].sort());
+    expect([...seededShuffle(SUITE, 9)].sort((a, b) => a.localeCompare(b))).toEqual([...SUITE].sort((a, b) => a.localeCompare(b)));
   });
 
   it("picks K fresh seeds never used in discovery", () => {
@@ -144,7 +144,7 @@ describe("seeds and shuffles", () => {
     const seeds = freshSeeds([1, 2, 3, 4, 5, 6, 7, 8], K_FRESH_ORDERS);
     const orders = seeds.map((seed) => shuffledOrder(SUITE, seed));
     expect(shuffledOrder(SUITE, 9)).toEqual(shuffledOrder(SUITE, 9));
-    expect([...shuffledOrder(SUITE, 9)].sort()).toEqual([...SUITE].sort());
+    expect([...shuffledOrder(SUITE, 9)].sort((a, b) => a.localeCompare(b))).toEqual([...SUITE].sort((a, b) => a.localeCompare(b)));
     expect(new Set(orders.map((order) => order.join())).size).toBeGreaterThan(6);
   });
 });

@@ -77,7 +77,7 @@ describe("prepareRepo", () => {
 describe("listTests", () => {
   it("lists every collected node id", async () => {
     const collection = await listTests(workdir, image);
-    expect(collection.tests.sort()).toEqual([LEAK, VICTIM, OK, PARAM].sort());
+    expect(collection.tests.sort((a, b) => a.localeCompare(b))).toEqual([LEAK, VICTIM, OK, PARAM].sort((a, b) => a.localeCompare(b)));
     expect(collection.notes).toBeUndefined();
   }, 120_000);
 
@@ -169,7 +169,7 @@ describe("a monorepo case's subdir", () => {
     expect(sub.reason).toBeUndefined();
 
     const { tests } = await listTests(sub.workdir, sub.image, "sdk/python");
-    expect(tests.sort()).toEqual([LEAK, VICTIM, OK, PARAM].map((id) => `sdk/python/${id}`).sort());
+    expect(tests.sort((a, b) => a.localeCompare(b))).toEqual([LEAK, VICTIM, OK, PARAM].map((id) => `sdk/python/${id}`).sort((a, b) => a.localeCompare(b)));
     const result = await runOrder(sub.workdir, sub.image, [`sdk/python/${LEAK}`, `sdk/python/${VICTIM}`], "sdk/python");
     expect(result.outcomes).toEqual({ [`sdk/python/${LEAK}`]: "passed", [`sdk/python/${VICTIM}`]: "failed" });
   }, 900_000);

@@ -191,7 +191,7 @@ describe("loadNight", () => {
     expect(data.experiments).toBe(2);
     expect(data.repeated).toBe(0);
     expect(data.spendUsd).toBe(1.5);
-    expect(data.cases.map((c) => c.caseId).sort()).toEqual(["brit", "broken", "flaky", "localonly", "mdutils", "odrepo"]);
+    expect(data.cases.map((c) => c.caseId).sort((a, b) => a.localeCompare(b))).toEqual(["brit", "broken", "flaky", "localonly", "mdutils", "odrepo"]);
     expect(data.log).toHaveLength(nightLog().length);
   });
 

@@ -33,7 +33,7 @@ describe("discovery orders", () => {
     const first = DISCOVERY_SEEDS.map((seed) => discoveryOrder(ODREPO_SUITE, seed));
     const again = DISCOVERY_SEEDS.map((seed) => discoveryOrder(ODREPO_SUITE, seed));
     expect(again).toEqual(first);
-    for (const order of first) expect([...order].sort()).toEqual([...ODREPO_SUITE].sort());
+    for (const order of first) expect([...order].sort((a, b) => a.localeCompare(b))).toEqual([...ODREPO_SUITE].sort((a, b) => a.localeCompare(b)));
   });
 
   it("mix small seeds well enough to put odrepo's culprit both before and after the victim", () => {

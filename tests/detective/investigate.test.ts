@@ -60,7 +60,7 @@ describe("investigate", () => {
     const exec = fakeExec((before) => guilty.some((g) => before.includes(g)));
     const result = await investigate(VICTIM, [...prefix, VICTIM], exec);
     expect(result.verdict).toBe("proven");
-    expect([...result.culprits, ...result.accomplices].sort()).toEqual([...guilty].sort());
+    expect([...result.culprits, ...result.accomplices].sort((a, b) => a.localeCompare(b))).toEqual([...guilty].sort((a, b) => a.localeCompare(b)));
     expect(result.accomplices).toHaveLength(3);
   });
 
@@ -273,7 +273,7 @@ describe("investigate with suspects already proven in the case", () => {
       });
       const result = await investigate(victim, [...suite, victim], exec, { known });
       expect(result.verdict).toBe("proven");
-      expect([...result.culprits, ...result.accomplices].sort()).toEqual([...guilty].sort());
+      expect([...result.culprits, ...result.accomplices].sort((a, b) => a.localeCompare(b))).toEqual([...guilty].sort((a, b) => a.localeCompare(b)));
       total += result.experiments;
       for (const test of [...result.culprits, ...result.accomplices]) if (!known.includes(test)) known.push(test);
       totalWithout += (await investigate(victim, [...suite, victim], vi.fn(exec))).experiments;

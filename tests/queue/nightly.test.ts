@@ -145,7 +145,7 @@ describe("runNightly", () => {
     expect(c.maxRunning).toBe(2);
     expect(c.started).toEqual(["a", "b", "c", "d", "e"]);
     expect(result.stopReason).toBe("queue empty");
-    expect(result.finished.map((f) => f.caseId).sort()).toEqual(["a", "b", "c", "d", "e"]);
+    expect(result.finished.map((f) => f.caseId).sort((a, b) => a.localeCompare(b))).toEqual(["a", "b", "c", "d", "e"]);
   });
 
   it("starts no new case after the window ends, finishes the open ones, then stops", async () => {
@@ -292,7 +292,7 @@ describe("runNightly", () => {
     const night = new Night(paths, { sandbox, model: { env: {} }, tirionSignedIn: async () => undefined });
     const result = await runNightly(base({ queue: listQueue(["a", "b", "c"]), runner: night }));
 
-    expect(result.finished.map((f) => [f.caseId, f.status, f.verdict]).sort()).toEqual([
+    expect(result.finished.map((f) => [f.caseId, f.status, f.verdict]).sort((a, b) => a.join().localeCompare(b.join()))).toEqual([
       ["a", "succeeded", "proven"],
       ["b", "succeeded", "proven"],
       ["c", "succeeded", "proven"],

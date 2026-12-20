@@ -13,4 +13,13 @@ export default tseslint.config(
       globals: { ...globals.node },
     },
   },
+  {
+    files: ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"],
+    languageOptions: {
+      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+    },
+    rules: {
+      "@typescript-eslint/require-array-sort-compare": ["error", { ignoreStringArrays: false }],
+    },
+  },
 );
