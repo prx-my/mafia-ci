@@ -375,6 +375,31 @@ export function shortReason(text: string | undefined, fallback = ""): string {
   return cap(collapse(short) || collapse(fallback), MAX_REASON);
 }
 
+// ---------------------------------------------------------------- leaks
+
+export const LEAK_NOT_CLASSIFIED = "Leak not classified";
+
+const LEAK_KINDS: Readonly<Record<string, string>> = {
+  cwd: "working directory",
+  env: "environment",
+  mock: "mock",
+  global: "global state",
+  time: "clock",
+  file: "file",
+  other: "other state",
+};
+
+/**
+ * The leak as a possible mechanism (handoff §4): the kind in words plus its explanation, or
+ * "Leak not classified" when classification was skipped (its configuration note is dropped).
+ */
+export function leakCopy(leak: string | undefined, explanation?: string): string | undefined {
+  if (!leak) return undefined;
+  if (leak.startsWith("skipped")) return LEAK_NOT_CLASSIFIED;
+  const kind = Object.hasOwn(LEAK_KINDS, leak) ? (LEAK_KINDS[leak] as string) : leak;
+  return oneLine(`${kind}${explanation ? `: ${explanation}` : ""}`);
+}
+
 /** Collapses any text to one line (no list item may hold multi-line text). */
 export function oneLine(text: string): string {
   return collapse(stripControls(text));

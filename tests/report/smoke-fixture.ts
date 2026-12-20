@@ -61,7 +61,7 @@ export function smokeFacts(): GazetteFacts {
     leakExplanation: "ANTHROPIC_API_KEY is not set; no model was called",
     evidence: [
       { label: "alone", order: [MD_VICTIM], result: "0/5 failed" },
-      { label: "culprit→victim", order: longOrder(), result: "5/5 failed" },
+      { label: "culprit→victim", order: longOrder().map((t, i) => (i === 100 ? MD_CULPRIT : t)), result: "5/5 failed" },
       { label: "culprit→victim", order: [MD_CULPRIT, MD_VICTIM], result: "1/1 failed" },
       { label: "reverse", order: [MD_VICTIM, MD_CULPRIT], result: "0/1 failed" },
     ],

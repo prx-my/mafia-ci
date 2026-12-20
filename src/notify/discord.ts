@@ -88,6 +88,8 @@ export function caseMessage(c: GazetteCase, night: string): DiscordMessage {
     .filter((line) => !line.startsWith("Repo: "))
     .map((line) => {
       const at = line.indexOf(": ");
+      // A line without a "Name: " prefix (e.g. "Leak not classified") is its own value.
+      if (at < 0) return { name: "\u200b", value: clamp(line, FIELD_MAX) };
       return { name: line.slice(0, at), value: clamp(line.slice(at + 2), FIELD_MAX) };
     });
   if (c.evidence.length) fields.push({ name: "Evidence", value: clamp(`\`\`\`\n${evidenceTable(c.evidence).join("\n")}\n\`\`\``, FIELD_MAX) });

@@ -3,10 +3,12 @@ import { dirname, join } from "node:path";
 import type { ModelDeps } from "../agents/crew.js";
 import type { PrTarget } from "../judge/github.js";
 import { writeEvidencePages } from "../report/evidence-page.js";
+import { caseFileMap } from "../report/gazette-page.js";
 import {
   buildGazette,
   loadNight,
   readSavedGazette,
+  gazettePaths,
   saveGazette,
   writeProse,
   type GazetteFacts,
@@ -29,15 +31,15 @@ export interface Connectors {
 const REAL_CONNECTORS: Connectors = { discord: (config) => connectDiscord(config), slack: (config) => connectSlack(config) };
 
 /**
- * Writes the night's Gazette files from the records: `runs/<night>/gazette.{json,md}` and one
- * evidence page per case. With `model`, the prose is written once (kept in gazette.json and charged
+ * Writes the night's Gazette files from the records: one evidence page per case record, then
+ * `runs/<night>/gazette.{json,md}` and the front page `index.html` with its `assets/`. With `model`, the prose is written once (kept in gazette.json and charged
  * to the night's budget); without it, any prose saved before is kept.
  */
 export async function writeGazetteFiles(
   paths: NightPaths,
   night: string,
   opts: { model?: ModelDeps; targets?: Readonly<Record<string, PrTarget>> } = {},
-): Promise<{ saved: SavedGazette; markdown: string; pages: string[] }> {
+): Promise<{ saved: SavedGazette; markdown: string; html: string; pages: string[] }> {
   const data = loadNight(paths, night);
   const facts = buildGazette(data);
   const before = readSavedGazette(paths.runsDir, night);
@@ -50,9 +52,9 @@ export async function writeGazetteFiles(
     note = written.note;
   }
   const saved: SavedGazette = { facts, ...(prose ? { prose } : {}), ...(note ? { note } : {}) };
+  const pages = writeEvidencePages(paths, night, data.cases, opts.targets, caseFileMap(facts.cases));
   const markdown = saveGazette(paths.runsDir, saved);
-  const pages = writeEvidencePages(paths, night, data.cases, opts.targets);
-  return { saved, markdown, pages };
+  return { saved, markdown, html: gazettePaths(paths.runsDir, facts.night).html, pages };
 }
 
 interface Posted {
@@ -93,8 +95,8 @@ export async function publishGazette(paths: NightPaths, night: string, opts: Pub
     opts.out(`Night ${night} is still open (or has no runs log); the Gazette is posted once it ends.`);
     return 1;
   }
-  const { saved, markdown, pages } = await writeGazetteFiles(paths, night, { model: { env: opts.env }, targets: opts.targets });
-  opts.out(`Gazette: ${markdown}; ${pages.length} evidence page(s)${saved.note ? ` (prose: ${saved.note})` : ""}`);
+  const { saved, markdown, html, pages } = await writeGazetteFiles(paths, night, { model: { env: opts.env }, targets: opts.targets });
+  opts.out(`Gazette: ${markdown}; front page: ${html}; ${pages.length} evidence page(s)${saved.note ? ` (prose: ${saved.note})` : ""}`);
   const connectors = { ...REAL_CONNECTORS, ...opts.connectors };
   const posted = readPosted(paths.runsDir, night);
   let code = 0;

@@ -40,7 +40,7 @@ The repair passed local checks. No quality gate verified it. Review the change b
 - Victim: \`tests/test_mdutils.py::TestMdUtils::test_create_md_file\`
 - Culprit: \`tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file\`
 - Accomplices: \`test_append_end\`, \`test_read\`, \`test_create_file_case_1\` and 3 more
-- Leak: skipped: no key: ANTHROPIC_API_KEY is not set; no model was called
+- Leak not classified
 - Repair attempts: 1
 - Verification: 8/8 checks passed
 

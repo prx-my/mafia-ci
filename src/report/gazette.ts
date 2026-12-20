@@ -9,7 +9,19 @@ import { readRecords } from "../store/records.js";
 import { NightBudget } from "../workflow/budget.js";
 import { readRunsLog, type CaseRecord, type NightPaths } from "../workflow/night.js";
 import { caseRecordPath } from "../workflow/steps.js";
-import { offlineLead, oneLine, orderSummary, shortReason, shortTestName, verdictCopy, verdictHeading, type Lead } from "./copy.js";
+import {
+  LEAK_NOT_CLASSIFIED,
+  leakCopy,
+  offlineLead,
+  oneLine,
+  orderSummary,
+  shortReason,
+  shortTestName,
+  verdictCopy,
+  verdictHeading,
+  type Lead,
+} from "./copy.js";
+import { caseFileNames, copyNightAssets, renderGazettePage } from "./gazette-page.js";
 import type { NightScore, ScoreTotals } from "./score.js";
 
 /** Everything recorded about one night, as `loadNight` reads it from disk. */
@@ -216,7 +228,7 @@ export function totalsLines(counts: GazetteCounts, score?: ScoreTotals): string[
 const MAX_ACCOMPLICES = 3;
 
 /** Every test id a case names, so short names can be widened against all of them. */
-function caseTestIds(c: GazetteCase): string[] {
+export function caseTestIds(c: GazetteCase): string[] {
   return [...(c.victim ? [c.victim] : []), ...c.culprits, ...c.accomplices, ...c.evidence.flatMap((row) => row.order)];
 }
 
@@ -236,7 +248,8 @@ export function caseLines(c: GazetteCase): string[] {
     const more = names.length - MAX_ACCOMPLICES;
     lines.push(`Accomplices: ${names.slice(0, MAX_ACCOMPLICES).map(code).join(", ")}${more > 0 ? ` and ${more} more` : ""}`);
   }
-  if (c.leak) lines.push(oneLine(`Leak: ${c.leak}${c.leakExplanation ? `: ${c.leakExplanation}` : ""}`));
+  const leak = leakCopy(c.leak, c.leakExplanation);
+  if (leak) lines.push(leak === LEAK_NOT_CLASSIFIED ? leak : `Leak: ${leak}`);
   if (c.attempts) lines.push(`Repair attempts: ${c.attempts}`);
   if (c.checks) lines.push(`Verification: ${c.checks.passed}/${c.checks.total} checks passed`);
   if (c.pr) lines.push(`PR: #${c.pr.number} ${c.pr.url}`);
@@ -253,9 +266,17 @@ export function evidenceTable(rows: readonly EvidenceRow[], among: readonly stri
   return rows.map((row) => `${row.label.padEnd(15)} ${orderSummary(row.order, row.result, among)}`);
 }
 
+/** The prose, if it still passes the number check against these facts. */
+export function acceptedProse(facts: GazetteFacts, prose?: GazetteProse): GazetteProse | undefined {
+  return prose && !checkProse(prose, facts) ? prose : undefined;
+}
+
 /** The headline and intro: accepted prose when there is some, otherwise the offline lead. */
 export function leadOf(facts: GazetteFacts, prose?: GazetteProse): Lead {
-  return prose ? { headline: prose.headline, intro: prose.intro } : offlineLead(facts.counts, facts.cases.map((c) => c.verdict));
+  const accepted = acceptedProse(facts, prose);
+  return accepted
+    ? { headline: accepted.headline, intro: accepted.intro }
+    : offlineLead(facts.counts, facts.cases?.map((c) => c.verdict));
 }
 
 /** One line per attention item: the case and its short reason. */
@@ -285,7 +306,8 @@ export function renderGazette(facts: GazetteFacts, prose?: GazetteProse): string
     if (c.evidence.length) out.push("", "```", ...evidenceTable(c.evidence, caseTestIds(c)), "```");
     out.push("");
   }
-  if (prose) out.push(prose.signoff, "");
+  const accepted = acceptedProse(facts, prose);
+  if (accepted) out.push(accepted.signoff, "");
   return out.join("\n");
 }
 
@@ -389,8 +411,8 @@ export interface SavedGazette {
   note?: string;
 }
 
-export function gazettePaths(runsDir: string, night: string): { json: string; markdown: string } {
-  return { json: join(runsDir, night, "gazette.json"), markdown: join(runsDir, night, "gazette.md") };
+export function gazettePaths(runsDir: string, night: string): { json: string; markdown: string; html: string } {
+  return { json: join(runsDir, night, "gazette.json"), markdown: join(runsDir, night, "gazette.md"), html: join(runsDir, night, "index.html") };
 }
 
 export function readSavedGazette(runsDir: string, night: string): SavedGazette | undefined {
@@ -404,11 +426,19 @@ function replaceFile(file: string, text: string): void {
   renameSync(`${file}.tmp`, file);
 }
 
-/** Writes `runs/<night>/gazette.json` and the human-readable `gazette.md`; returns the Markdown path. */
-export function saveGazette(runsDir: string, saved: SavedGazette): string {
-  const { json, markdown } = gazettePaths(runsDir, saved.facts.night);
+/**
+ * Writes `runs/<night>/gazette.json`, the human-readable `gazette.md` and the front page
+ * `index.html` with its shared art in `assets/`; returns the Markdown path. Write the evidence pages
+ * first: the front page links a case only to a `cases/<file>.html` that exists.
+ */
+export function saveGazette(runsDir: string, saved: SavedGazette, opts: { assetsDir?: string } = {}): string {
+  const { json, markdown, html } = gazettePaths(runsDir, saved.facts.night);
   replaceFile(json, `${JSON.stringify(saved, null, 2)}\n`);
   replaceFile(markdown, renderGazette(saved.facts, saved.prose));
+  const nightDir = join(runsDir, saved.facts.night);
+  const casePages = new Set(caseFileNames(saved.facts.cases.map((c) => c.caseId)).filter((name) => existsSync(join(nightDir, "cases", name))));
+  copyNightAssets(nightDir, opts.assetsDir);
+  replaceFile(html, renderGazettePage(saved.facts, saved.prose, { casePages, artifacts: true }));
   return markdown;
 }
 

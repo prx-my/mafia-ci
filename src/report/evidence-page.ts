@@ -165,16 +165,21 @@ function judgedDiff(record: CaseRecord): string | undefined {
 /** The PR targets an evidence page links to when the caller names none. */
 const DEFAULT_TARGETS: Readonly<Record<string, PrTarget>> = Object.freeze({ mdutils: MDUTILS_TARGET });
 
-/** Writes `runs/<night>/cases/<id>.html` for each case record; returns the paths written. */
+/**
+ * Writes `runs/<night>/cases/<id>.html` for each case record; returns the paths written. `fileNames`
+ * (caseId → file name, the Gazette's safe-id map) names each page; without it the id is the name.
+ */
 export function writeEvidencePages(
   paths: NightPaths,
   night: string,
   records: readonly CaseRecord[],
   targets: Readonly<Record<string, PrTarget>> = DEFAULT_TARGETS,
+  fileNames?: ReadonlyMap<string, string>,
 ): string[] {
   const experiments = readRecords(join(paths.stateDir, "experiments.jsonl")) as ExperimentFact[];
   return records.map((record) => {
-    const file = evidencePagePath(paths.runsDir, night, record.caseId);
+    const name = fileNames?.get(record.caseId);
+    const file = name ? join(paths.runsDir, night, "cases", name) : evidencePagePath(paths.runsDir, night, record.caseId);
     const diff = judgedDiff(record);
     const html = renderEvidencePage({
       record,

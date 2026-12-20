@@ -120,6 +120,12 @@ describe("the gazette and bots commands", () => {
     const { code, text } = await run({}, "gazette");
     expect(code).toBe(0);
     expect(text).toContain(join(paths.runsDir, NIGHT, "gazette.md"));
+    expect(text).toContain(`front page: ${join(paths.runsDir, NIGHT, "index.html")}`);
+    const html = readFileSync(join(paths.runsDir, NIGHT, "index.html"), "utf8");
+    expect(html).toContain('href="cases/mdutils.html"');
+    expect(html).not.toContain("cases/crashed.html");
+    expect(html).toContain('<details id="report-crashed">');
+    expect(existsSync(join(paths.runsDir, NIGHT, "assets", "night-office.webp"))).toBe(true);
     expect(text).toMatch(/discord: skipped/);
     expect(text).toMatch(/slack: skipped/);
   });

@@ -270,8 +270,8 @@ export async function main(
       `Stopped: ${result.stopReason}. Started ${result.started.length}, resumed ${result.resumed.length}, finished ${result.finished.length}.`,
     );
     try {
-      const { markdown } = await writeGazetteFiles(paths, window.night);
-      out(`Gazette: ${markdown} (post it with npm run gazette)`);
+      const { markdown, html } = await writeGazetteFiles(paths, window.night);
+      out(`Gazette: ${markdown}; front page: ${html} (post it with npm run gazette)`);
     } catch (error) {
       out(`Gazette: not written (${(error as Error).message})`);
     }
@@ -291,7 +291,7 @@ export async function main(
     out(`Score: ${markdown}`);
     if (readSavedGazette(paths.runsDir, night)) {
       const gazette = await writeGazetteFiles(paths, night);
-      out(`Gazette: ${gazette.markdown} (score line added; post it with npm run gazette -- --repost)`);
+      out(`Gazette: ${gazette.markdown}; front page: ${gazette.html} (score line added; post it with npm run gazette -- --repost)`);
     }
     return 0;
   }
