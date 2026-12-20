@@ -1,5 +1,9 @@
 # Mafia CI: Who Killed the Build?
 
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=prx-my_mafia-ci&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=prx-my_mafia-ci)
+
+Quality gate: Sonar way (default, unchanged), checked on every push to main by [CI](.github/workflows/ci.yml).
+
 Omega agents run overnight. They find order-dependent pytest victims, prove the culprit by experiment, repair the leak, verify the repair (including the SonarQube gate), and post a morning Gazette to Discord and Slack.
 
 > Work in progress.
@@ -44,10 +48,19 @@ The Doctor repairs through Tirion, which authenticates on its own (e.g. a Claude
 - Cost field: `usage.session.estimated_usd_micros` (integer micro-USD; `costUsd` = value / 1e6). It is a local estimate (`usd_origin: "local_estimate"`), not billed spend. This run: 142028 (about $0.14), covered by the subscription.
 - The first run crashed after Tirion succeeded: `git add --intent-to-add --all` with an exclude pathspec exits 1 ("paths are ignored") when `tirion-settings.toml` is git-ignored. The worker and the script now mark only untracked, non-ignored files, so this works whether or not the settings file is ignored, and the file never ends up in the patch.
 
+## How it was built
+
+Tirion wrote the code and the tests; the [build journal](docs/build-journal.md) lists every session and its commits.
+
+31 Tirion sessions worked in this repo.
+
+Twice the SonarQube gate on main failed, and Tirion fixed every listed issue in sessions `sess_66fb50ca2dddaff8` and `sess_51780e559d897d41`, without suppressions or gate changes.
+
 ## Credits
 
 Built with Tirion. Claude Code assisted with planning and review.
 
+- Research and reviews: ChatGPT (Codex).
 - Art and design: ChatGPT (Codex) image generation (the title card, office, evidence wall, case file and cat in `assets/report/`).
 - Fonts, bundled from [Fontsource](https://fontsource.org) and copied with their licences into each night's `assets/fonts/`:
   - Luckiest Guy by Astigmatic, Apache License 2.0 (`@fontsource/luckiest-guy`), for the masthead and headlines.
