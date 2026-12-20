@@ -8,6 +8,8 @@ import { EffectJournal } from "../../src/store/effects.js";
 import {
   execTirion,
   runTirion,
+  TIRION_SCRUBBED_ENV,
+  tirionEnv,
   tirionPaths,
   writeCostCap,
   type TirionExec,
@@ -301,6 +303,28 @@ describe("writeCostCap", () => {
   });
 });
 
+describe("tirionEnv", () => {
+  it("pins the scrubbed keys", () => {
+    expect(TIRION_SCRUBBED_ENV).toEqual([
+      "ANTHROPIC_API_KEY",
+      "DISCORD_BOT_TOKEN",
+      "DISCORD_CHANNEL_ID",
+      "SLACK_BOT_TOKEN",
+      "SLACK_APP_TOKEN",
+      "SLACK_CHANNEL_ID",
+      "SONAR_TOKEN",
+      "GITHUB_TOKEN",
+    ]);
+  });
+
+  it("drops the secrets and keeps PATH, HOME and the rest", () => {
+    const env = Object.fromEntries(TIRION_SCRUBBED_ENV.map((k) => [k, "secret"]));
+    const out = tirionEnv({ ...env, PATH: "/usr/bin", HOME: "/home/me", TIRION_HOME: "/cfg" });
+    expect(out).toEqual({ PATH: "/usr/bin", HOME: "/home/me", TIRION_HOME: "/cfg" });
+    expect(env.GITHUB_TOKEN).toBe("secret");
+  });
+});
+
 describe("execTirion", () => {
   it("runs tirion with the verified headless flags and returns its exit code", async () => {
     const argsFile = join(dir, "args.txt");
@@ -326,6 +350,27 @@ describe("execTirion", () => {
       "--resume-existing",
     ].flatMap((a) => a.split("\n")));
     expect(readFileSync(join(worktree, "tirion-settings.toml"), "utf8")).toContain("session_cost_cap_usd = 1.5");
+  });
+
+  it("spawns tirion without the scrubbed secrets", async () => {
+    const envFile = join(dir, "env.txt");
+    const bin = join(dir, "fake-tirion");
+    writeFileSync(bin, `#!/bin/sh\nenv > '${envFile}'\nexit 0\n`);
+    chmodSync(bin, 0o755);
+    const saved = { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, GITHUB_TOKEN: process.env.GITHUB_TOKEN };
+    process.env.ANTHROPIC_API_KEY = "sk-secret";
+    process.env.GITHUB_TOKEN = "ghp-secret";
+    try {
+      expect(await execTirion(task(), join(dir, "case", "tirion-1.json"), bin)).toBe(0);
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+    const seen = readFileSync(envFile, "utf8");
+    expect(seen).not.toContain("secret");
+    expect(seen).toContain(`PATH=${process.env.PATH}`);
   });
 
   it("rejects when the binary cannot be started", async () => {

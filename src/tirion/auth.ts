@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { bin } from "../bin.js";
+import { tirionEnv } from "./worker.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -10,8 +11,22 @@ export const SKIPPED_TIRION_NOT_SIGNED_IN = "skipped: tirion not signed in";
 /** Runs `tirion auth status --json` and resolves to its stdout. */
 export type AuthStatusRun = () => Promise<string>;
 
-const runAuthStatus: AuthStatusRun = async () =>
-  (await execFileAsync(bin("tirion"), ["auth", "status", "--json"], { timeout: 30_000, maxBuffer: 4 * 1024 * 1024 })).stdout;
+/**
+ * The real status run, with the same scrubbed environment as the repair run (`tirionEnv()`), so an
+ * ANTHROPIC_API_KEY loaded from `.env` cannot report a provider the repair run will not have.
+ */
+export function authStatusRunner(tirionBin?: string): AuthStatusRun {
+  return async () =>
+    (
+      await execFileAsync(tirionBin ?? bin("tirion"), ["auth", "status", "--json"], {
+        timeout: 30_000,
+        maxBuffer: 4 * 1024 * 1024,
+        env: tirionEnv(),
+      })
+    ).stdout;
+}
+
+const runAuthStatus: AuthStatusRun = authStatusRunner();
 
 /**
  * The first provider `tirion auth status --json` reports with status `ok` (one that can send,

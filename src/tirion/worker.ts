@@ -193,6 +193,28 @@ export function writeCostCap(worktree: string, usd: number): void {
   writeFileSync(file, content);
 }
 
+/**
+ * Secrets the repair agent must not see: it runs untrusted repository code, and
+ * ANTHROPIC_API_KEY could switch Tirion from the user's plan sign-in to API billing.
+ */
+export const TIRION_SCRUBBED_ENV = [
+  "ANTHROPIC_API_KEY",
+  "DISCORD_BOT_TOKEN",
+  "DISCORD_CHANNEL_ID",
+  "SLACK_BOT_TOKEN",
+  "SLACK_APP_TOKEN",
+  "SLACK_CHANNEL_ID",
+  "SONAR_TOKEN",
+  "GITHUB_TOKEN",
+] as const;
+
+/** `env` without the TIRION_SCRUBBED_ENV keys; everything else passes through. */
+export function tirionEnv(env: Readonly<NodeJS.ProcessEnv> = process.env): NodeJS.ProcessEnv {
+  const scrubbed: NodeJS.ProcessEnv = { ...env };
+  for (const key of TIRION_SCRUBBED_ENV) delete scrubbed[key];
+  return scrubbed;
+}
+
 /** Runs headless Tirion with the flags verified in `tirion --help` (0.5.0.983). */
 export function execTirion(task: TirionTask, resultFile: string, tirionBin = bin("tirion")): Promise<number> {
   writeCostCap(task.worktree, task.costCapUsd);
@@ -213,7 +235,7 @@ export function execTirion(task: TirionTask, resultFile: string, tirionBin = bin
   ];
   const log = openSync(resultFile.replace(/\.json$/, "") + ".log", "a");
   return new Promise<number>((resolve, reject) => {
-    const child = spawn(tirionBin, args, { stdio: ["ignore", log, log] });
+    const child = spawn(tirionBin, args, { stdio: ["ignore", log, log], env: tirionEnv() });
     const backstop = setTimeout(() => child.kill("SIGKILL"), (task.timeoutSec + KILL_GRACE_SEC) * 1000);
     let closed = false;
     // A spawn failure emits both "error" and "close"; release the log once.

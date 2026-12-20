@@ -1,5 +1,8 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { readyProvider, repairReady, tirionSignedIn } from "../../src/tirion/auth.js";
+import { authStatusRunner, readyProvider, repairReady, tirionSignedIn } from "../../src/tirion/auth.js";
 
 /** The shape of `tirion auth status --json` (Tirion 0.5). */
 const status = (...entries: { provider: string; status: string }[]) =>
@@ -34,6 +37,27 @@ describe("tirionSignedIn", () => {
 
   it("reads the provider from the status command", async () => {
     expect(await tirionSignedIn(async () => status({ provider: "claude-plan", status: "ok" }))).toBe("claude-plan");
+  });
+
+  it("checks with the repair run's environment: no ANTHROPIC_API_KEY", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mafia-auth-"));
+    const bin = join(dir, "fake-tirion");
+    // Reports the API-key provider ready only when it can see ANTHROPIC_API_KEY.
+    writeFileSync(
+      bin,
+      `#!/bin/sh\nif [ -n "$ANTHROPIC_API_KEY" ]; then s=ok; else s=not_configured; fi\n` +
+        `printf '{"data":{"statuses":[{"provider":"anthropic","status":"%s"}]}}' "$s"\n`,
+    );
+    chmodSync(bin, 0o755);
+    const saved = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = "sk-secret";
+    try {
+      expect(await tirionSignedIn(authStatusRunner(bin))).toBeUndefined();
+    } finally {
+      if (saved === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = saved;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
