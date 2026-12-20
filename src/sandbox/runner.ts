@@ -9,7 +9,17 @@ import { bin } from "../bin.js";
 import type { ExperimentResult, Outcome } from "../store/experiments.js";
 import { byCodeUnits, trimTrailingSlashes } from "../strings.js";
 import { collectionFailureReason, isPytestExit } from "./collection.js";
-import { declaredTestExtras, testDepsFromLog, testDepsScript, testRequirementFiles, type TestDeps } from "./test-deps.js";
+import {
+  DECLARING_FILES,
+  declaredNames,
+  declaredTestExtras,
+  installMissingModules,
+  testDepsFromLog,
+  testDepsScript,
+  testRequirementFiles,
+  withMissingModules,
+  type TestDeps,
+} from "./test-deps.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -178,6 +188,35 @@ export function installStepFromLog(log: string): InstallStep | undefined {
   return INSTALL_STEPS.find((s) => s === step);
 }
 
+/**
+ * Env of the install container only (never a test run): a version for builds that read it from git
+ * (setuptools-scm and hatch-vcs, pdm-backend), which a clone mounted into a container may not give.
+ */
+export const INSTALL_ONLY_ENV: readonly string[] = ["SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0", "PDM_BUILD_SCM_VERSION=0.0.0"];
+
+/** The install container's env: {@link INSTALL_ONLY_ENV}, plus a run's env for the install step once known. */
+export function installContainerEnv(step?: InstallStep, subdir?: string): string[] {
+  return [...INSTALL_ONLY_ENV, ...installEnv(step, subdir)];
+}
+
+/** The install marker's content: the image, the subdir, and the install generation. */
+export function installMarker(image: string, subdir: string | undefined): string {
+  // `test-deps`, `install-v2`: a workdir installed before those install changes is installed again.
+  return [image, ...(subdir ? [subdir] : []), "test-deps", "install-v2"].join("\n");
+}
+
+/**
+ * The sandbox image tag, `mafia-py:<python>-<8 hex>`: the hash of docker/Dockerfile and
+ * sandbox/mafia_runner.py (the whole build context), so a changed image is built again.
+ */
+export function imageTag(python: string, dockerfile: string, runner: string): string {
+  const hash = createHash("sha256").update(dockerfile).update("\0").update(runner).digest("hex").slice(0, 8);
+  return `${imageAlias(python)}-${hash}`;
+}
+
+/** The unhashed tag, `mafia-py:<python>`, kept as an alias of the latest image built. */
+const imageAlias = (python: string) => `mafia-py:${python}`;
+
 /** Container env a run needs for the install step: the package on PYTHONPATH when it was not installed. */
 export function installEnv(step: InstallStep | undefined, subdir: string | undefined): string[] {
   // `--env PYTHONPATH` replaces the image's, which holds our pytest plugin: keep it first.
@@ -302,23 +341,28 @@ function readText(file: string): string {
 }
 
 /**
- * Clones `url` at `commit` into the work root, builds or reuses `mafia-py:<python>`, and
+ * Clones `url` at `commit` into the work root, builds or reuses the image (see {@link imageTag}), and
  * installs the repo into `<workdir>/.venv` inside the container (network on, 300 s limit); with
  * `subdir`, the package and requirements files of that subdirectory are installed, from there.
  * After the package, the declared test dependencies are installed best effort in the same 300 s
- * (see `testDepsScript`); what they did is in `testDeps`.
+ * (see `testDepsScript`); then a collection check installs up to 3 modules it says are missing
+ * (see `installMissingModules`); what they did is in `testDeps`.
  * A workdir already installed at this commit with this image (and subdir) is reused as is.
  */
 export async function prepareRepo(url: string, commit: string, python: string, subdir?: string): Promise<PreparedRepo> {
   if (!/^\d+\.\d+$/.test(python)) throw new Error(`unsupported python version: ${python}`);
   const sub = subdir === undefined ? undefined : checkSubdir(subdir);
-  const image = `mafia-py:${python}`;
+  const root = projectRoot();
+  const image = imageTag(
+    python,
+    readFileSync(join(root, "docker", "Dockerfile"), "utf8"),
+    readFileSync(join(root, "sandbox", "mafia_runner.py"), "utf8"),
+  );
   const workdir = join(workRoot(), workdirName(url, commit, python));
   await ensureImage(image, python);
 
   const marker = join(workdir, INSTALL_MARKER);
-  // `test-deps`: a workdir installed before the test dependency steps existed is installed again.
-  const installed = [image, ...(sub ? [sub] : []), "test-deps"].join("\n");
+  const installed = installMarker(image, sub);
   if (existsSync(marker) && readFileSync(marker, "utf8") === installed && (await headIs(workdir, commit))) {
     const installStep = recordedInstallStep(workdir);
     const testDeps = recordedTestDeps(workdir);
@@ -360,6 +404,7 @@ export async function prepareRepo(url: string, commit: string, python: string, s
     network: true,
     timeoutMs: INSTALL_TIMEOUT_MS,
     logFile,
+    env: installContainerEnv(),
     command: installArgs({ installable, requirements, extras, testRequirements }),
   });
   if (run.timedOut) {
@@ -371,10 +416,72 @@ export async function prepareRepo(url: string, commit: string, python: string, s
   const log = readText(logFile);
   const installStep = installable ? installStepFromLog(log) : undefined;
   if (installStep) writeFileSync(join(workdir, INSTALL_STEP_FILE), installStep);
-  const testDeps = testDepsFromLog(log);
+  const missing = await installMissingModules({
+    check: () => collectionCheck(image, workdir, sub, installStep),
+    install: (distribution) => installDistribution(image, workdir, sub, distribution),
+    declared: declaredNames(declaringTexts([packageDir, workdir])),
+    isLocal: (module) => [packageDir, join(packageDir, "src"), workdir].some((dir) => existsSync(join(dir, module)) || existsSync(join(dir, `${module}.py`))),
+  });
+  const testDeps = withMissingModules(testDepsFromLog(log), missing);
   writeFileSync(join(workdir, TEST_DEPS_FILE), JSON.stringify(testDeps));
   writeFileSync(marker, installed);
   return { workdir, image, installOk: true, ...(installStep ? { installStep } : {}), testDeps };
+}
+
+/**
+ * The texts of the dependency files in `dirs` (the package dir and the repo root): top-level
+ * `requirements*.txt`, `requirements/*.txt` and {@link DECLARING_FILES}.
+ */
+function declaringTexts(dirs: string[]): string[] {
+  return [...new Set(dirs)].flatMap((dir) => {
+    const requirementsDir = entriesOf(join(dir, "requirements")).filter((f) => f.endsWith(".txt")).map((f) => join("requirements", f));
+    return [...requirementsFiles(entriesOf(dir)), ...requirementsDir, ...DECLARING_FILES].map((file) => readText(join(dir, file)));
+  });
+}
+
+/** Where the install container's collection checks and missing-module installs log. */
+const MISSING_MODULES_LOG = join(".mafia", "missing-modules.log");
+
+/**
+ * The safety net's collection check, in the install container (network on, install env): the
+ * log when pytest could not collect, else undefined. A plugin load error is left to
+ * {@link withPluginFallback}, and a timeout or Docker failure just ends the safety net.
+ */
+async function collectionCheck(image: string, workdir: string, sub: string | undefined, step: InstallStep | undefined): Promise<string | undefined> {
+  const logFile = join(workdir, MISSING_MODULES_LOG);
+  const start = readText(logFile).length;
+  appendFileSync(logFile, "[mafia-ci] collection check\n");
+  const run = await runContainer({
+    image,
+    workdir,
+    cwd: containerWorkdir(sub),
+    network: true,
+    timeoutMs: INSTALL_TIMEOUT_MS,
+    logFile,
+    env: installContainerEnv(step, sub),
+    command: [VENV_PYTHON, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
+  });
+  // 0: collected; 5: no tests (not a missing module).
+  if (run.timedOut || !isPytestExit(run.code) || run.code === 5) return undefined;
+  const log = readText(logFile).slice(start);
+  return pluginLoadError(log) ? undefined : log;
+}
+
+/** Installs one distribution into the venv in the install container; whether it worked. */
+async function installDistribution(image: string, workdir: string, sub: string | undefined, distribution: string): Promise<boolean> {
+  const logFile = join(workdir, MISSING_MODULES_LOG);
+  appendFileSync(logFile, `[mafia-ci] installing ${distribution}\n`);
+  const run = await runContainer({
+    image,
+    workdir,
+    cwd: containerWorkdir(sub),
+    network: true,
+    timeoutMs: INSTALL_TIMEOUT_MS,
+    logFile,
+    env: installContainerEnv(),
+    command: ["uv", "pip", "install", "--quiet", "--python", VENV_PYTHON, distribution],
+  });
+  return !run.timedOut && run.code === 0;
 }
 
 /**
@@ -572,7 +679,7 @@ async function ensureImage(image: string, python: string): Promise<void> {
   try {
     await execFileAsync(
       bin("docker"),
-      ["build", "--quiet", "-t", image, "--build-arg", `PYTHON=${python}`, "-f", join(root, "docker", "Dockerfile"), join(root, "sandbox")],
+      ["build", "--quiet", "-t", image, "-t", imageAlias(python), "--build-arg", `PYTHON=${python}`, "-f", join(root, "docker", "Dockerfile"), join(root, "sandbox")],
       { maxBuffer: 16 * 1024 * 1024 },
     );
   } catch (err) {

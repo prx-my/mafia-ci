@@ -62,9 +62,9 @@ afterAll(() => {
 });
 
 describe("prepareRepo", () => {
-  it("clones under the work root and tags the image by python version", () => {
+  it("clones under the work root and tags the image by python version and image content", () => {
     expect(workdir.startsWith(join(root, "work"))).toBe(true);
-    expect(image).toBe("mafia-py:3.12");
+    expect(image).toMatch(/^mafia-py:3\.12-[0-9a-f]{8}$/);
   });
 
   it("reuses an already prepared workdir", async () => {
@@ -149,6 +149,8 @@ describe("a repo whose tests will not collect", () => {
     git("commit", "-q", "-m", "missing test dependency");
     const broken = await prepareRepo(source, git("rev-parse", "HEAD"), "3.12");
     expect(broken.installOk).toBe(true);
+    // Neither mapped nor declared by the repo: never fetched from PyPI, and the evidence says so.
+    expect(broken.testDeps?.notInstalled).toEqual(["mafia-missing-test-dependency"]);
 
     const collection = await listTests(broken.workdir, broken.image);
     expect(collection.tests).toEqual([]);
@@ -157,6 +159,46 @@ describe("a repo whose tests will not collect", () => {
     );
     git("rm", "-q", "conftest.py");
     git("commit", "-q", "-m", "drop the missing test dependency");
+  }, 900_000);
+});
+
+describe("a package versioned by setuptools-scm without git metadata, with an undeclared test dependency", () => {
+  it("installs editable with the pretend version and installs the missing module before collection", async () => {
+    // proxy.py's and typeguard's case: setuptools-scm finds no .git (none in the package dir,
+    // and it does not search parents); the conftest imports a module nothing declares (PyYAML).
+    const pkg = join(source, "scmpkg");
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(
+      join(pkg, "pyproject.toml"),
+      [
+        "[build-system]",
+        'requires = ["setuptools>=64", "setuptools-scm>=8"]',
+        'build-backend = "setuptools.build_meta"',
+        "[project]",
+        'name = "scmpkg"',
+        'dynamic = ["version"]',
+        "[tool.setuptools]",
+        'py-modules = ["scmpkg"]',
+        "[tool.setuptools_scm]",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(join(pkg, "scmpkg.py"), "VALUE = 1\n");
+    writeFileSync(join(pkg, "conftest.py"), "import yaml  # noqa: F401\n");
+    writeFileSync(join(pkg, "test_scm.py"), "import scmpkg\n\n\ndef test_value():\n    assert scmpkg.VALUE == 1\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "setuptools-scm package");
+
+    const prepared = await prepareRepo(source, git("rev-parse", "HEAD"), "3.12", "scmpkg");
+    expect(prepared.reason).toBeUndefined();
+    expect(prepared).toMatchObject({ installOk: true, installStep: "editable" });
+    expect(prepared.testDeps?.installed).toContain("PyYAML for the missing module yaml");
+
+    const { tests, error } = await listTests(prepared.workdir, prepared.image, "scmpkg");
+    expect(error).toBeUndefined();
+    expect(tests).toEqual(["scmpkg/test_scm.py::test_value"]);
+    git("rm", "-rq", "scmpkg");
+    git("commit", "-q", "-m", "drop the setuptools-scm package");
   }, 900_000);
 });
 
