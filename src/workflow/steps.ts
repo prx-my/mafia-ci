@@ -11,7 +11,7 @@ import { investigate, type EvidenceRow, type Investigation, type Verdict } from 
 import type { GhRun, GitRun, PrTarget } from "../judge/github.js";
 import type { SonarDeps } from "../judge/sonar.js";
 import { judgeCase, shuffledOrder, type CaseJudgement, type JudgeCase } from "../judge/verify.js";
-import { workRoot, type Collection, type PreparedRepo } from "../sandbox/runner.js";
+import { installNote, workRoot, type Collection, type PreparedRepo } from "../sandbox/runner.js";
 import type { EffectJournal } from "../store/effects.js";
 import {
   experimentKey,
@@ -178,6 +178,11 @@ export interface StepContext {
   sonar?: SonarDeps;
   /** Pre-created gate repos by case id (spec §13.6); other cases verify locally. */
   targets: Readonly<Record<string, PrTarget>>;
+  /**
+   * Why a target repo cannot take PRs (it does not exist), else undefined; checked before the
+   * Judge's PR work (default: none, the PR step finds out). The Night asks once per repo.
+   */
+  checkTarget?: (target: PrTarget) => Promise<string | undefined>;
   /** The workflow run executing the step, for the case record. */
   runId?: string;
 }
@@ -356,11 +361,12 @@ export async function prepareStep(state: CaseState, ctx: StepContext): Promise<C
   const { repo, commit, python, subdir } = state.input;
   const prepared = await ctx.sandbox.prepareRepo(repo, commit, python, subdir);
   if (!prepared.installOk) return { ...state, verdict: "skipped: won't install", reason: prepared.reason };
-  const { tests: suite, notes } = await ctx.sandbox.listTests(prepared.workdir, prepared.image, subdir);
+  const { tests: suite, notes: collectNotes } = await ctx.sandbox.listTests(prepared.workdir, prepared.image, subdir);
+  const notes = [...(prepared.installStep ? [installNote(prepared.installStep)] : []), ...(collectNotes ?? [])];
   return {
     ...state,
     prepared: { workdir: prepared.workdir, image: prepared.image, envHash: envHashOf(prepared.image, python, subdir), suite },
-    ...(notes?.length ? { notes: [...(state.notes ?? []), ...notes] } : {}),
+    ...(notes.length ? { notes: [...(state.notes ?? []), ...notes] } : {}),
   };
 }
 
@@ -541,6 +547,9 @@ export async function judgeStep(state: CaseState, ctx: StepContext): Promise<Cas
     discoverySeeds: state.discovery.seeds,
     allowedPaths: allowedPathsFor(inv.victim, inv.culprits, inv.accomplices),
   };
+  const listed = ctx.targets[state.input.caseId];
+  const noGateReason = listed && ctx.checkTarget ? await ctx.checkTarget(listed) : undefined;
+  const target = noGateReason ? undefined : listed;
   const judgement = await judgeCase(
     c,
     async (attempt, reasons) => {
@@ -555,7 +564,8 @@ export async function judgeStep(state: CaseState, ctx: StepContext): Promise<Cas
       store: ctx.store,
       journal: ctx.journal,
       repoDir: prepared.workdir,
-      target: ctx.targets[state.input.caseId],
+      target,
+      ...(noGateReason ? { noGateReason } : {}),
       gh: ctx.gh,
       git: ctx.git,
       sonar: ctx.sonar,
@@ -570,7 +580,13 @@ export async function judgeStep(state: CaseState, ctx: StepContext): Promise<Cas
       },
     },
   );
-  return { ...state, repair: { status: "attempted", attempts }, judgement, verdict: judgement.verdict };
+  return {
+    ...state,
+    repair: { status: "attempted", attempts },
+    judgement,
+    verdict: judgement.verdict,
+    ...(judgement.reason ? { reason: judgement.reason } : {}),
+  };
 }
 
 /** `record`: the final case record and its line in the night's runs log. */

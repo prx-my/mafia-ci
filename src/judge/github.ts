@@ -63,6 +63,40 @@ function run(bin: string, args: string[], cwd?: string, env?: Record<string, str
   });
 }
 
+/** gh's and git's ways of saying the repository does not exist (or is not visible to us). */
+const MISSING_REPO = [
+  /could not resolve to a repository/i,
+  /repository not found/i,
+  /repository '[^']*' not found/i,
+  /HTTP 404: Not Found \(https:\/\/api\.github\.com\/repos\//i,
+];
+
+/** The first line of a gh/git error that says the repository does not exist, else undefined. */
+export function missingRepoReason(err: unknown): string | undefined {
+  if (!(err instanceof Error)) return undefined;
+  if (!MISSING_REPO.some((pattern) => pattern.test(err.message))) return undefined;
+  return err.message.trim().split("\n")[0];
+}
+
+/** Why a PR cannot go to `target` because the repo does not exist. */
+export function missingTargetReason(target: PrTarget, detail: string): string {
+  return `target repo ${target.repo} does not exist: ${detail}`;
+}
+
+/**
+ * Checks once, before any PR work, that the target repo exists (`gh repo view`). Resolves to why
+ * it does not, or undefined when it exists or gh failed for another reason (the PR step reports that).
+ */
+export async function checkTarget(target: PrTarget, gh: GhRun = execGh): Promise<string | undefined> {
+  try {
+    await gh(["repo", "view", target.repo, "--json", "name"]);
+    return undefined;
+  } catch (err) {
+    const detail = missingRepoReason(err);
+    return detail ? missingTargetReason(target, detail) : undefined;
+  }
+}
+
 export const execGh: GhRun = (args) => run("gh", args);
 export const execGit: GitRun = (args, opts) => run("git", args, opts.cwd, opts.env);
 

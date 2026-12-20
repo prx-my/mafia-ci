@@ -287,6 +287,49 @@ describe("judgeCase", () => {
     expect(gh.calls).toEqual([]);
   });
 
+  it("a target found missing up front → verified-locally:no-gate with the reason, no PR", async () => {
+    const patch = writePatch("p1.diff", CLEAN_DIFF);
+    const gh = fakeGh();
+    const reason = "target repo prx-my/mdutils-mafia does not exist: Could not resolve to a Repository";
+    const verdict = await judgeCase(theCase(), async () => tirion(patch), deps(fakeRun().run, { gh: gh.gh, noGateReason: reason }));
+    expect(verdict).toMatchObject({ verdict: "verified-locally:no-gate", reason });
+    expect(verdict.attempts[0]).toMatchObject({ verdict: "verified-locally:no-gate", reason, retry: false });
+    expect(gh.calls).toEqual([]);
+  });
+
+  it("a PR whose target repo turns out missing → verified-locally:no-gate with the reason, not a failure", async () => {
+    const patch = writePatch("p1.diff", CLEAN_DIFF);
+    const attempts: number[] = [];
+    const gh: GhRun = async () => {
+      throw new Error("gh pr failed: GraphQL: Could not resolve to a Repository with the name 'prx-my/mdutils-mafia'. (repository)");
+    };
+    const verdict = await judgeCase(
+      theCase(),
+      async (attempt) => (attempts.push(attempt), tirion(patch)),
+      deps(fakeRun().run, { target: { repo: "prx-my/mdutils-mafia", sonarProjectKey: "k", base: "main" }, gh, git }),
+    );
+    expect(verdict.verdict).toBe("verified-locally:no-gate");
+    expect(verdict.reason).toBe(
+      "target repo prx-my/mdutils-mafia does not exist: gh pr failed: GraphQL: Could not resolve to a Repository with the name 'prx-my/mdutils-mafia'. (repository)",
+    );
+    expect(verdict.attempts[0]?.checks.length).toBeGreaterThan(0);
+    expect(attempts).toEqual([1]);
+  });
+
+  it("other PR failures still throw", async () => {
+    const patch = writePatch("p1.diff", CLEAN_DIFF);
+    const gh: GhRun = async () => {
+      throw new Error("gh pr failed: HTTP 401: Bad credentials");
+    };
+    await expect(
+      judgeCase(theCase(), async () => tirion(patch), deps(fakeRun().run, {
+        target: { repo: "prx-my/mdutils-mafia", sonarProjectKey: "k", base: "main" },
+        gh,
+        git,
+      })),
+    ).rejects.toThrow(/Bad credentials/);
+  });
+
   it("does not retry when the case no longer reproduces before the patch", async () => {
     const patch = writePatch("p1.diff", CLEAN_DIFF);
     const attempts: number[] = [];

@@ -8,7 +8,7 @@ import {
   type ExperimentStore,
 } from "../store/experiments.js";
 import type { TirionResult } from "../tirion/worker.js";
-import { branchName, openPr, type GhRun, type GitRun, type PrResult, type PrTarget } from "./github.js";
+import { branchName, missingRepoReason, missingTargetReason, openPr, type GhRun, type GitRun, type PrResult, type PrTarget } from "./github.js";
 import { checkIntegrity } from "./integrity.js";
 import { waitForGate, type GateStatus, type SonarDeps } from "./sonar.js";
 
@@ -228,11 +228,15 @@ export interface AttemptJudgement {
   patchHash?: string;
   pr?: PrResult;
   gate?: GateStatus;
+  /** Why a verified attempt had no gate (e.g. the target repo does not exist). */
+  reason?: string;
 }
 
 export interface CaseJudgement {
   verdict: JudgeVerdict;
   attempts: AttemptJudgement[];
+  /** The last attempt's `reason`, if any. */
+  reason?: string;
 }
 
 /** One Doctor attempt; `reasons` are the previous attempt's rejection reasons (empty on attempt 1). */
@@ -244,6 +248,8 @@ export interface JudgeDeps extends VerifyDeps {
   repoDir: string;
   /** The pre-created gate repo; absent → `verified-locally:no-gate` (spec §13.6). */
   target?: PrTarget;
+  /** Why there is no gate repo for this case (e.g. the target was found missing up front). */
+  noGateReason?: string;
   gh?: GhRun;
   git?: GitRun;
   sonar?: SonarDeps;
@@ -264,7 +270,8 @@ export async function judgeCase(c: JudgeCase, repair: Repair, deps: JudgeDeps): 
     if (!judged.retry) break;
     reasons = judged.reasons;
   }
-  return { verdict: (attempts.at(-1) as AttemptJudgement).verdict, attempts };
+  const last = attempts.at(-1) as AttemptJudgement;
+  return { verdict: last.verdict, attempts, ...(last.reason ? { reason: last.reason } : {}) };
 }
 
 /** Verifies one repair attempt, then (with a target) opens the PR and waits for the gate. */
@@ -300,19 +307,36 @@ export async function judgeAttempt(
     );
   }
 
-  if (!deps.target) return { attempt, verdict: "verified-locally:no-gate", checks, reasons: [], retry: false, patchHash };
-
-  const pr = await openPr(deps.target, branchName(c.caseId, attempt), patchPath, {
-    caseId: c.caseId,
+  const noGate = (reason?: string): AttemptJudgement => ({
     attempt,
-    journal: deps.journal,
-    repoDir: deps.repoDir,
-    baseCommit: c.commit,
-    title: prTitle(c),
-    body: prBody(c, checks),
-    gh: deps.gh,
-    git: deps.git,
+    verdict: "verified-locally:no-gate",
+    checks,
+    reasons: [],
+    retry: false,
+    patchHash,
+    ...(reason ? { reason } : {}),
   });
+  if (!deps.target) return noGate(deps.noGateReason);
+
+  let pr: PrResult;
+  try {
+    pr = await openPr(deps.target, branchName(c.caseId, attempt), patchPath, {
+      caseId: c.caseId,
+      attempt,
+      journal: deps.journal,
+      repoDir: deps.repoDir,
+      baseCommit: c.commit,
+      title: prTitle(c),
+      body: prBody(c, checks),
+      gh: deps.gh,
+      git: deps.git,
+    });
+  } catch (err) {
+    // A target repo that does not exist is a missing gate, not a failed run.
+    const detail = missingRepoReason(err);
+    if (!detail) throw err;
+    return noGate(missingTargetReason(deps.target, detail));
+  }
   const gate = await gateFor(c, attempt, deps.target, pr.number, deps);
   const extra = { checks, patchHash, pr, gate };
   if (gate === "OK") return { attempt, verdict: "repaired", reasons: [], retry: false, ...extra };

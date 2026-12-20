@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { GhRun } from "../../src/judge/github.js";
 import type { TirionExec } from "../../src/tirion/worker.js";
 import { NightBudget } from "../../src/workflow/budget.js";
 import { type CaseSpec, Night, isStale, readRunsLog } from "../../src/workflow/night.js";
@@ -95,6 +96,17 @@ describe("Night: the investigate workflow", () => {
     expect(result.state.notes).toEqual([note]);
     const record = JSON.parse(readFileSync(join(paths.stateDir, "cases", "odrepo", "case.json"), "utf8"));
     expect(record.notes).toEqual([note]);
+  });
+
+  it("records the install step that worked in the case's evidence, before collection notes", async () => {
+    const fallback = 'pytest plugin autoload disabled (PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 and -o addopts=, -p mafia_runner kept): Error while loading plugin "pytest11".';
+    const { sandbox } = fakeOdrepo({ installStep: "non-editable", collectNotes: [fallback] });
+    const result = await new Night(paths, { sandbox, model: { env: {} } }).start(odrepo());
+
+    const notes = ["install: non-editable (uv pip install .), after the editable install failed", fallback];
+    expect(result.state.notes).toEqual(notes);
+    const record = JSON.parse(readFileSync(join(paths.stateDir, "cases", "odrepo", "case.json"), "utf8"));
+    expect(record.notes).toEqual(notes);
   });
 
   it("records a repo that will not install as skipped, without experiments", async () => {
@@ -284,6 +296,43 @@ describe("Night: the full workflow", () => {
     const budget = new NightBudget(join(paths.stateDir, "spend.jsonl"), NIGHT);
     expect(budget.spent()).toBeGreaterThanOrEqual(0.14);
     expect(night.store.counters().repeated).toBe(0);
+  });
+});
+
+describe("Night: a missing target repo", () => {
+  it("checks the target once and ends each case verified-locally:no-gate with the reason", async () => {
+    const { sandbox } = fakeOdrepo();
+    const ghCalls: string[][] = [];
+    const gh: GhRun = async (args) => {
+      ghCalls.push(args);
+      throw new Error("gh repo failed: GraphQL: Could not resolve to a Repository with the name 'prx-my/odrepo-mafia'. (repository)");
+    };
+    const tirionExec: TirionExec = async (task, resultFile) => {
+      writeFileSync(join(task.worktree, "test_a.py"), 'import os\n\n\ndef test_leak(monkeypatch):\n    monkeypatch.setenv("MAFIA", "1")\n');
+      writeFileSync(resultFile, JSON.stringify({ session_id: "sess_1" }));
+      return 0;
+    };
+    const night = new Night(paths, {
+      sandbox,
+      model: { env: {} },
+      worktrees: repoWorktrees(),
+      tirionExec,
+      tirionSignedIn: async () => "claude-plan",
+      gh,
+      targets: { odrepo: { repo: "prx-my/odrepo-mafia", sonarProjectKey: "k", base: "main" } },
+    });
+
+    const first = await night.start(odrepo("full"));
+    const second = await night.start(odrepo("full"));
+
+    for (const result of [first, second]) {
+      expect(result.status).toBe("succeeded");
+      expect(result.state.verdict).toBe("verified-locally:no-gate");
+      expect(result.state.reason).toMatch(/^target repo prx-my\/odrepo-mafia does not exist: .*Could not resolve to a Repository/);
+    }
+    expect(ghCalls).toEqual([["repo", "view", "prx-my/odrepo-mafia", "--json", "name"]]);
+    const record = JSON.parse(readFileSync(join(paths.stateDir, "cases", "odrepo", "case.json"), "utf8"));
+    expect(record).toMatchObject({ verdict: "verified-locally:no-gate", reason: first.state.reason });
   });
 });
 

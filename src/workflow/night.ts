@@ -19,7 +19,7 @@ import {
   type WorkflowRunRecord,
 } from "@future-agi/omega-core";
 import type { ModelDeps } from "../agents/crew.js";
-import { MDUTILS_TARGET, type GhRun, type GitRun, type PrTarget } from "../judge/github.js";
+import { MDUTILS_TARGET, checkTarget, type GhRun, type GitRun, type PrTarget } from "../judge/github.js";
 import type { SonarDeps } from "../judge/sonar.js";
 import { listTests, prepareRepo, runOrder, workRoot, workdirName } from "../sandbox/runner.js";
 import { EffectJournal } from "../store/effects.js";
@@ -209,6 +209,8 @@ export class Night {
   readonly runs: FileWorkflowRunStore;
   private readonly sandbox: SandboxDeps;
   private readonly removeContainers: (workdir: string) => Promise<void>;
+  /** Each target repo's existence check, once per Night (every case of the night shares it). */
+  private readonly targetChecks = new Map<string, Promise<string | undefined>>();
 
   constructor(
     readonly paths: NightPaths,
@@ -298,6 +300,16 @@ export class Night {
     writeFileSync(this.liveFile(runId), JSON.stringify(live));
   }
 
+  /** Why `target` cannot take PRs (it does not exist), asked of gh once per repo. */
+  private checkTarget(target: PrTarget): Promise<string | undefined> {
+    let check = this.targetChecks.get(target.repo);
+    if (!check) {
+      check = checkTarget(target, this.deps.gh);
+      this.targetChecks.set(target.repo, check);
+    }
+    return check;
+  }
+
   /** Started experiments with no recorded result. */
   private interrupted(): number {
     const keys = new Set(
@@ -342,6 +354,7 @@ export class Night {
       git: this.deps.git,
       sonar: this.deps.sonar,
       targets: this.deps.targets ?? { mdutils: MDUTILS_TARGET },
+      checkTarget: (target) => this.checkTarget(target),
     };
     const metadata: JsonObject = {
       caseId: spec.caseId,
