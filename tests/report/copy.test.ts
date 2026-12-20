@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { MAX_REASON, offlineLead, orderSummary, shortReason, shortTestName, verdictCopy, verdictHeading } from "../../src/report/copy.js";
 import type { GazetteCounts } from "../../src/report/gazette.js";
-import { BEAM_REASON, BREATHE_REASON, PROXY_REASON, PYRO5_REASON, TYPEGUARD_REASON, longOrder, smokeFacts } from "./smoke-fixture.js";
+import {
+  BEAM_REASON,
+  BREATHE_REASON,
+  MISSING_TARGET_REASON,
+  PROXY_REASON,
+  PYRO5_REASON,
+  TYPEGUARD_REASON,
+  longOrder,
+  smokeFacts,
+} from "./smoke-fixture.js";
 
 describe("verdictCopy", () => {
   it.each([
@@ -159,6 +168,19 @@ describe("shortReason", () => {
     expect(shortReason(text)).toBe(short);
   });
 
+  it("explains a missing PR target repo in one sentence", () => {
+    expect(shortReason(MISSING_TARGET_REASON)).toBe("No pull request: the target repo prx-my/mdutils-mafia doesn't exist.");
+  });
+
+  it("turns every smoke reason into one plain sentence", () => {
+    const reasons = [...smokeFacts().cases.flatMap((c) => c.reasons), MISSING_TARGET_REASON];
+    for (const reason of reasons) {
+      const short = shortReason(reason);
+      expect(short).toMatch(/^[A-Z][^\n]*[.!?…]$/);
+      expect(short.length).toBeLessThanOrEqual(MAX_REASON);
+    }
+  });
+
   it("separates persistent failures from new ones in the full suite", () => {
     expect(shortReason("full-suite: new failure: t.py::a; still failing: t.py::b; still failing: t.py::c")).toBe(
       "Full suite: 1 new failure (a); 2 still failing (b, c).",
@@ -173,15 +195,15 @@ describe("shortReason", () => {
 
   it("keeps the stage of other known checks", () => {
     expect(shortReason("gate: SonarQube quality gate ERROR on PR #7 (https://example.test/pull/7)")).toBe(
-      "Quality gate: SonarQube quality gate ERROR on PR #7 (https://example.test/pull/7)",
+      "Quality gate: SonarQube quality gate ERROR on PR #7 (https://example.test/pull/7).",
     );
-    expect(shortReason("tirion: the repair attempt ended failed")).toBe("Repair attempt: the repair attempt ended failed");
+    expect(shortReason("tirion: the repair attempt ended failed")).toBe("Repair attempt: the repair attempt ended failed.");
   });
 
   it("strips ANSI, CRLF and pytest's E marker, and reads an exception from the bottom", () => {
     const esc = String.fromCharCode(27);
     const text = `Traceback (most recent call last):\r\n  File "x.py", line 3, in <module>\r\n${esc}[31mE   RuntimeError: boom${esc}[0m\r\n\r\n`;
-    expect(shortReason(text)).toBe("RuntimeError: boom");
+    expect(shortReason(text)).toBe("RuntimeError: boom.");
   });
 
   it("prefers the missing module over an outer ImportError, even mid-line", () => {
@@ -189,14 +211,14 @@ describe("shortReason", () => {
   });
 
   it("takes the last substantive non-frame line, then the fallback", () => {
-    expect(shortReason("docker died\nsrc/x.py:10: in run")).toBe("docker died");
+    expect(shortReason("docker died\nsrc/x.py:10: in run")).toBe("Docker died.");
     expect(shortReason("  \n\n", "Run failed")).toBe("Run failed");
     expect(shortReason(undefined, "Run failed")).toBe("Run failed");
     expect(shortReason("install failed (exit 1)")).toBe("Installation failed.");
   });
 
   it("never fabricates a module and caps the line at 120 characters", () => {
-    expect(shortReason("test collection failed (exit 4): something odd")).toBe("Collection stopped. something odd");
+    expect(shortReason("test collection failed (exit 4): something odd")).toBe("Collection stopped. Something odd.");
     const long = shortReason(`RuntimeError: ${"word ".repeat(80)}`);
     expect(long.length).toBeLessThanOrEqual(MAX_REASON);
     expect(long.length).toBeGreaterThan(MAX_REASON - 5);

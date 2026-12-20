@@ -21,6 +21,9 @@ export const TYPEGUARD_REASON = [
   "E   ModuleNotFoundError: No module named 'typing_extensions'",
 ].join("\n");
 export const PYRO5_REASON = "fresh-orders: seed 9: tests/test_socketutil.py::TestSocketutil::testGetInterface failed";
+/** mdutils' record reason on the smoke night: its PR target repo did not exist. */
+export const MISSING_TARGET_REASON =
+  "target repo prx-my/mdutils-mafia does not exist: gh repo failed: GraphQL: Could not resolve to a Repository with the name 'prx-my/mdutils-mafia'. (repository)";
 export const BREATHE_REASON = "full-suite: new failure: tests/test_loading.py::test_loading; new failure: tests/test_loading.py::test_reloading";
 
 const MD = "tests/test_mdutils.py::TestMdUtils";

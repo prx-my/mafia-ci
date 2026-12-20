@@ -341,7 +341,27 @@ function fullSuite(detail: string): string | undefined {
 function generic(text: string, stage?: string): string {
   const { module, line } = messageOf(text);
   if (module) return [stage, `Python couldn't find ${module}.`].filter(Boolean).join(" ");
-  return [stage, collapse(line)].filter(Boolean).join(" ");
+  const message = collapse(line);
+  return [stage, stage ? capitalise(message) : message].filter(Boolean).join(" ");
+}
+
+const capitalise = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+
+/** One plain sentence: a capital first letter and closing punctuation. */
+function asSentence(text: string): string {
+  const t = collapse(text);
+  if (!t) return t;
+  return capitalise(".!?…".includes(t.charAt(t.length - 1)) ? t : `${t}.`);
+}
+
+/** `target repo <owner/repo> does not exist: …` (the judge's missing PR target), as a sentence. */
+function missingTarget(text: string): string | undefined {
+  const prefix = "target repo ";
+  const marker = " does not exist";
+  if (!text.startsWith(prefix)) return undefined;
+  const end = text.indexOf(marker);
+  const repo = end > prefix.length ? text.slice(prefix.length, end).trim() : "";
+  return repo && !repo.includes(" ") ? `No pull request: the target repo ${repo} doesn't exist.` : undefined;
 }
 
 /**
@@ -353,8 +373,8 @@ export function shortReason(text: string | undefined, fallback = ""): string {
   const clean = linesOf(text ?? "").join("\n");
   if (!clean) return cap(collapse(fallback), MAX_REASON);
   const lower = clean.toLowerCase();
-  let short: string | undefined;
-  for (const [prefix, stage] of STAGES) {
+  let short = missingTarget(clean);
+  for (const [prefix, stage] of short === undefined ? STAGES : []) {
     if (lower.startsWith(prefix)) {
       short = generic(afterColon(clean), stage);
       break;
@@ -372,7 +392,7 @@ export function shortReason(text: string | undefined, fallback = ""): string {
     }
   }
   short ??= generic(clean);
-  return cap(collapse(short) || collapse(fallback), MAX_REASON);
+  return cap(asSentence(short) || collapse(fallback), MAX_REASON);
 }
 
 // ---------------------------------------------------------------- leaks
@@ -398,6 +418,12 @@ export function leakCopy(leak: string | undefined, explanation?: string): string
   if (leak.startsWith("skipped")) return LEAK_NOT_CLASSIFIED;
   const kind = Object.hasOwn(LEAK_KINDS, leak) ? (LEAK_KINDS[leak] as string) : leak;
   return oneLine(`${kind}${explanation ? `: ${explanation}` : ""}`);
+}
+
+/** The leak's kind in plain words ("working directory"), or undefined when none was classified. */
+export function leakKind(leak: string | undefined): string | undefined {
+  if (!leak || leak.startsWith("skipped")) return undefined;
+  return Object.hasOwn(LEAK_KINDS, leak) ? (LEAK_KINDS[leak] as string) : oneLine(leak);
 }
 
 /** Collapses any text to one line (no list item may hold multi-line text). */
