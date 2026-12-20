@@ -2,9 +2,36 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { formatEvidence, loadCaseFile, main, parseArgs, recoveryTable } from "../../src/cli.js";
+import { defaultTelemetryOff, formatEvidence, loadCaseFile, main, parseArgs, recoveryTable } from "../../src/cli.js";
 import type { CaseRecord, CaseRunResult } from "../../src/workflow/night.js";
 import { LEAK, VICTIM } from "./fake-sandbox.js";
+
+describe("Omega telemetry", () => {
+  const saved = process.env.OMEGA_TELEMETRY;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.OMEGA_TELEMETRY;
+    else process.env.OMEGA_TELEMETRY = saved;
+  });
+
+  it("is off by default at CLI startup", async () => {
+    delete process.env.OMEGA_TELEMETRY;
+    await main(["help"], () => undefined, {});
+    expect(process.env.OMEGA_TELEMETRY).toBe("0");
+  });
+
+  it("leaves an explicit value alone", async () => {
+    process.env.OMEGA_TELEMETRY = "1";
+    await main(["help"], () => undefined, {});
+    expect(process.env.OMEGA_TELEMETRY).toBe("1");
+
+    const env: Record<string, string | undefined> = { OMEGA_TELEMETRY: "0" };
+    defaultTelemetryOff(env);
+    expect(env.OMEGA_TELEMETRY).toBe("0");
+    const optedIn: Record<string, string | undefined> = { OMEGA_TELEMETRY: "true" };
+    defaultTelemetryOff(optedIn);
+    expect(optedIn.OMEGA_TELEMETRY).toBe("true");
+  });
+});
 
 describe("parseArgs", () => {
   it("reads the command and its --flags", () => {

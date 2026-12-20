@@ -214,6 +214,14 @@ function printResult(result: CaseRunResult, paths: NightPaths, out: (line: strin
 
 let envFileLoaded = false;
 
+/**
+ * Omega's OSS telemetry is off unless the user opts in (`OMEGA_TELEMETRY=1`): Mafia CI runs on
+ * people's own projects. An explicit value, from the shell or `.env`, is left alone.
+ */
+export function defaultTelemetryOff(env: Record<string, string | undefined> = process.env): void {
+  if (env.OMEGA_TELEMETRY === undefined) env.OMEGA_TELEMETRY = "0";
+}
+
 /** Runs one CLI command; returns the exit code. */
 export async function main(
   argv: readonly string[],
@@ -227,6 +235,7 @@ export async function main(
     const keys = loadEnvFile(file);
     if (keys.length > 0) out(`Loaded ${keys.length} key(s) from ${file}`);
   }
+  defaultTelemetryOff();
   const { command, flags } = parseArgs(argv);
   const paths: NightPaths = {
     stateDir: resolve(stringFlag(flags, "state") ?? "state"),

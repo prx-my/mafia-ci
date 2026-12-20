@@ -94,6 +94,8 @@ Every key lives in `.env` (git-ignored); variables already set in the environmen
 
 Spending is capped: $1.50 per agent run (Omega's spend budget, refused before dispatch) and $15 per night across all runs. The night also stops when the queue is empty or free disk drops below 5 GB.
 
+Omega's anonymous usage telemetry is off: the CLI sets `OMEGA_TELEMETRY=0` unless you set it yourself, and `OMEGA_TELEMETRY=1` opts in.
+
 ## Development
 
 ```sh
