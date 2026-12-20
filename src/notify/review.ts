@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { bin } from "../bin.js";
 import { execGh, GAZETTE_PAGES_URL, MDUTILS_TARGET, type GhRun, type PrTarget } from "../judge/github.js";
 import { waitForGate, type GateStatus, type SonarDeps } from "../judge/sonar.js";
 import { evidencePagePath } from "../report/evidence-page.js";
@@ -52,7 +53,7 @@ export function isPublicNight(runsDir: string, night: string, caseFile: string):
   const files = [join(night, "index.html"), join(night, "cases", caseFile)];
   if (!files.every((file) => existsSync(join(runsDir, file)))) return false;
   try {
-    execFileSync("git", ["-C", runsDir, "ls-files", "--error-unmatch", "--", ...files], { stdio: "ignore" });
+    execFileSync(bin("git"), ["-C", runsDir, "ls-files", "--error-unmatch", "--", ...files], { stdio: "ignore" });
     return true;
   } catch {
     return false;
