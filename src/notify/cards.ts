@@ -168,7 +168,7 @@ export function whoDidIt(c: GazetteCase): WhoDidIt | undefined {
   const classified = Boolean(c.leak) && !c.leak?.startsWith("skipped");
   const [culpritSentence, victimSentence] = leakSentences(classified ? c.leakExplanation : undefined);
   return {
-    culprits: shown.map(ref),
+    culprits: shown.map((id, i) => ref(id, i)),
     more: c.culprits.length - shown.length,
     victim: ref(c.victim, shown.length),
     culpritSentence,

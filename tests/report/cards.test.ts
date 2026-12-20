@@ -3,9 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { leakSentences, shortNames, type EvidenceReport } from "../../src/notify/cards.js";
+import { leakSentences, shortNames, whoDidIt, type EvidenceReport } from "../../src/notify/cards.js";
 import {
   caseMessage,
+  clipTexts,
   componentCount,
   evidenceReply,
   handleInteraction,
@@ -310,6 +311,22 @@ describe("Discord case cards", () => {
     expect(text).not.toContain("The fix");
     expect(text).not.toContain("file changed");
     expect(text).not.toMatch(/`\+\d+ −\d+`/);
+  });
+
+  it("links each named culprit and the victim to its own test", () => {
+    const culprits = Array.from({ length: 3 }, (_, i) => `${DIR}/test_other_${i}.py::test_${i}`);
+    const c = { ...cookiecutter(), culprits };
+    const who = whoDidIt(c) as NonNullable<ReturnType<typeof whoDidIt>>;
+    const names = shortNames([...culprits, c.victim as string]);
+    expect(who.culprits.map((t) => t.name)).toEqual(names.slice(0, 3));
+    expect(who.victim.name).toBe(names[3]);
+    culprits.forEach((id, i) => expect(who.culprits[i]?.url).toContain(`test_other_${i}.py`));
+  });
+
+  it("clips a message without text displays without throwing", () => {
+    const bare: DiscordMessage = { flags: 1 << 15, components: [{ type: 17, components: [{ type: 14 }] }] } as DiscordMessage;
+    expect(() => clipTexts(bare)).not.toThrow();
+    expect(clipTexts(bare).components).toEqual(bare.components);
   });
 
   it("names three culprits, then counts the rest", () => {

@@ -148,9 +148,10 @@ export const textLength = (m: Pick<DiscordMessage, "components">) => texts(m).re
 const fits = (m: DiscordMessage) => componentCount(m) <= DISCORD_LIMITS.components && textLength(m) <= DISCORD_LIMITS.text;
 
 /** The longest texts clipped until the message holds at most 4000 characters (after the optional parts were dropped). */
-function clipTexts(m: DiscordMessage): DiscordMessage {
+export function clipTexts(m: DiscordMessage): DiscordMessage {
   for (let guard = 0; guard < 50 && textLength(m) > DISCORD_LIMITS.text; guard++) {
-    const longest = texts(m).reduce((a, b) => (Array.from(b.content).length > Array.from(a.content).length ? b : a));
+    const longest = texts(m).reduce<DiscordText | undefined>((a, b) => (!a || Array.from(b.content).length > Array.from(a.content).length ? b : a), undefined);
+    if (!longest) break;
     const over = textLength(m) - DISCORD_LIMITS.text;
     longest.content = clamp(longest.content, Math.max(1, Array.from(longest.content).length - over));
   }
