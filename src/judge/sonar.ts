@@ -13,16 +13,25 @@ export interface SonarDeps {
 export const GATE_POLL_MS = 20_000;
 const DEFAULT_BASE_URL = "https://sonarcloud.io";
 
+/** Whether two commit shas are the same commit: full, case-insensitive equality (a prefix never matches). */
+export function sameSha(a: unknown, b: unknown): boolean {
+  return typeof a === "string" && typeof b === "string" && a.length > 0 && a.toLowerCase() === b.toLowerCase();
+}
+
 /**
- * Polls `GET /api/qualitygates/project_status?projectKey=…&pullRequest=…`
- * every 20 s until the gate is OK or ERROR. A missing analysis (404, NONE),
- * a server error or a network error counts as pending. Returns "NONE" when
- * no result arrives within `timeoutMs`. An authorisation failure throws: a
- * misconfigured token must not look like a gate result.
+ * Polls `GET /api/project_pull_requests/list?project=…` every 20 s until the
+ * analysis of PR `prNumber` is for commit `sha` and its gate is OK or ERROR.
+ * The gate is read from that same entry, so it always belongs to that commit.
+ * A missing PR entry, an analysis of another commit (an older push), a gate
+ * that is not OK/ERROR yet, a server error or a network error counts as
+ * pending. Returns "NONE" when no result arrives within `timeoutMs`. An
+ * authorisation failure throws: a misconfigured token must not look like a
+ * gate result.
  */
 export async function waitForGate(
   projectKey: string,
   prNumber: number,
+  sha: string,
   timeoutMs = 900_000,
   deps: SonarDeps = {},
 ): Promise<GateStatus> {
@@ -30,18 +39,24 @@ export async function waitForGate(
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const deadline = now() + timeoutMs;
   for (;;) {
-    const status = await gateStatus(projectKey, prNumber, deps);
+    const status = await gateStatus(projectKey, prNumber, sha, deps);
     if (status !== "NONE") return status;
     if (now() + GATE_POLL_MS > deadline) return "NONE";
     await sleep(GATE_POLL_MS);
   }
 }
 
-async function gateStatus(projectKey: string, prNumber: number, deps: SonarDeps): Promise<GateStatus> {
+interface PullRequestEntry {
+  key?: unknown;
+  commit?: { sha?: unknown };
+  status?: { qualityGateStatus?: unknown };
+}
+
+async function gateStatus(projectKey: string, prNumber: number, sha: string, deps: SonarDeps): Promise<GateStatus> {
   const doFetch = deps.fetch ?? fetch;
   const token = deps.token ?? process.env.SONAR_TOKEN;
-  const query = new URLSearchParams({ projectKey, pullRequest: String(prNumber) });
-  const url = `${deps.baseUrl ?? DEFAULT_BASE_URL}/api/qualitygates/project_status?${query.toString()}`;
+  const query = new URLSearchParams({ project: projectKey });
+  const url = `${deps.baseUrl ?? DEFAULT_BASE_URL}/api/project_pull_requests/list?${query.toString()}`;
   let res: Response;
   try {
     res = await doFetch(url, token ? { headers: { Authorization: `Bearer ${token}` } } : {});
@@ -53,8 +68,11 @@ async function gateStatus(projectKey: string, prNumber: number, deps: SonarDeps)
   }
   if (!res.ok) return "NONE";
   try {
-    const body = (await res.json()) as { projectStatus?: { status?: unknown } };
-    const status = body.projectStatus?.status;
+    const body = (await res.json()) as { pullRequests?: unknown };
+    const entries = Array.isArray(body.pullRequests) ? (body.pullRequests as (PullRequestEntry | null)[]) : [];
+    const entry = entries.find((pr) => pr !== null && typeof pr === "object" && String(pr.key) === String(prNumber));
+    if (!entry || !sameSha(entry.commit?.sha, sha)) return "NONE";
+    const status = entry.status?.qualityGateStatus;
     return status === "OK" || status === "ERROR" ? status : "NONE";
   } catch {
     return "NONE";

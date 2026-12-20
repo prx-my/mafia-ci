@@ -29,6 +29,9 @@ const proven = (caseId: string, verdict: string): CaseRecord => ({
   leak: { leak: "cwd", explanation: "os.chdir into a temporary directory that is deleted", costUsd: 0.02 },
 });
 
+/** The PR commit the mdutils case's SonarQube gate passed. */
+export const PASSED_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+
 /** One night with a case of every kind. */
 export function nightRecords(): CaseRecord[] {
   const repaired: CaseRecord = {
@@ -52,6 +55,7 @@ export function nightRecords(): CaseRecord[] {
           patchHash: "abc123",
           pr: { number: 42, url: "https://github.com/prx-my/mdutils-mafia/pull/42", reused: false },
           gate: "OK",
+          gateSha: PASSED_SHA,
         },
       ],
     },

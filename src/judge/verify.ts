@@ -14,6 +14,8 @@ import {
   missingTargetReason,
   openPr,
   postVerdict,
+  prHeadSha,
+  pushedSha,
   type GhRun,
   type GitRun,
   type PrResult,
@@ -21,7 +23,7 @@ import {
 } from "./github.js";
 import { checkIntegrity } from "./integrity.js";
 import { isTestsOnly, prBody, shortName } from "./pr-body.js";
-import { waitForGate, type GateStatus, type SonarDeps } from "./sonar.js";
+import { sameSha, waitForGate, type GateStatus, type SonarDeps } from "./sonar.js";
 
 /** Reproduction count N and fresh verification orders K (plan defaults). */
 export const N_REPRO = 5;
@@ -291,6 +293,8 @@ export interface AttemptJudgement {
   patchHash?: string;
   pr?: PrResult;
   gate?: GateStatus;
+  /** The PR commit the gate was matched against (the commit pushed for this attempt). */
+  gateSha?: string;
   /** Why a verified attempt had no gate (e.g. the target repo does not exist). */
   reason?: string;
 }
@@ -393,7 +397,7 @@ export async function judgeAttempt(
     patch,
     patchHash,
     branch,
-    gate: knownGate(c, attempt, deps.journal),
+    gate: knownGate(c, attempt, deps.journal, pushedSha(deps.journal, c.caseId, attempt)),
     explanation: tirionExplanation(deps.tirionResultFile?.(attempt)),
   });
   let pr: PrResult;
@@ -416,11 +420,13 @@ export async function judgeAttempt(
     if (!detail) throw err;
     return noGate(missingTargetReason(deps.target, detail));
   }
-  const gate = await gateFor(c, attempt, deps.target, pr.number, deps);
+  // The commit this run pushed; a PR reused without a push in this run is at its current head.
+  const sha = pushedSha(deps.journal, c.caseId, attempt) ?? (await prHeadSha(deps.target.repo, pr.number, deps.gh));
+  const gate = await gateFor(c, attempt, deps.target, pr.number, sha, deps);
   if (gate !== "NONE") {
-    await postVerdict(deps.target, { caseId: c.caseId, attempt, journal: deps.journal, prNumber: pr.number, gate, gh: deps.gh });
+    await postVerdict(deps.target, { caseId: c.caseId, attempt, journal: deps.journal, prNumber: pr.number, gate, sha, gh: deps.gh });
   }
-  const extra = { checks, patchHash, pr, gate };
+  const extra = { checks, patchHash, pr, gate, gateSha: sha };
   if (gate === "OK") return { attempt, verdict: "repaired", reasons: [], retry: false, ...extra };
   if (gate === "ERROR") {
     return rejected("gate", [`gate: SonarQube quality gate ERROR on PR #${pr.number} (${pr.url})`], true, extra);
@@ -428,14 +434,23 @@ export async function judgeAttempt(
   return rejected("gate-none", [`gate: no SonarQube gate result on PR #${pr.number}`], false, extra);
 }
 
-function gateId(c: JudgeCase, attempt: number): string {
-  return `sonar:${c.caseId}:${attempt}`;
+/** `sonar:<caseId>:<attempt>`; with `sha`, the id for a later commit once the plain id is complete. */
+function gateId(c: JudgeCase, attempt: number, sha?: string): string {
+  return `sonar:${c.caseId}:${attempt}${sha ? `:${sha.toLowerCase()}` : ""}`;
 }
 
-/** The gate result already in the journal (a re-run), else undefined. */
-function knownGate(c: JudgeCase, attempt: number, journal: EffectJournal): GateStatus | undefined {
-  const id = gateId(c, attempt);
-  return journal.state(id) === "complete" ? (journal.result(id) as { status: GateStatus }).status : undefined;
+/**
+ * The gate result already in the journal (a re-run) for commit `sha`, else undefined. A journaled
+ * gate counts only when it was matched against that same commit.
+ */
+function knownGate(c: JudgeCase, attempt: number, journal: EffectJournal, sha: string | undefined): GateStatus | undefined {
+  if (!sha) return undefined;
+  for (const id of [gateId(c, attempt), gateId(c, attempt, sha)]) {
+    if (journal.state(id) !== "complete") continue;
+    const known = journal.result(id) as { status: GateStatus; sha?: unknown };
+    if (sameSha(known.sha, sha)) return known.status;
+  }
+  return undefined;
 }
 
 /** Tirion's final text from its result-json, or undefined when the file or field is missing. */
@@ -449,20 +464,26 @@ export function tirionExplanation(resultFile: string | undefined): string | unde
   }
 }
 
-/** The gate result, effect id `sonar:<caseId>:<attempt>`; only OK/ERROR complete it, so a restart re-polls. */
+/**
+ * The gate result for commit `sha` of the PR, effect id `sonar:<caseId>:<attempt>` (or, when that
+ * one is complete for another commit, `sonar:<caseId>:<attempt>:<sha>`). Only OK/ERROR complete it,
+ * so a restart re-polls.
+ */
 async function gateFor(
   c: JudgeCase,
   attempt: number,
   target: PrTarget,
   prNumber: number,
+  sha: string,
   deps: JudgeDeps,
 ): Promise<GateStatus> {
-  const id = gateId(c, attempt);
-  const known = knownGate(c, attempt, deps.journal);
+  const known = knownGate(c, attempt, deps.journal, sha);
   if (known) return known;
-  deps.journal.begin(id, "sonar", { projectKey: target.sonarProjectKey, prNumber });
-  const status = await waitForGate(target.sonarProjectKey, prNumber, deps.gateTimeoutMs, deps.sonar);
-  if (status !== "NONE") deps.journal.complete(id, { status, prNumber });
+  const plain = gateId(c, attempt);
+  const id = deps.journal.state(plain) === "complete" ? gateId(c, attempt, sha) : plain;
+  deps.journal.begin(id, "sonar", { projectKey: target.sonarProjectKey, prNumber, sha });
+  const status = await waitForGate(target.sonarProjectKey, prNumber, sha, deps.gateTimeoutMs, deps.sonar);
+  if (status !== "NONE") deps.journal.complete(id, { status, prNumber, sha });
   return status;
 }
 

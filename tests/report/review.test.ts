@@ -9,7 +9,7 @@ import { appendRecord } from "../../src/store/records.js";
 import { Night, readRunsLog } from "../../src/workflow/night.js";
 import { caseRecordPath } from "../../src/workflow/steps.js";
 import { fakeOdrepo } from "../workflow/fake-sandbox.js";
-import { NIGHT, nightLog, nightRecords } from "./fixtures.js";
+import { NIGHT, nightLog, nightRecords, PASSED_SHA } from "./fixtures.js";
 
 const ODREPO: PrTarget = { repo: "prx-my/odrepo-mafia", sonarProjectKey: "prx-my_odrepo-mafia", base: "main" };
 
@@ -30,12 +30,12 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** Fake gh: `pr view` answers `state`; merge and close are recorded. */
-function fakeGh(state = "OPEN") {
+/** Fake gh: `pr view` answers `state` and the head commit; merge and close are recorded. */
+function fakeGh(state = "OPEN", headRefOid = PASSED_SHA) {
   const calls: string[][] = [];
   const gh: GhRun = async (args) => {
     calls.push(args);
-    if (args[0] === "pr" && args[1] === "view") return JSON.stringify({ state });
+    if (args[0] === "pr" && args[1] === "view") return JSON.stringify({ state, headRefOid });
     if (args[0] === "pr" && (args[1] === "merge" || args[1] === "close")) return "";
     throw new Error(`unexpected gh ${args.join(" ")}`);
   };
@@ -45,18 +45,20 @@ function fakeGh(state = "OPEN") {
 function reviewer(over: Partial<ReviewerDeps> & { open?: boolean; gate?: GateStatus } = {}) {
   const { gh, calls } = fakeGh();
   const gates: string[] = [];
+  const gateShas: string[] = [];
   const deps: ReviewerDeps = {
     paths: { stateDir: join(dir, "state"), runsDir: join(dir, "runs") },
     targets: { mdutils: MDUTILS_TARGET, odrepo: ODREPO },
     isRunOpen: async () => over.open ?? false,
     gh,
-    liveGate: async (projectKey, pr) => {
+    liveGate: async (projectKey, pr, sha) => {
       gates.push(`${projectKey}#${pr}`);
+      gateShas.push(sha);
       return over.gate ?? "OK";
     },
     ...over,
   };
-  return { reviewer: createReviewer(deps), calls, gates };
+  return { reviewer: createReviewer(deps), calls, gates, gateShas };
 }
 
 const mutating = (calls: string[][]) => calls.filter((args) => args[1] === "merge" || args[1] === "close");
@@ -107,6 +109,32 @@ describe("approve", () => {
     const { reviewer: r } = reviewer();
     expect((await r.review("approve", NIGHT, "localonly", {})).message).toMatch(/no pull request/);
     expect((await r.review("approve", NIGHT, "nope", {})).message).toMatch(/no case record/);
+  });
+
+  it("refuses when the PR's head moved since the recorded gate passed", async () => {
+    const moved = fakeGh("OPEN", "0123456789abcdef0123456789abcdef01234567");
+    const { reviewer: r, gates } = reviewer({ gh: moved.gh });
+    const outcome = await r.review("approve", NIGHT, "mdutils", {});
+    expect(outcome).toMatchObject({ ok: false, message: "PR #42 changed since SonarQube passed it; wait for the new analysis." });
+    expect(moved.calls).toContainEqual(["pr", "view", "42", "--repo", MDUTILS_TARGET.repo, "--json", "headRefOid"]);
+    expect(gates).toEqual([]);
+    expect(mutating(moved.calls)).toEqual([]);
+  });
+
+  it("refuses when the head is only a prefix of the passed commit", async () => {
+    const short = fakeGh("OPEN", PASSED_SHA.slice(0, 7));
+    const { reviewer: r } = reviewer({ gh: short.gh });
+    expect((await r.review("approve", NIGHT, "mdutils", {})).message).toMatch(/changed since SonarQube passed it/);
+    expect(mutating(short.calls)).toEqual([]);
+  });
+
+  it("merges when the head is the passed commit (any case) and its gate is OK", async () => {
+    const same = fakeGh("OPEN", PASSED_SHA.toUpperCase());
+    const { reviewer: r, gateShas } = reviewer({ gh: same.gh });
+    const outcome = await r.review("approve", NIGHT, "mdutils", {});
+    expect(outcome).toMatchObject({ ok: true });
+    expect(gateShas).toEqual([PASSED_SHA.toUpperCase()]);
+    expect(mutating(same.calls)).toEqual([["pr", "merge", "42", "--repo", "prx-my/mdutils-mafia", "--squash"]]);
   });
 
   it("does not merge twice", async () => {

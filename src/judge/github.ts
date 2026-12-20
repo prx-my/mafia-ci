@@ -180,7 +180,26 @@ export interface VerdictContext {
   journal: EffectJournal;
   prNumber: number;
   gate: "OK" | "ERROR";
+  /** The commit the gate was matched against; the comment names it (default: the PR's head now). */
+  sha?: string;
   gh?: GhRun;
+}
+
+/** The commit this run pushed for an attempt (effect `push:<caseId>:<attempt>`), or undefined. */
+export function pushedSha(journal: EffectJournal, caseId: string, attempt: number): string | undefined {
+  const id = `push:${caseId}:${attempt}`;
+  if (journal.state(id) !== "complete") return undefined;
+  const sha = (journal.result(id) as { sha?: unknown } | undefined)?.sha;
+  return typeof sha === "string" && sha ? sha : undefined;
+}
+
+/** The PR's current head commit (`gh pr view --json headRefOid`). */
+export async function prHeadSha(repo: string, prNumber: number, gh: GhRun = execGh): Promise<string> {
+  const view = JSON.parse(await gh(["pr", "view", String(prNumber), "--repo", repo, "--json", "headRefOid"])) as {
+    headRefOid?: unknown;
+  };
+  if (typeof view.headRefOid !== "string" || !view.headRefOid) throw new Error(`gh pr view gave no head commit for PR #${prNumber}`);
+  return view.headRefOid;
 }
 
 /** The hidden marker that identifies an attempt's verdict comment on its PR. */
@@ -193,7 +212,7 @@ export function sonarDashboardUrl(projectKey: string, prNumber: number): string 
   return `https://sonarcloud.io/summary/new_code?id=${encodeURIComponent(projectKey)}&pullRequest=${prNumber}`;
 }
 
-export function verdictCommentBody(target: PrTarget, ctx: Omit<VerdictContext, "journal" | "gh">, headSha: string): string {
+export function verdictCommentBody(target: PrTarget, ctx: Omit<VerdictContext, "journal" | "gh" | "sha">, headSha: string): string {
   const sha = headSha.slice(0, 7);
   const dashboard = `([dashboard](${sonarDashboardUrl(target.sonarProjectKey, ctx.prNumber)}))`;
   const text =
@@ -233,7 +252,7 @@ export async function postVerdict(target: PrTarget, ctx: VerdictContext): Promis
     return { ...stored, reused: true };
   }
 
-  const body = verdictCommentBody(target, ctx, view.headRefOid ?? "unknown");
+  const body = verdictCommentBody(target, ctx, ctx.sha ?? view.headRefOid ?? "unknown");
   const out = await gh(["pr", "comment", pr, "--repo", target.repo, "--body", body]);
   const stored = { url: /https:\/\/\S+/.exec(out)?.[0] ?? "" };
   journal.complete(id, stored);

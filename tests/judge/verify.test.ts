@@ -106,7 +106,7 @@ function fakeGh(prs: { number: number; url: string }[] = [], comments: { body: s
     calls.push(args);
     const verb = `${args[0]} ${args[1]}`;
     if (verb === "pr list") return JSON.stringify(prs);
-    if (verb === "pr view") return JSON.stringify({ headRefOid: "c1c1c1c1c1", comments });
+    if (verb === "pr view") return JSON.stringify({ headRefOid: SHA, comments });
     if (verb === "pr comment") {
       const url = `https://github.com/prx-my/mdutils-mafia/pull/${args[2]}#issuecomment-${comments.length + 1}`;
       comments.push({ body: args[args.indexOf("--body") + 1] as string, url });
@@ -119,13 +119,19 @@ function fakeGh(prs: { number: number; url: string }[] = [], comments: { body: s
   return { gh, calls, comments };
 }
 
-const git: GitRun = async (args) => (args[0] === "commit-tree" ? "c1\n" : args[0] === "write-tree" ? "t1\n" : "");
+/** The commit fake git builds and pushes for every attempt. */
+const SHA = "c1".repeat(20);
+const OTHER_SHA = "0d".repeat(20);
 
-function fakeSonar(status: string): SonarDeps {
+const git: GitRun = async (args) => (args[0] === "commit-tree" ? `${SHA}\n` : args[0] === "write-tree" ? "t1\n" : "");
+
+/** SonarQube's PR analyses: PRs 42 and 43 analysed at `sha` with gate `status`. */
+function fakeSonar(status: string, sha = SHA): SonarDeps {
+  const pullRequests = ["42", "43"].map((key) => ({ key, commit: { sha }, status: { qualityGateStatus: status } }));
   return {
     now: () => 0,
     sleep: async () => undefined,
-    fetch: (async () => new Response(JSON.stringify({ projectStatus: { status } }))) as unknown as typeof fetch,
+    fetch: (async () => new Response(JSON.stringify({ pullRequests }))) as unknown as typeof fetch,
   };
 }
 
@@ -305,7 +311,7 @@ describe("judgeCase", () => {
     expect(seen[1]?.[0]).toBe(2);
     expect(seen[1]?.[1].join("\n")).toMatch(/gate: SonarQube quality gate ERROR on PR #42/);
     expect(verdict.attempts[1]?.pr?.number).toBe(43);
-    expect(journal.result("sonar:mdutils:1")).toEqual({ status: "ERROR", prNumber: 42 });
+    expect(journal.result("sonar:mdutils:1")).toEqual({ status: "ERROR", prNumber: 42, sha: SHA });
   });
 
   it("all checks pass and the gate is OK → repaired", async () => {
@@ -319,6 +325,54 @@ describe("judgeCase", () => {
     expect(verdict.verdict).toBe("repaired");
     expect(verdict.attempts).toHaveLength(1);
     expect(verdict.attempts[0]?.gate).toBe("OK");
+  });
+
+  it("a gate for another commit of the PR stays pending → gate-none, no verdict", async () => {
+    const patch = writePatch("p1.diff", CLEAN_DIFF);
+    const gh = fakeGh();
+    const verdict = await judgeCase(theCase(), async () => tirion(patch), deps(fakeRun().run, {
+      target: { repo: "prx-my/mdutils-mafia", sonarProjectKey: "k", base: "main" },
+      gh: gh.gh,
+      git,
+      sonar: fakeSonar("OK", OTHER_SHA),
+      gateTimeoutMs: 0,
+    }));
+    expect(verdict.verdict).toBe("repair-rejected:gate-none");
+    expect(verdict.attempts[0]).toMatchObject({ gate: "NONE", gateSha: SHA });
+    expect(gh.comments).toEqual([]);
+    expect(journal.state("sonar:mdutils:1")).toBe("begun");
+  });
+
+  it("records the pushed commit with the gate and never reuses a journaled gate for another commit", async () => {
+    const patch = writePatch("p1.diff", CLEAN_DIFF);
+    journal.begin("sonar:mdutils:1", "sonar", { projectKey: "prx-my_mdutils-mafia", prNumber: 42, sha: OTHER_SHA });
+    journal.complete("sonar:mdutils:1", { status: "OK", prNumber: 42, sha: OTHER_SHA });
+    const gh = fakeGh();
+    const verdict = await judgeCase(theCase(), async () => tirion(patch), deps(fakeRun().run, {
+      target: { repo: "prx-my/mdutils-mafia", sonarProjectKey: "prx-my_mdutils-mafia", base: "main" },
+      gh: gh.gh,
+      git,
+      sonar: fakeSonar("ERROR"),
+    }));
+    expect(verdict.attempts[0]).toMatchObject({ verdict: "repair-rejected:gate", gate: "ERROR", gateSha: SHA });
+    expect(journal.result(`sonar:mdutils:1:${SHA}`)).toEqual({ status: "ERROR", prNumber: 42, sha: SHA });
+    const create = gh.calls.find((c) => c[0] === "pr" && c[1] === "create") as string[];
+    expect(create[create.indexOf("--body") + 1]).not.toContain("| SonarQube quality gate |  | passed |");
+    expect(gh.comments[0]?.body).toContain(`**failed** on ${SHA.slice(0, 7)}`);
+  });
+
+  it("names the matched commit in the verdict comment, not whatever head the PR has later", async () => {
+    const patch = writePatch("p1.diff", CLEAN_DIFF);
+    const base = fakeGh();
+    const gh: GhRun = async (args) =>
+      args[0] === "pr" && args[1] === "view" ? JSON.stringify({ headRefOid: OTHER_SHA, comments: [] }) : base.gh(args);
+    await judgeCase(theCase(), async () => tirion(patch), deps(fakeRun().run, {
+      target: { repo: "prx-my/mdutils-mafia", sonarProjectKey: "k", base: "main" },
+      gh,
+      git,
+      sonar: fakeSonar("OK"),
+    }));
+    expect(base.comments[0]?.body).toContain(`**passed** on ${SHA.slice(0, 7)}`);
   });
 
   describe("the PR a reader sees", () => {

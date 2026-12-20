@@ -2,8 +2,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { bin } from "../bin.js";
-import { execGh, GAZETTE_PAGES_URL, MDUTILS_TARGET, type GhRun, type PrTarget } from "../judge/github.js";
-import { waitForGate, type GateStatus, type SonarDeps } from "../judge/sonar.js";
+import { execGh, GAZETTE_PAGES_URL, MDUTILS_TARGET, prHeadSha, type GhRun, type PrTarget } from "../judge/github.js";
+import { sameSha, waitForGate, type GateStatus, type SonarDeps } from "../judge/sonar.js";
 import { evidencePagePath } from "../report/evidence-page.js";
 import { caseFromRecord, readSavedGazette } from "../report/gazette.js";
 import { cardStatus, evidenceTitle, type EvidenceReport } from "./cards.js";
@@ -36,8 +36,8 @@ export interface ReviewerDeps {
   /** Whether the night's run is still open (default: `nightIsOpen`). */
   isRunOpen?: (night: string) => Promise<boolean>;
   gh?: GhRun;
-  /** The PR's gate status now (default: one SonarQube query). */
-  liveGate?: (projectKey: string, prNumber: number) => Promise<GateStatus>;
+  /** The PR's gate status now for its head commit `sha` (default: one SonarQube query). */
+  liveGate?: (projectKey: string, prNumber: number, sha: string) => Promise<GateStatus>;
   sonar?: SonarDeps;
   /** Whether the night's evidence page `cases/<file>` is on the public site (default: `isPublicNight`). */
   isPublic?: (night: string, caseFile: string) => boolean;
@@ -92,14 +92,16 @@ const statusOf = (record: CaseRecord) => cardStatus(caseFromRecord(record)).labe
 /**
  * The morning review behind the ✅ Approve, ❌ Reject and 🔁 Evidence buttons. Every button refuses
  * while the night's run is open. Approve merges only a `repaired` case's PR whose recorded gate was
- * OK and whose gate is still OK when pressed; Reject closes the PR with the reviewer's reason. Both
+ * OK, whose head is still the commit that gate passed, and whose gate for that commit is still OK
+ * when pressed; Reject closes the PR with the reviewer's reason. Both
  * check the PR's state first, so a second press changes nothing. Each outcome is logged to the night.
  */
 export function createReviewer(deps: ReviewerDeps): Reviewer {
   const isOpen = deps.isRunOpen ?? ((night: string) => nightIsOpen(deps.paths, night));
   const gh = deps.gh ?? execGh;
   const targets = deps.targets ?? { mdutils: MDUTILS_TARGET };
-  const liveGate = deps.liveGate ?? ((projectKey: string, pr: number) => waitForGate(projectKey, pr, 0, deps.sonar));
+  const liveGate =
+    deps.liveGate ?? ((projectKey: string, pr: number, sha: string) => waitForGate(projectKey, pr, sha, 0, deps.sonar));
 
   const prState = async (target: PrTarget, pr: number) =>
     (JSON.parse(await gh(["pr", "view", String(pr), "--repo", target.repo, "--json", "state"])) as { state: string }).state;
@@ -113,7 +115,13 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
     if (judged.gate !== "OK") return { ok: false, message: `PR #${judged.pr.number}: the recorded gate is ${judged.gate ?? "NONE"}, not OK.` };
     const target = targets[record.caseId];
     if (!target) return { ok: false, message: `Case ${record.caseId} has no gate repo configured; nothing is merged.` };
-    const gate = await liveGate(target.sonarProjectKey, judged.pr.number);
+    // The PR must still be at the commit the recorded gate passed, and the live gate is read for that commit.
+    if (!judged.gateSha) return { ok: false, message: `PR #${judged.pr.number}: no commit is recorded for its gate; not merged.` };
+    const head = await prHeadSha(target.repo, judged.pr.number, gh);
+    if (!sameSha(head, judged.gateSha)) {
+      return { ok: false, message: `PR #${judged.pr.number} changed since SonarQube passed it; wait for the new analysis.` };
+    }
+    const gate = await liveGate(target.sonarProjectKey, judged.pr.number, head);
     if (gate !== "OK") return { ok: false, message: `PR #${judged.pr.number}: the SonarQube gate is ${gate} now, not OK; not merged.` };
     const state = await prState(target, judged.pr.number);
     if (state === "MERGED") return { ok: true, message: `PR #${judged.pr.number} is already merged.` };
