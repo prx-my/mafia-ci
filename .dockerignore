@@ -1,0 +1,13 @@
+node_modules
+dist
+state
+runs
+.env*
+!.env.example
+scratch
+coverage
+.git
+worktrees
+patches
+.cache
+_site

@@ -1,0 +1,38 @@
+# Mafia CI in Docker. See docs/docker.md.
+#   docker compose run --rm mafia-ci investigate --case mdutils
+#   docker compose --profile bots up -d bots      (after filling in .env)
+#
+# The container drives the host's Docker through its socket, so bind mounts are resolved on the
+# host: the work root is mounted at the identical path and MAFIA_WORK_ROOT points at it.
+
+x-mafia: &mafia
+  build: .
+  image: mafia-ci:local
+  working_dir: /app
+  volumes:
+    - /var/run/docker.sock:/var/run/docker.sock
+    - ${HOME}/.mafia-ci:${HOME}/.mafia-ci
+    # Omega's home: the store key that encrypts state/runs.json must outlive each --rm container.
+    - ${HOME}/.mafia-ci/omega:/root/.omega
+    # The CLI's default --state and --runs are ./state and ./runs from /app.
+    - ./state:/app/state
+    - ./runs:/app/runs
+  environment:
+    MAFIA_WORK_ROOT: ${HOME}/.mafia-ci/work
+    OMEGA_TELEMETRY: "0"
+
+services:
+  mafia-ci:
+    <<: *mafia
+    env_file:
+      - path: .env
+        required: false
+
+  bots:
+    <<: *mafia
+    command: ["bots"]
+    restart: unless-stopped
+    profiles: ["bots"]
+    env_file:
+      - path: .env
+        required: true
