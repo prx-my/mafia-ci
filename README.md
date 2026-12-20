@@ -16,7 +16,7 @@ Order-dependent tests stay hidden while the order is fixed, then break CI the da
 
 **Contents:** [The morning paper](#the-morning-paper) · [Proof it works](#proof-it-works) · [Try it in 2 minutes](#try-it-in-2-minutes) · [Add to Discord or Slack](#add-mafia-ci-to-discord-or-slack) · [How a night works](#how-a-night-works) · [Why trust a fix](#why-trust-a-fix) · [Omega](#omega) · [Discord and Slack](#discord-and-slack) · [Commands](#commands) · [Configuration](#configuration) · [Repository map](#repository-map) · [How it was built](#how-it-was-built) · [Limits](#limits-honestly) · [Credits and license](#credits-and-license)
 
-For AI agents: start with [AGENTS.md](AGENTS.md), then [docs/repo-map.md](docs/repo-map.md), which maps every file and answers "Where is…?" questions. [llms.txt](llms.txt) lists the key documents.
+For AI agents: start with [docs/repo-map.md](docs/repo-map.md), which opens with build, test and convention notes for agents, then maps every file and answers "Where is…?" questions. [llms.txt](llms.txt) lists the key documents.
 
 ## The morning paper
 

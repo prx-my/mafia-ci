@@ -27,6 +27,6 @@
 
 ## Optional
 
-- [AGENTS.md](AGENTS.md): instructions for AI coding agents
+- [docs/repo-map.md#for-ai-agents](docs/repo-map.md#for-ai-agents): instructions for AI coding agents
 - [package.json](package.json): scripts and pinned dependencies
 - [compose.yaml](compose.yaml): the Docker services

@@ -1,5 +1,44 @@
 # Repository map
 
+## For AI agents
+
+Mafia CI is a TypeScript (Node 22) tool that finds order-dependent tests in Python projects overnight, proves the culprit by experiment, has Tirion repair the leak, checks the repair with 8 checks and a SonarQube gate on the PR's exact commit, and reports in a morning Gazette (web, Discord, Slack). Its agents run on Omega (`@future-agi/omega-*`, pinned to 1.5.0).
+
+### Read first
+
+1. [README.md](../README.md): what it does, the evidence, the commands and the configuration.
+2. [docs/repo-map.md](repo-map.md): every file, a "Where is…?" index, and the data each run writes.
+
+### Build, test, lint
+
+```sh
+npm ci
+npm run build   # tsc into dist/
+npm test        # vitest with coverage (coverage/lcov.info)
+npm run lint    # eslint
+```
+
+Tests under `tests/sandbox/` and `tests/**/*.docker.test.ts` need a Docker socket. Without Docker:
+
+```sh
+npx vitest run --exclude "tests/sandbox/**" --exclude "**/*.docker.test.ts"
+```
+
+### Conventions
+
+- **Plain English in anything a user reads** (the Gazette, cards, PR bodies, docs): short sentences, no insider words such as internal step names or jargon. `tests/report/plain-words.test.ts` and `tests/report/typography.test.ts` check the rendered pages.
+- **Tests run offline with fakes.** No network, no model and no Tirion in unit tests; use the fakes in `tests/workflow/fake-*.ts`, `tests/agents/mock-model.ts` and `tests/report/fixtures.ts`. Only Docker tests touch Docker.
+- **Keep every committed file under 1 MB.**
+- **Commits carry a `Built-with:` trailer** (`Built-with: Tirion` or `Built-with: Claude Code`); see [docs/build-journal.md](build-journal.md#how-to-check).
+- No SonarQube suppressions (`// NOSONAR`) and no changes to the quality gate; fix the issue instead.
+- Spawn external programs through `bin()` in `src/bin.ts`, never through `PATH`.
+- Give every array sort a compare function and avoid backtracking regexes; the lint rules enforce both.
+
+### Never
+
+- **Never read `.env`.** It holds real tokens. Use `.env.example` for the variable names.
+- Never commit `state/`, `runs/**/raw/`, `patches/`, `worktrees/` or secrets.
+
 A file-by-file map of Mafia CI, for people and AI agents. Start with the [README](../README.md) for what the project does. This page answers where things live: [the files](#the-files), a [Where is…? index](#where-is) and the [data on disk](#data-on-disk).
 
 All paths are relative to the repository root. "Exports" names the main exported functions, classes, types and constants, not every one.
@@ -11,7 +50,6 @@ All paths are relative to the repository root. "Exports" names the main exported
 | File | What it is |
 |---|---|
 | `README.md` | The project overview, evidence, commands and configuration. |
-| `AGENTS.md` | Short instructions for AI coding agents working in this repo. |
 | `llms.txt` | An index of the key documents in the llms.txt format. |
 | `LICENSE` | MIT License. |
 | `package.json` | npm scripts (`build`, `test`, `lint`, `investigate`, `resume`, `plug-test`, `evidence`, `night`, `gazette`, `score`, `bots`, `build-backlog`, `pages`), Node `>=22.18`, and the exact-pinned dependencies (Omega 1.5.0, `discord.js`, `@slack/bolt`). |
