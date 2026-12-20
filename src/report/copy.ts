@@ -2,7 +2,26 @@
  * The Gazette's copy desk: pure functions that turn recorded facts into short, friendly words.
  * No I/O, no model, nothing interpolated that the caller did not pass in.
  */
+import type { AloneChecks } from "../workflow/steps.js";
 import type { GazetteCounts } from "./gazette.js";
+
+/**
+ * Discovery's alone runs in plain words, e.g. "4 tests failed in every order; 4 passed alone, so
+ * they were investigated."
+ */
+export function aloneChecksSentence(a: Pick<AloneChecks, "alwaysFailing" | "checked" | "promoted" | "failedAlone" | "unchecked">): string {
+  const parts = [`${a.alwaysFailing} ${a.alwaysFailing === 1 ? "test" : "tests"} failed in every order`];
+  if (a.unchecked > 0) {
+    parts.push(`${a.checked} ran alone; ${a.unchecked} more ${a.unchecked === 1 ? "was" : "were"} not checked (over the limit of ${a.checked} per project)`);
+  }
+  const promoted = a.promoted.length;
+  const failed = a.failedAlone.length;
+  if (promoted > 0) parts.push(`${promoted} passed alone, so ${promoted === 1 ? "it was" : "they were"} investigated`);
+  if (failed > 0) {
+    parts.push(`${failed} failed alone too, so ${failed === 1 ? "it is broken on its" : "they are broken on their"} own, not because of the order`);
+  }
+  return `${parts.join("; ")}.`;
+}
 
 export interface VerdictCopy {
   /** The short label for lists. */

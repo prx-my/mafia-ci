@@ -44,6 +44,20 @@ describe("renderGazettePage", () => {
     expect(html.match(/<style>/g)).toHaveLength(1);
   });
 
+  it("says on the lead case how many tests failed in every order and what running them alone showed", () => {
+    expect(html).not.toContain("failed in every order");
+    const facts = smokeFacts();
+    facts.cases = facts.cases.map((c) =>
+      c.caseId === "mdutils" ? { ...c, aloneChecks: { alwaysFailing: 4, checked: 4, promoted: ["a", "b", "c", "d"], failedAlone: [], unchecked: 0 } } : c,
+    );
+    expect(renderGazettePage(facts, undefined, { casePages: SMOKE_PAGES, artifacts: true })).toContain(
+      '<p class="muted">4 tests failed in every order; 4 passed alone, so they were investigated.</p>',
+    );
+    // A malformed saved record says nothing rather than something wrong.
+    const loose = { ...smokeFacts(), cases: smokeFacts().cases.map((c) => (c.caseId === "mdutils" ? { ...c, aloneChecks: { alwaysFailing: "4" } } : c)) };
+    expect(renderGazettePage(loose as never, undefined, { casePages: SMOKE_PAGES, artifacts: true })).not.toContain("failed in every order");
+  });
+
   it("uses no script, no remote resource and only relative asset URLs", () => {
     expect(html).not.toMatch(/<script/i);
     expect(html).not.toMatch(/@import/);

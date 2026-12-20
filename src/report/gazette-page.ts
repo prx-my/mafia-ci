@@ -7,7 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "nod
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EvidenceRow } from "../detective/investigate.js";
-import { EXPLAINER, leakCopy, leakKind, offlineLead, rowSentence, shortReason, shortTestName, verdictCopy } from "./copy.js";
+import { EXPLAINER, aloneChecksSentence, leakCopy, leakKind, offlineLead, rowSentence, shortReason, shortTestName, verdictCopy } from "./copy.js";
 import { AWAITING_REVIEW, awaitsReview, checkProse, type GazetteCase, type GazetteCounts, type GazetteFacts, type GazetteProse } from "./gazette.js";
 import type { ScoreTotals } from "./score.js";
 import { evidenceNotes, wallNote } from "./wall-notes.js";
@@ -221,6 +221,25 @@ function normalise(raw: Partial<GazetteCase>): GazetteCase {
     ...(raw.pr ? { pr: raw.pr } : {}),
     ...(raw.gate ? { gate: raw.gate } : {}),
     reasons: list(raw.reasons).filter((r) => typeof r === "string"),
+    ...aloneChecksOf(raw.aloneChecks),
+  };
+}
+
+/** A saved case's alone-run counts when they are well formed and name at least one test, else nothing. */
+function aloneChecksOf(raw: unknown): Pick<GazetteCase, "aloneChecks"> {
+  const a = raw as Partial<NonNullable<GazetteCase["aloneChecks"]>> | undefined;
+  const count = (n: unknown) => (typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : undefined);
+  const alwaysFailing = count(a?.alwaysFailing);
+  if (!a || !alwaysFailing) return {};
+  const names = (value: unknown) => list(Array.isArray(value) ? (value as unknown[]) : []).filter((t): t is string => typeof t === "string");
+  return {
+    aloneChecks: {
+      alwaysFailing,
+      checked: count(a.checked) ?? 0,
+      promoted: names(a.promoted),
+      failedAlone: names(a.failedAlone),
+      unchecked: count(a.unchecked) ?? 0,
+    },
   };
 }
 
@@ -424,6 +443,7 @@ function leadArticle(entry: Entry): string {
   }
   const leak = leakCopy(c.leak, c.leakExplanation);
   if (leak) out.push(`<p class="muted">${esc(leak)}</p>`);
+  if (c.aloneChecks?.alwaysFailing) out.push(`<p class="muted">${esc(aloneChecksSentence(c.aloneChecks))}</p>`);
   const links = [`<a class="primary" href="${esc(entry.href)}">Open ${esc(entry.name)} →</a>`];
   if (proof) links.push(`<a href="#wall">Evidence wall ↓</a>`);
   const pr = c.pr && safeExternalUrl(c.pr.url);

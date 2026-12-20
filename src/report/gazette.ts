@@ -8,9 +8,10 @@ import { ExperimentStore } from "../store/experiments.js";
 import { readRecords } from "../store/records.js";
 import { NightBudget } from "../workflow/budget.js";
 import { readRunsLog, type CaseRecord, type NightPaths } from "../workflow/night.js";
-import { caseRecordPath } from "../workflow/steps.js";
+import { caseRecordPath, type AloneChecks } from "../workflow/steps.js";
 import {
   EXPLAINER_SENTENCES,
+  aloneChecksSentence,
   leakCopy,
   offlineLead,
   oneLine,
@@ -78,6 +79,8 @@ export interface GazetteCase {
   gate?: GateStatus;
   /** Why the case was rejected or failed. */
   reasons: string[];
+  /** Tests that failed in every discovery order and what running them alone showed, when there were any. */
+  aloneChecks?: AloneChecks;
 }
 
 export interface GazetteFacts {
@@ -155,6 +158,7 @@ export function caseFromRecord(record: CaseRecord): GazetteCase {
     ...(withPr?.pr ? { pr: { number: withPr.pr.number, url: withPr.pr.url } } : {}),
     ...(withPr?.gate ? { gate: withPr.gate } : {}),
     reasons: record.verdict.startsWith("repair-rejected") ? (last?.reasons ?? []) : [],
+    ...(record.aloneChecks?.alwaysFailing ? { aloneChecks: record.aloneChecks } : {}),
   };
 }
 
@@ -281,6 +285,7 @@ export function caseReasons(c: GazetteCase): string[] {
 export function caseLines(c: GazetteCase): string[] {
   const lines: string[] = c.repo ? [`Project: ${c.repo}${c.commit ? `, commit ${c.commit}` : ""}`] : [];
   const proven = Boolean(c.victim) && c.culprits.length > 0;
+  if (c.aloneChecks?.alwaysFailing) lines.push(`Discovery: ${aloneChecksSentence(c.aloneChecks)}`);
   if (c.victim) lines.push(`Failing test: ${code(c.victim)}`);
   if (proven) lines.push(`${c.culprits.length === 1 ? "Test that breaks it" : "Tests that break it"}: ${c.culprits.map(code).join(", ")}`);
   if (c.accomplices.length) {

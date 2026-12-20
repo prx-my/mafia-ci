@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   EXPLAINER,
   MAX_REASON,
+  aloneChecksSentence,
   checkLabel,
   leakCopy,
   offlineLead,
@@ -300,6 +301,27 @@ describe("results in words", () => {
     expect(rowSentence({ label: "reverse", order: [MD_VICTIM, MD_CULPRIT], result: "0/1 failed" }, among, MD_VICTIM)).toBe(
       "test_create_md_file passed 1 out of 1 time when it ran before test_create_file.",
     );
+  });
+});
+
+describe("aloneChecksSentence", () => {
+  const t = (n: number) => Array.from({ length: n }, (_, i) => `t${i}`);
+
+  it("says how many tests failed in every order and that those passing alone were investigated", () => {
+    expect(aloneChecksSentence({ alwaysFailing: 4, checked: 4, promoted: t(4), failedAlone: [], unchecked: 0 })).toBe(
+      "4 tests failed in every order; 4 passed alone, so they were investigated.",
+    );
+  });
+
+  it("names the tests that failed alone too and those over the cap, in the singular when there is one", () => {
+    expect(aloneChecksSentence({ alwaysFailing: 1, checked: 1, promoted: [], failedAlone: t(1), unchecked: 0 })).toBe(
+      "1 test failed in every order; 1 failed alone too, so it is broken on its own, not because of the order.",
+    );
+    expect(aloneChecksSentence({ alwaysFailing: 27, checked: 25, promoted: t(1), failedAlone: t(24), unchecked: 2 })).toBe(
+      "27 tests failed in every order; 25 ran alone; 2 more were not checked (over the limit of 25 per project); " +
+        "1 passed alone, so it was investigated; 24 failed alone too, so they are broken on their own, not because of the order.",
+    );
+    expect(aloneChecksSentence({ alwaysFailing: 26, checked: 25, promoted: t(25), failedAlone: [], unchecked: 1 })).toContain("1 more was not checked");
   });
 });
 

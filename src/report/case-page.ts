@@ -7,7 +7,7 @@
  */
 import type { EvidenceRow } from "../detective/investigate.js";
 import type { CaseRecord } from "../workflow/night.js";
-import { EXPLAINER, checkLabel, joinWords, leakCopy, leakKind, rowSentence, shortReason, shortTestName, verdictCopy } from "./copy.js";
+import { EXPLAINER, aloneChecksSentence, checkLabel, joinWords, leakCopy, leakKind, rowSentence, shortReason, shortTestName, verdictCopy } from "./copy.js";
 import { escapeHtml as esc, isProven, nightDate, parseResult, proofOf, repoName, safeExternalUrl, slipWords, type Proof } from "./gazette-page.js";
 import type { GazetteCase, GazetteCounts } from "./gazette.js";
 import { NOTE_TACKS, evidenceNotes, wallNote, type Box } from "./wall-notes.js";
@@ -479,6 +479,7 @@ function linearHtml(f: Facts, input: CasePageInput, steps: readonly { row: numbe
   }
   const summary = (proof ? f.proofRows : f.rows.slice(0, 4)).map((row) => `<li>${esc(f.say(row))}</li>`);
   left.push(`<h3>What we ran</h3>`, summary.length ? `<ul class="facts">${summary.join("")}</ul>` : `<p>No test runs were recorded.</p>`);
+  if (c.aloneChecks?.alwaysFailing) left.push(`<p>${esc(aloneChecksSentence(c.aloneChecks))}</p>`);
   const right: string[] = [`<h3>Finding</h3>`, `<p><strong>${esc(f.copy.label)}.</strong> ${esc(f.sentence || f.copy.explanation)}</p>`];
   if (f.reasons.length) right.push(`<ul class="facts">${f.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`);
   if (f.setup) right.push(`<p>${esc(f.setup)}</p>`);
