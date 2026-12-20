@@ -23,3 +23,12 @@ jobs:
         uses: SonarSource/sonarqube-scan-action@v9
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the conductor image (no push)
+        run: docker build -t mafia-ci:ci .
+      - name: Check compose.yaml
+        run: docker compose config --quiet
