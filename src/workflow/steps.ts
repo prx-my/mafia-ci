@@ -27,6 +27,7 @@ import { appendRecord } from "../store/records.js";
 import { SKIPPED_TIRION_NOT_SIGNED_IN, repairReady } from "../tirion/auth.js";
 import { tirionResultFile, type TirionExec, type TirionResult } from "../tirion/worker.js";
 import type { NightBudget } from "./budget.js";
+import type { NightStop } from "./stop.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -187,6 +188,8 @@ export interface StepContext {
   checkTarget?: (target: PrTarget) => Promise<string | undefined>;
   /** The workflow run executing the step, for the case record. */
   runId?: string;
+  /** The night's clean stop (SIGTERM): no new experiment starts once it is requested. */
+  stop?: NightStop;
 }
 
 /**
@@ -347,10 +350,17 @@ function experiments(ctx: StepContext, state: CaseState) {
   const prepared = state.prepared as PreparedCase;
   const { repo, commit } = state.input;
   return (order: string[], replicate: number): Promise<ExperimentResult> =>
-    runOrServe(ctx.store, { repo, commit, patchHash: "none", order, envHash: prepared.envHash, replicate }, (spec) => {
-      markInFlight(ctx, spec);
-      return ctx.sandbox.runOrder(prepared.workdir, prepared.image, spec.order, state.input.subdir);
-    });
+    runOrServe(ctx.store, { repo, commit, patchHash: "none", order, envHash: prepared.envHash, replicate }, (spec) =>
+      guarded(ctx, () => {
+        markInFlight(ctx, spec);
+        return ctx.sandbox.runOrder(prepared.workdir, prepared.image, spec.order, state.input.subdir);
+      }),
+    );
+}
+
+/** Runs a new experiment, unless the night was called in (then throws `NightStopped`). */
+function guarded<T>(ctx: Pick<StepContext, "stop">, run: () => Promise<T>): Promise<T> {
+  return ctx.stop ? ctx.stop.guard(run) : run();
 }
 
 /** Records that an experiment started, so a restart can count the one a crash interrupted. */
@@ -581,15 +591,16 @@ export async function judgeStep(state: CaseState, ctx: StepContext): Promise<Cas
       git: ctx.git,
       sonar: ctx.sonar,
       tirionResultFile: (attempt) => tirionResultFile(state.input.caseId, attempt, dirname(ctx.stateDir)),
-      run: async (spec) => {
-        markInFlight(ctx, spec);
-        const patchPath = patches.get(spec.patchHash);
-        if (spec.patchHash !== "none" && !patchPath) throw new Error(`no patch file for hash ${spec.patchHash}`);
-        const workdir = patchPath
-          ? await ctx.worktrees.patchedWorkdir(prepared.workdir, state.input.caseId, patchPath, spec.patchHash)
-          : prepared.workdir;
-        return ctx.sandbox.runOrder(workdir, prepared.image, spec.order, state.input.subdir);
-      },
+      run: (spec) =>
+        guarded(ctx, async () => {
+          markInFlight(ctx, spec);
+          const patchPath = patches.get(spec.patchHash);
+          if (spec.patchHash !== "none" && !patchPath) throw new Error(`no patch file for hash ${spec.patchHash}`);
+          const workdir = patchPath
+            ? await ctx.worktrees.patchedWorkdir(prepared.workdir, state.input.caseId, patchPath, spec.patchHash)
+            : prepared.workdir;
+          return ctx.sandbox.runOrder(workdir, prepared.image, spec.order, state.input.subdir);
+        }),
     },
   );
   return {

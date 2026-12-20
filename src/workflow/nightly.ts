@@ -22,7 +22,7 @@ export interface CaseRunner {
   openRuns(): Promise<OpenRun[]>;
 }
 
-export type StopReason = "queue empty" | "window ended" | "budget spent" | "paused: low disk";
+export type StopReason = "queue empty" | "window ended" | "budget spent" | "paused: low disk" | "called in";
 
 export interface FinishedCase {
   caseId: string;
@@ -49,6 +49,10 @@ export interface NightlyOptions {
   budgetExhausted?: () => boolean;
   /** Removes a finished case's worktrees and containers (default: `cleanupCase`). */
   cleanup?: (spec: CaseSpec) => Promise<void>;
+  /** The night was called in (SIGTERM, the early edition): start and resume nothing more. */
+  stop?: { readonly requested: boolean };
+  /** The night's cases in the queue, logged on `night-started` for the bot's status line. */
+  queued?: number;
 }
 
 export interface NightlyResult {
@@ -165,11 +169,20 @@ export async function runNightly(opts: NightlyOptions): Promise<NightlyResult> {
   const waitForOne = () => Promise.race([...running.values()].map((entry) => entry.promise));
 
   const pending = (await opts.runner.openRuns()).filter((run) => !run.live);
-  log({ event: "night-started", deadline: new Date(opts.deadline).toISOString(), openRuns: pending.map((run) => run.id) });
+  log({
+    event: "night-started",
+    deadline: new Date(opts.deadline).toISOString(),
+    openRuns: pending.map((run) => run.id),
+    ...(opts.queued === undefined ? {} : { queued: opts.queued }),
+  });
 
   let stopReason: StopReason | undefined;
   let lowDisk = false;
   while (!stopReason) {
+    if (opts.stop?.requested) {
+      stopReason = "called in";
+      break;
+    }
     if (running.size >= concurrency) {
       await waitForOne();
       continue;
@@ -214,6 +227,8 @@ export async function runNightly(opts: NightlyOptions): Promise<NightlyResult> {
   }
 
   while (running.size > 0) await waitForOne();
+  // Called in while the last cases ran: they halted, so that is why the night ended.
+  if (opts.stop?.requested) stopReason = "called in";
   log({ event: "night-finished", stopReason, started: started.length, resumed: resumed.length, finished: finished.length });
   return { stopReason, started, resumed, finished };
 }

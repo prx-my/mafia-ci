@@ -28,6 +28,7 @@ import { readRecords } from "../store/records.js";
 import { repairReady, tirionSignedIn } from "../tirion/auth.js";
 import type { TirionExec } from "../tirion/worker.js";
 import { NightBudget } from "./budget.js";
+import { NightStopped, type NightStop } from "./stop.js";
 import {
   INVESTIGATE_STEP_IDS,
   STEP_FUNCTIONS,
@@ -83,6 +84,8 @@ export interface NightDeps {
   targets?: Readonly<Record<string, PrTarget>>;
   /** Removes containers a killed worker left running for this workdir (default: `docker rm -f` by label). */
   removeContainers?: (workdir: string) => Promise<void>;
+  /** The night's clean stop (SIGTERM): a case run halts before its next experiment or step. */
+  stop?: NightStop;
 }
 
 /** What the live process writes for its run: its pid and its last checkpoint or heartbeat. */
@@ -355,7 +358,11 @@ export class Night {
       sonar: this.deps.sonar,
       targets: this.deps.targets ?? { mdutils: MDUTILS_TARGET },
       checkTarget: (target) => this.checkTarget(target),
+      ...(this.deps.stop ? { stop: this.deps.stop } : {}),
     };
+    // Set once a step met the stop request: from then on nothing is checkpointed, so the latest
+    // checkpoint is the last finished step and a resume runs the halted step again.
+    let halted = false;
     const metadata: JsonObject = {
       caseId: spec.caseId,
       mode: spec.mode,
@@ -373,7 +380,14 @@ export class Night {
           inputSchema: { type: "object", additionalProperties: true },
           execute: async (args: JsonObject) => {
             const state = (args as unknown as { case: CaseState }).case;
-            return { case: toJson(await STEP_FUNCTIONS[id](state, ctx)) } as unknown as JsonObject;
+            try {
+              // Before the first checkpoint there is nothing to resume from, so that step runs.
+              if (!first) this.deps.stop?.check();
+              return { case: toJson(await STEP_FUNCTIONS[id](state, ctx)) } as unknown as JsonObject;
+            } catch (error) {
+              if (error instanceof NightStopped) halted = true;
+              throw error;
+            }
           },
         }),
       );
@@ -408,7 +422,7 @@ export class Night {
         });
       },
       onCheckpoint: async (checkpoint, context) => {
-        if (context.workflowRunId !== runId) return;
+        if (context.workflowRunId !== runId || halted) return;
         await this.runs.appendCheckpoint({
           workflow,
           input,
@@ -437,6 +451,7 @@ export class Night {
     } finally {
       if (timer) clearInterval(timer);
     }
+    if (halted && this.deps.stop) return this.halt(output, initial, spec, { completedAtStart, interrupted }, startedAt, from);
     await this.runs.save({ workflow, input, run: output, metadata });
     rmSync(this.liveFile(output.id), { force: true });
 
@@ -469,6 +484,36 @@ export class Night {
         duplicatePatches: duplicates.tirion,
         duplicatePrs: duplicates.pr,
       },
+    };
+  }
+
+  /**
+   * A run that met the stop request: waits for the experiments still running (so they are recorded),
+   * leaves the run record at its last checkpoint (open, `waiting`, for a later resume), drops its
+   * liveness and logs a `stopped` line, which tells the morning paper the run is not still going.
+   */
+  private async halt(
+    output: AgentWorkflowRunOutput,
+    initial: CaseState,
+    spec: CaseSpec,
+    counts: { completedAtStart: number; interrupted: number },
+    startedAt: string,
+    from?: { runId: string },
+  ): Promise<CaseRunResult> {
+    await this.deps.stop?.settled();
+    rmSync(this.liveFile(output.id), { force: true });
+    const { completed, repeated } = this.store.counters();
+    appendRunsLog(this.paths.runsDir, spec.night, { event: "stopped", runId: output.id, caseId: spec.caseId, experiments: completed, repeated });
+    return {
+      runId: output.id,
+      status: "stopped",
+      steps: output.steps
+        .filter((step) => step.kind === "tool" && step.status === "succeeded" && step.startedAt >= startedAt)
+        .map((step) => step.nodeId),
+      state: lastState(output, initial),
+      ...(from ? { resumedFrom: from.runId } : {}),
+      experiments: { ...counts, completed, repeated },
+      effects: { tirionReused: 0, duplicatePatches: 0, duplicatePrs: 0 },
     };
   }
 }
