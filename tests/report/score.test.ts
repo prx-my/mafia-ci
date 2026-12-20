@@ -9,6 +9,16 @@ import type { CaseRecord } from "../../src/workflow/night.js";
 import { caseRecordPath } from "../../src/workflow/steps.js";
 import { NIGHT } from "./fixtures.js";
 
+/** `text` without the first newline-terminated line that contains `marker` (string operations, no regex). */
+function withoutFirstLineContaining(text: string, marker: string): string {
+  const at = text.indexOf(marker);
+  if (at < 0) return text;
+  const end = text.indexOf("\n", at);
+  if (end < 0) return text;
+  const start = text.lastIndexOf("\n", at) + 1;
+  return text.slice(0, start) + text.slice(end + 1);
+}
+
 const V1 = "tests/t.py::test_v1";
 const V2 = "tests/t.py::test_v2";
 const V3 = "tests/t.py::test_v3";
@@ -249,8 +259,18 @@ describe("scoreNight", () => {
     expect(readFileSync(markdown, "utf8")).toContain("| md-clean |");
   });
 
+  it("drops only the first newline-terminated line that contains the marker", () => {
+    expect(withoutFirstLineContaining("a\nxMx\nb\nM\n", "M")).toBe("a\nb\nM\n");
+    expect(withoutFirstLineContaining("a\nM", "M")).toBe("a\nM");
+    expect(withoutFirstLineContaining("a\nb\n", "M")).toBe("a\nb\n");
+  });
+
   it("ignores a case record whose case did not finish this night", async () => {
-    writeFileSync(join(dir, log), readFileSync(join(dir, log), "utf8").replace(/.*"event":"case","caseId":"regex".*\n/, ""));
+    const before = readFileSync(join(dir, log), "utf8");
+    const after = withoutFirstLineContaining(before, '"event":"case","caseId":"regex"');
+    expect(after.split("\n")).toHaveLength(before.split("\n").length - 1);
+    expect(after).not.toContain('"event":"case","caseId":"regex"');
+    writeFileSync(join(dir, log), after);
     endNight();
     const { score } = await scoreNight(paths, NIGHT, gtDir);
     expect(score.cases.find((c) => c.caseId === "regex")).toMatchObject({ verdict: "unfinished", falsePositive: 0 });

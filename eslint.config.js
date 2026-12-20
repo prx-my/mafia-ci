@@ -23,5 +23,5 @@ export default tseslint.config(
       "@typescript-eslint/require-array-sort-compare": ["error", { ignoreStringArrays: false }],
     },
   },
-  { plugins: { regexp }, rules: { "regexp/no-super-linear-backtracking": "error" } },
+  { plugins: { regexp }, rules: { "regexp/no-super-linear-backtracking": "error", "regexp/no-super-linear-move": "error" } },
 );
