@@ -123,7 +123,7 @@ Tirion wrote the code and the tests, one headless session per task. Claude Code 
 - Built with Tirion. Claude Code planned and reviewed.
 - Research and reviews: ChatGPT (Codex).
 - Art and design: ChatGPT (Codex) image generation: the title card, office, evidence wall, case file and cat in `assets/report/`.
-- Fonts from [Fontsource](https://fontsource.org), copied with their licences into each night's `assets/fonts/`: Luckiest Guy by Astigmatic (Apache License 2.0) for headlines, IBM Plex Sans and IBM Plex Mono by IBM (SIL Open Font License 1.1) for body text and test names.
+- Fonts, all under the SIL Open Font License 1.1, shipped as Latin woff2 subsets with their licences in `assets/report/fonts/` and copied into each night's `assets/fonts/`: Chomsky by Fredrick R. Brennan for the nameplate, Newsreader by Production Type for headlines, Source Serif 4 by Adobe (Frank Grießhammer) for body text, and Courier Prime by Quote-Unquote Apps for code and test names.
 
 ## License
 
