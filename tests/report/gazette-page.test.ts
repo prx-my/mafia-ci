@@ -35,9 +35,10 @@ describe("renderGazettePage", () => {
     expect(html.startsWith("<!doctype html>")).toBe(true);
     expect(html).toContain("<title>The Night Shift Gazette · 20 December 2026 · Mafia CI</title>");
     expect(html).toContain('<time datetime="2026-12-20">Morning edition · 20 Dec 2026</time>');
-    expect(html).toContain('<h1 class="headline" id="headline">By dawn, 3 cases had a culprit.</h1>');
+    expect(html).toContain('<h1 class="headline" id="headline">By dawn, 3 failing tests had a proven cause.</h1>');
+    expect(html).toContain('<p class="explainer">Some tests only fail when another test runs before them');
     expect(html).toContain(
-      '<p class="intro">The night shift ran 813 experiments across 13 cases. One repair passed locally without a quality gate. Two were rejected. Three runs ended without a verdict.</p>',
+      '<p class="intro">Mafia CI ran tests 813 times across 13 projects. 1 fix was checked on this machine and awaits SonarQube review. 2 fixes were rejected. 3 runs stopped before reaching a result.</p>',
     );
     expect(html.match(/<h1[ >]/g)).toHaveLength(1);
     expect(html.match(/<style>/g)).toHaveLength(1);
@@ -59,14 +60,14 @@ describe("renderGazettePage", () => {
 
   it("lists all 13 cases in input order with friendly verdicts", () => {
     expect(registerIds(html)).toEqual(smokeFacts().cases.map((c) => c.caseId));
-    expect(html).toContain('<span class="record">mdutils<small>didix21/mdutils · 2ef859e</small></span><strong class="ok">Verified locally · No gate</strong>');
-    expect(html).toContain("Culprit proven · 8/8 checks passed");
+    expect(html).toContain('<span class="record">mdutils<small>didix21/mdutils · 2ef859e</small></span><strong class="ok">Fixed, awaiting review</strong>');
+    expect(html).toContain("Cause proven · 8 of 8 checks passed");
   });
 
   it("puts 5 attention items on the desk, repair rejections first", () => {
     expect(attentionIds(html)).toEqual(["pyro5", "breathe", "beam", "proxy.py-fec682b", "typeguard-0322f44"]);
-    expect(html).toContain("<span>5 files</span>");
-    expect(html).toContain("Collection stopped. Python couldn&#39;t find google.");
+    expect(html).toContain('<h2 id="needs">Needs a human · 5 cases</h2>');
+    expect(html).toContain("The tests couldn&#39;t start: the Python package &quot;google&quot; isn&#39;t installed.");
   });
 
   it("links written evidence pages and keeps log-only cases on the page, with the full reason in a disclosure", () => {
@@ -74,7 +75,8 @@ describe("renderGazettePage", () => {
     expect(html).not.toContain("cases/beam.html");
     expect(html).toContain('<a class="entry" href="#report-beam">');
     const beam = html.slice(html.indexOf('<details id="report-beam">'));
-    expect(beam).toMatch(/^<details id="report-beam">\n<summary>beam · Run failed · Collection stopped\. Python couldn&#39;t find google\.<\/summary>/);
+    expect(beam).toMatch(/^<details id="report-beam">\n<summary>beam · Run failed · The tests couldn&#39;t start: the Python package &quot;google&quot; isn&#39;t installed\.<\/summary>/);
+    expect(beam.slice(0, beam.indexOf("</details>"))).toContain("<details><summary>Technical details</summary>");
     expect(beam.slice(0, beam.indexOf("</details>"))).toContain("conftest.py:26: in &lt;module&gt;");
     for (const anchor of html.matchAll(/href="#([^"]+)"/g)) expect(html).toContain(`id="${anchor[1]}"`);
   });
@@ -82,14 +84,15 @@ describe("renderGazettePage", () => {
   it("features the first complete proof with its recorded rows and the evidence wall", () => {
     const lead = html.slice(html.indexOf('<article id="lead"'), html.indexOf("</article>"));
     expect(lead).toContain("Lead case &nbsp;/&nbsp; mdutils <span>2ef859e</span>");
-    expect(lead).toContain("The order gave it away.");
-    expect(lead).toContain(
-      "<p><code>test_create_md_file</code> didn't fail when it ran alone. It failed when <code>test_create_file</code> ran first. Put the victim first and it didn't fail.</p>",
-    );
-    expect(lead).toContain("Original order · 98 tests");
-    expect(lead).toContain("Culprit then victim · 2 tests");
-    expect(lead).toContain("8/8 checks passed · No gate");
-    expect(lead).toContain("Leak not classified");
+    expect(lead).toContain("One test breaks another.");
+    expect(lead).toContain("<p><code>test_create_md_file</code> fails only when <code>test_create_file</code> runs before <code>test_create_md_file</code>. Here is what we ran:</p>");
+    expect(lead).toContain("test_create_md_file passed 5 out of 5 times on its own.");
+    expect(lead).toContain("test_create_md_file failed 5 out of 5 times in the original run of 98 tests.");
+    expect(lead).toContain("test_create_md_file failed 1 out of 1 time right after test_create_file.");
+    expect(lead).toContain("test_create_md_file passed 1 out of 1 time when it ran before test_create_file.");
+    expect(lead).toContain("8 of 8 checks passed · Not yet reviewed by SonarQube");
+    expect(lead).not.toContain("Leak");
+    expect(html).toContain("The failing test is <code>test_create_md_file</code>. The test that breaks it is <code>test_create_file</code>.");
     expect(lead).toContain('href="https://github.com/didix21/mdutils" rel="external noopener noreferrer">didix21/mdutils <span class="ext">↗ opens online</span>');
     expect(html).toContain('src="assets/wall.webp"');
     expect(html).not.toContain("test_case_17");
@@ -123,7 +126,7 @@ describe("renderGazettePage", () => {
     expect(page).toContain(">Three culprits walk into a bar</h1>");
     expect(page).toContain("Coffee is on the Judge.");
     const refused = renderGazettePage(smokeFacts(), { ...prose, intro: "We ran 9000 experiments." });
-    expect(refused).toContain("By dawn, 3 cases had");
+    expect(refused).toContain("By dawn, 3 failing tests had");
     expect(refused).not.toContain("9000");
   });
 });
@@ -148,40 +151,40 @@ describe("empty and partial states", () => {
   it("renders an empty night", () => {
     const page = renderGazettePage({ night: "2026-12-21", counts, cases: [], needsAttention: [] });
     expect(page).toContain('<h1 class="headline" id="headline">A quiet desk at dawn.</h1>');
-    expect(page).toContain("No cases were recorded overnight.");
+    expect(page).toContain("Mafia CI checked no projects overnight.");
     expect(page).toContain("No cases recorded.");
-    expect(page).toContain("No cases flagged for review.");
+    expect(page).toContain("No case needs a human this morning.");
     expect(page).not.toContain('href="#lead"');
     expect(page).not.toContain('id="report');
-    expect(page).toContain("<b>0</b><span>Cases proven</span>");
-    expect(page).toContain("<b>$0.00</b><span>Spent</span>");
+    expect(page).toContain("<b>0</b><span>Causes proven</span>");
+    expect(page).toContain("<b>$0.00</b><span>Spent on AI</span>");
   });
 
   it("omits the benchmark without a score and shows it with one", () => {
-    expect(renderGazettePage(smokeFacts())).not.toContain("Benchmark");
+    expect(renderGazettePage(smokeFacts())).not.toContain("Score against known answers");
     const score = { cases: 9, notRun: 0, victims: 11, found: 5, wrongCulprit: 0, missed: 6, falsePositive: 0, outOfScope: 11, unlabelled: 2 };
     const page = renderGazettePage({ ...smokeFacts(), score });
-    expect(page).toContain("<summary>Benchmark · 5 of 11 labelled victims found</summary>");
-    expect(page).toContain("2 unlabelled pairs to review");
-    expect(renderGazettePage({ ...smokeFacts(), score: { ...score, victims: 0, found: 0 } })).toContain("No labelled victims to score");
+    expect(page).toContain("<summary>Score against known answers: found 5 of 11 known failing tests</summary>");
+    expect(page).toContain("2 new pairs not in the answer key");
+    expect(renderGazettePage({ ...smokeFacts(), score: { ...score, victims: 0, found: 0 } })).toContain("no known failing tests to score");
   });
 
   it("says when the case records are missing, keeps supplied counts and omits missing metrics", () => {
     const loose: LooseFacts = { night: "not-a-date", counts: { cases: 13, proven: 3 } };
     const page = renderGazettePage(loose);
-    expect(page).toContain("Case records unavailable.");
+    expect(page).toContain("The case list is missing from this report.");
     expect(page).toContain('<span class="edition">Morning edition</span>');
-    expect(page).toContain("<b>3</b><span>Cases proven</span>");
+    expect(page).toContain("<b>3</b><span>Causes proven</span>");
     expect(page).not.toContain("Spent");
-    expect(page).not.toContain("Gate passed</span>");
-    expect(page).toContain("No cases flagged for review.");
+    expect(page).not.toContain("Fixed and approved by SonarQube</span>");
+    expect(page).toContain("No case needs a human this morning.");
   });
 
   it("derives missing counts from a complete case list and flags disagreements", () => {
     const facts = smokeFacts();
     const page = renderGazettePage({ ...facts, counts: { cases: 12, experiments: 813 } });
-    expect(page).toContain("<b>3</b><span>Cases proven</span>");
-    expect(page).toContain("Record needs review: the counts and the case records disagree (cases).");
+    expect(page).toContain("<b>3</b><span>Causes proven</span>");
+    expect(page).toContain("The totals and the case list disagree on: Projects checked. Read this report with care.");
     expect(page).not.toContain("Spent");
   });
 
@@ -221,7 +224,8 @@ describe("caseFileNames and safeExternalUrl", () => {
 describe("the Markdown Gazette's leak line", () => {
   it("translates a skipped classification", () => {
     const text = renderGazette(smokeFacts());
-    expect(text).toContain("- Leak not classified");
+    expect(text).not.toContain("Leak");
+    expect(text).not.toContain("Likely cause");
     expect(text).not.toContain("ANTHROPIC_API_KEY");
   });
 });
@@ -335,7 +339,7 @@ describe("saveGazette", () => {
       "wall.webp",
     ]);
     const html = readFileSync(join(night, "index.html"), "utf8");
-    expect(html).toContain("By dawn, 3 cases had");
+    expect(html).toContain("By dawn, 3 failing tests had");
     expect(html).not.toContain('href="cases/');
     expect(JSON.parse(readFileSync(join(night, "gazette.json"), "utf8"))).toEqual({ facts });
   });

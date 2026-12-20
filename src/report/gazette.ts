@@ -10,11 +10,11 @@ import { NightBudget } from "../workflow/budget.js";
 import { readRunsLog, type CaseRecord, type NightPaths } from "../workflow/night.js";
 import { caseRecordPath } from "../workflow/steps.js";
 import {
-  LEAK_NOT_CLASSIFIED,
+  EXPLAINER_SENTENCES,
   leakCopy,
   offlineLead,
   oneLine,
-  orderSummary,
+  rowSentence,
   shortReason,
   shortTestName,
   verdictCopy,
@@ -202,27 +202,38 @@ export function checkProse(prose: GazetteProse, facts: GazetteFacts): string | u
 }
 
 const code = (text: string) => `\`${text.replace(/`/g, "'")}\``;
+const escapeMarkup = (text: string) => text.replace(/&/g, "&amp;amp;").replace(/</g, "&amp;lt;").replace(/>/g, "&gt;");
 const money = (usd: number) => `$${usd.toFixed(2)}`;
 
 /** The benchmark score's one-line summary (every number is in `totals`). */
 export function scoreLine(totals: ScoreTotals): string {
   return (
-    `Benchmark score: found ${totals.found} of ${totals.victims} labelled victims; wrong culprit: ${totals.wrongCulprit}; ` +
-    `missed: ${totals.missed}; false positives: ${totals.falsePositive}; out of scope: ${totals.outOfScope}`
+    `Score against known answers: found ${totals.found} of ${totals.victims} known failing tests; missed: ${totals.missed}; ` +
+    `blamed the wrong test: ${totals.wrongCulprit}; false alarms: ${totals.falsePositive}; outside what Mafia CI checks: ${totals.outOfScope}`
   );
 }
 
 /** One line per count, in the order the Gazette prints them, then the score line if the night was scored. */
 export function totalsLines(counts: GazetteCounts, score?: ScoreTotals): string[] {
   return [
-    `Experiments: ${counts.experiments} (repeated after a restart: ${counts.repeated})`,
-    `Cases: ${counts.cases}; culprits proven: ${counts.proven}`,
-    `Repaired (gate OK): ${counts.repaired}; verified locally, no gate: ${counts.verifiedLocally}`,
-    `Repairs rejected: ${counts.rejected}; inconclusive: ${counts.inconclusive}; brittle (out of scope): ${counts.brittle}`,
-    `Skipped (won't install): ${counts.skippedInstalls}; unfinished: ${counts.unfinished}`,
-    `Crash recoveries: ${counts.crashRecoveries}; spent: ${money(counts.costUsd)}`,
+    `Test runs: ${counts.experiments} (repeated after a restart: ${counts.repeated})`,
+    `Projects checked: ${counts.cases}; causes proven: ${counts.proven}`,
+    `Fixed and approved by SonarQube: ${counts.repaired}; fixed, awaiting review: ${counts.verifiedLocally}`,
+    `Fixes rejected: ${counts.rejected}; not proven: ${counts.inconclusive}; tests that fail on their own: ${counts.brittle}`,
+    `Projects that couldn't be installed: ${counts.skippedInstalls}; runs that stopped early: ${counts.unfinished}`,
+    `Restarts after a crash: ${counts.crashRecoveries}; spent on AI: ${money(counts.costUsd)}`,
     ...(score ? [scoreLine(score)] : []),
   ];
+}
+
+/** "Needs a human · 5 cases": the heading of the list of cases a person should look at. */
+export function needsHuman(n: number): string {
+  return `Needs a human · ${n} ${n === 1 ? "case" : "cases"}`;
+}
+
+/** The SonarQube review of a PR, in words. */
+export function reviewWords(gate: string | undefined): string {
+  return gate === "OK" ? "passed" : gate === "ERROR" ? "failed" : gate === "NONE" ? "no result" : "status unknown";
 }
 
 /** Accomplices shown by name before the rest are counted. */
@@ -241,30 +252,36 @@ export function caseReasons(c: GazetteCase): string[] {
 
 /** The lines describing one case (Markdown), shared by the Gazette and the bots. Each is a single line. */
 export function caseLines(c: GazetteCase): string[] {
-  const lines: string[] = c.repo ? [`Repo: ${c.repo}${c.commit ? ` @ ${c.commit}` : ""}`] : [];
-  if (c.victim) lines.push(`Victim: ${code(c.victim)}`);
-  if (c.culprits.length) lines.push(`Culprit: ${c.culprits.map(code).join(", ")}`);
+  const lines: string[] = c.repo ? [`Project: ${c.repo}${c.commit ? `, commit ${c.commit}` : ""}`] : [];
+  const proven = Boolean(c.victim) && c.culprits.length > 0;
+  if (c.victim) lines.push(`Failing test: ${code(c.victim)}`);
+  if (proven) lines.push(`${c.culprits.length === 1 ? "Test that breaks it" : "Tests that break it"}: ${c.culprits.map(code).join(", ")}`);
   if (c.accomplices.length) {
     const names = shortTestName(c.accomplices, caseTestIds(c));
     const more = names.length - MAX_ACCOMPLICES;
-    lines.push(`Accomplices: ${names.slice(0, MAX_ACCOMPLICES).map(code).join(", ")}${more > 0 ? ` and ${more} more` : ""}`);
+    const rest = more > 0 ? ` and ${more} other ${more === 1 ? "test" : "tests"}` : "";
+    lines.push(`Other tests that also break it: ${names.slice(0, MAX_ACCOMPLICES).map(code).join(", ")}${rest}`);
   }
   const leak = leakCopy(c.leak, c.leakExplanation);
-  if (leak) lines.push(leak === LEAK_NOT_CLASSIFIED ? leak : `Leak: ${leak}`);
-  if (c.attempts) lines.push(`Repair attempts: ${c.attempts}`);
-  if (c.checks) lines.push(`Verification: ${c.checks.passed}/${c.checks.total} checks passed`);
-  if (c.pr) lines.push(`PR: #${c.pr.number} ${c.pr.url}`);
-  if (c.gate) lines.push(`SonarQube gate: ${c.gate}`);
-  for (const reason of caseReasons(c)) lines.push(`Reason: ${reason}`);
+  if (leak) lines.push(leak);
+  if (c.attempts) lines.push(`Fix attempts: ${c.attempts}`);
+  if (c.checks) lines.push(`Checks passed on the last fix attempt: ${c.checks.passed} of ${c.checks.total}`);
+  if (c.pr) lines.push(`Pull request: #${c.pr.number} ${c.pr.url}`);
+  if (c.pr) lines.push(`SonarQube review: ${reviewWords(c.gate)}`);
+  for (const reason of caseReasons(c)) lines.push(`Why: ${reason}`);
   return lines;
 }
 
 /**
- * The evidence rows as a plain table (alone / culprit→victim / reverse): short names for up to three
- * tests, a one-line summary for longer orders (the full order stays in gazette.json).
+ * The evidence rows as plain sentences about the failing test ("test_x passed 5 out of 5 times on its
+ * own."); long orders are counted, and the full order stays in gazette.json.
  */
-export function evidenceTable(rows: readonly EvidenceRow[], among: readonly string[] = rows.flatMap((row) => row.order)): string[] {
-  return rows.map((row) => `${row.label.padEnd(15)} ${orderSummary(row.order, row.result, among)}`);
+export function evidenceTable(
+  rows: readonly EvidenceRow[],
+  among: readonly string[] = rows.flatMap((row) => row.order),
+  victim?: string,
+): string[] {
+  return rows.map((row) => rowSentence(row, among, victim));
 }
 
 /** The prose, if it still passes the number check against these facts. */
@@ -292,20 +309,21 @@ export function attentionLines(facts: GazetteFacts): { caseId: string; reason: s
 /** The Gazette as Markdown: the prose (if any) around the facts, which are printed unchanged. */
 export function renderGazette(facts: GazetteFacts, prose?: GazetteProse): string {
   const lead = leadOf(facts, prose);
-  const out: string[] = [`# The Night Shift Gazette: ${facts.night}`, "", `**${oneLine(lead.headline)}**`, "", oneLine(lead.intro), ""];
+  const out: string[] = [`# The Night Shift Gazette: ${facts.night}`, "", ...EXPLAINER_SENTENCES.map((sentence) => `_${sentence}_`), "", `**${oneLine(lead.headline)}**`, "", oneLine(lead.intro), ""];
   out.push("## Night totals", "", ...totalsLines(facts.counts, facts.score).map((line) => `- ${line}`), "");
   if (facts.needsAttention.length) {
-    out.push("## Needs your attention", "");
+    const n = facts.needsAttention.length;
+    out.push(`## ${needsHuman(n)}`, "");
     for (const item of attentionLines(facts)) out.push(`- **${item.caseId}**: ${item.reason}`);
     out.push("");
   }
-  out.push("## Cases", "");
+  out.push("## Every case", "");
   for (const c of facts.cases) {
     const lines = caseLines(c);
     out.push(`### ${c.caseId}: ${verdictHeading(c.verdict)}`, "", verdictCopy(c.verdict).explanation);
     if (lines.length) out.push("", ...lines.map((line) => `- ${line}`));
-    if (c.evidence.length) out.push("", "```", ...evidenceTable(c.evidence, caseTestIds(c)), "```");
-    out.push("");
+    if (c.evidence.length) out.push("", "What we ran:", "", ...evidenceTable(c.evidence, caseTestIds(c), c.victim).map((line) => `- ${line}`));
+    out.push("", `<details><summary>Technical details</summary>Raw verdict: <code>${escapeMarkup(c.verdict || "missing")}</code></details>`, "");
   }
   const accepted = acceptedProse(facts, prose);
   if (accepted) out.push(accepted.signoff, "");

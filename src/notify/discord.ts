@@ -4,7 +4,9 @@ import { verdictCopy, verdictHeading } from "../report/copy.js";
 import {
   attentionLines,
   caseLines,
+  caseTestIds,
   evidenceTable,
+  needsHuman,
   leadOf,
   totalsLines,
   type GazetteCase,
@@ -92,7 +94,9 @@ export function caseMessage(c: GazetteCase, night: string): DiscordMessage {
       if (at < 0) return { name: "\u200b", value: clamp(line, FIELD_MAX) };
       return { name: line.slice(0, at), value: clamp(line.slice(at + 2), FIELD_MAX) };
     });
-  if (c.evidence.length) fields.push({ name: "Evidence", value: clamp(`\`\`\`\n${evidenceTable(c.evidence).join("\n")}\n\`\`\``, FIELD_MAX) });
+  if (c.evidence.length) {
+    fields.push({ name: "What we ran", value: clamp(evidenceTable(c.evidence, caseTestIds(c), c.victim).map((line) => `• ${line}`).join("\n"), FIELD_MAX) });
+  }
   const buttons: DiscordButton[] = [];
   if (c.pr) {
     buttons.push(button(3, "✅", "Approve", customId("approve", night, c.caseId)));
@@ -109,14 +113,14 @@ export function caseMessage(c: GazetteCase, night: string): DiscordMessage {
   return { embeds: [embed], components: [{ type: 1, components: buttons }] };
 }
 
-/** The Gazette's header: totals, then "Needs your attention" when anything was rejected or failed. */
+/** The Gazette's header: totals, then "Needs a human" when anything was rejected or failed. */
 export function totalsMessage(facts: GazetteFacts, prose?: GazetteProse): DiscordMessage {
   const lead = leadOf(facts, prose);
   const description = [`**${lead.headline}**`, lead.intro, "", ...totalsLines(facts.counts, facts.score)].join("\n");
   const fields: DiscordEmbed["fields"] = [];
   if (facts.needsAttention.length) {
     fields.push({
-      name: "Needs your attention",
+      name: needsHuman(facts.needsAttention.length),
       value: clamp(attentionLines(facts).map((item) => `• ${item.caseId}: ${item.reason}`).join("\n"), FIELD_MAX),
     });
   }

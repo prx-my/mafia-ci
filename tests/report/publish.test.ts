@@ -58,7 +58,7 @@ describe("publishGazette", () => {
     expect(fake.discord).toHaveLength(1 + cases);
     expect(fake.slack).toHaveLength(1 + cases);
     expect(fake.closed()).toBe(1);
-    expect(readFileSync(join(paths.runsDir, NIGHT, "gazette.md"), "utf8")).toContain("Needs your attention");
+    expect(readFileSync(join(paths.runsDir, NIGHT, "gazette.md"), "utf8")).toContain("Needs a human");
     expect(existsSync(join(paths.runsDir, NIGHT, "cases", "mdutils.html"))).toBe(true);
     expect(lines.join("\n")).toContain("prose: skipped: no key");
 

@@ -53,14 +53,14 @@ describe("renderEvidencePage", () => {
       target: MDUTILS_TARGET,
     });
     expect(html).toMatch(/^<!doctype html>/i);
-    expect(html).toContain("3 → 2 → 1");
+    expect(html).toContain("Narrowed 3 suspects to 1 in 2 rounds.");
     expect(html).toContain("Culprit → Victim");
-    expect(html).toContain("5/5 failed");
+    expect(html).toContain("test_new_header failed 5 out of 5 times in the original run of 4 tests.");
     expect(html).toContain("monkeypatch.chdir(tmp)");
     expect(html).toContain('href="https://github.com/prx-my/mdutils-mafia/pull/42"');
     expect(html).toContain(`href="${sonarLink(MDUTILS_TARGET, 42).replace(/&/g, "&amp;")}"`);
     expect(html).toContain('<script src="../assets/case.js" defer></script>');
-    expect(html).toContain('<span class="bk-link l-patch">View patch ↗</span>');
+    expect(html).toContain('<span class="bk-link l-patch">View the patch ↗</span>');
     expect(html).toContain('<div class="bk-pr">PR #42 ↗</div>');
   });
 
@@ -76,7 +76,7 @@ describe("renderEvidencePage", () => {
     const reason = "install failed (exit 1): × No solution found\n--- last 20 lines of the install log ---\n<pkg> was not found";
     const record: CaseRecord = { ...(nightRecords()[2] as CaseRecord), verdict: "skipped: won't install", reason };
     const html = renderEvidencePage({ record, night: NIGHT, shrink: [] });
-    expect(html).toContain("<p>Installation failed. &lt;pkg&gt; was not found.</p>");
+    expect(html).toContain("<p>The project couldn&#39;t be installed: &lt;pkg&gt; was not found.</p>");
     expect(html).toContain("<pre>install failed (exit 1): × No solution found\n--- last 20 lines of the install log ---\n&lt;pkg&gt; was not found</pre>");
   });
 
@@ -88,8 +88,8 @@ describe("renderEvidencePage", () => {
 
   it("says so when there is no repair, PR or gate", () => {
     const html = renderEvidencePage({ record: nightRecords()[2] as CaseRecord, night: NIGHT, shrink: [] });
-    expect(html).toContain("No repair attempted.");
-    expect(html).toContain("No quality gate verified it.");
+    expect(html).toContain("No fix was attempted.");
+    expect(html).toContain("not yet reviewed by SonarQube");
     expect(html).not.toContain("Pull request #");
   });
 });
@@ -120,7 +120,7 @@ describe("writeEvidencePages", () => {
     expect(existsSync(file)).toBe(true);
     const html = readFileSync(file, "utf8");
     expect(html).toContain("monkeypatch.chdir(tmp)");
-    expect(html).toContain("3 → 1");
+    expect(html).toContain("Narrowed 3 suspects to 1 in 1 round.");
   });
 
   it("links to the mdutils PR target when the caller names none", () => {
@@ -130,7 +130,7 @@ describe("writeEvidencePages", () => {
     const [byDefault] = writeEvidencePages({ stateDir, runsDir: join(dir, "default") }, NIGHT, facts, [record]);
     const [explicit] = writeEvidencePages({ stateDir, runsDir: join(dir, "explicit") }, NIGHT, facts, [record], { mdutils: MDUTILS_TARGET });
     expect(readFileSync(byDefault as string, "utf8")).toBe(readFileSync(explicit as string, "utf8"));
-    expect(readFileSync(byDefault as string, "utf8")).toContain("SonarQube analysis");
+    expect(readFileSync(byDefault as string, "utf8")).toContain("SonarQube review");
   });
 
   it("joins only a record of the same run, and resolves page paths through the Gazette's safe-id map", () => {

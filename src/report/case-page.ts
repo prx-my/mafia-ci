@@ -7,8 +7,8 @@
  */
 import type { EvidenceRow } from "../detective/investigate.js";
 import type { CaseRecord } from "../workflow/night.js";
-import { LEAK_NOT_CLASSIFIED, leakCopy, leakKind, shortReason, shortTestName, verdictCopy } from "./copy.js";
-import { escapeHtml as esc, isProven, nightDate, parseResult, proofOf, repoName, safeExternalUrl, type Proof } from "./gazette-page.js";
+import { EXPLAINER, checkLabel, joinWords, leakCopy, leakKind, rowSentence, shortReason, shortTestName, verdictCopy } from "./copy.js";
+import { escapeHtml as esc, isProven, nightDate, parseResult, proofOf, repoName, safeExternalUrl, slipWords, type Proof } from "./gazette-page.js";
 import type { GazetteCase, GazetteCounts } from "./gazette.js";
 
 export interface CasePageInput {
@@ -92,30 +92,40 @@ const resultTone = (row: EvidenceRow) => {
   const parsed = parseResult(row.result ?? "");
   return parsed ? (parsed.failures > 0 ? "fail" : "pass") : "";
 };
-/** "failed in f of r runs", or the literal result when it is not such a fraction. */
-function outcome(who: string, row: EvidenceRow): string {
-  const parsed = parseResult(row.result ?? "");
-  return parsed ? `${who} failed in ${parsed.failures} of ${parsed.runs} ${parsed.runs === 1 ? "run" : "runs"}.` : `${who}: ${resultOf(row)}.`;
-}
-const joinWords = (parts: readonly string[]) => (parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1) as string}`);
-
-/** The row's display label: proof roles for a proof, otherwise neutral words without accusation. */
+/** The row's plain label: what was run, without blaming a test unless the case proves the cause. */
 function rowLabel(row: EvidenceRow, proof: Proof | undefined, proven: boolean): string {
   if (proof) {
-    if (row === proof.alone) return "Victim alone";
-    if (row === proof.original) return `Original order · ${row.order.length} tests`;
-    if (row === proof.reduced) return `${proof.culprits.length === 1 ? "Culprit" : "Culprits"} → Victim`;
-    if (row === proof.reverse) return `Victim → ${proof.culprits.length === 1 ? "Culprit" : "Culprits"}`;
+    if (row === proof.alone) return "On its own";
+    if (row === proof.original) return `Original run of ${row.order.length} tests`;
+    if (row === proof.reduced) return `Right after the ${proof.culprits.length === 1 ? "test that breaks it" : "tests that break it"}`;
+    if (row === proof.reverse) return "Check: failing test first";
   }
-  if (row.label === "alone") return "Alone";
-  if (row.label === "reverse") return "Control";
-  if (row.label === "pair") return proven ? "Pair · another test then the victim" : "Pair";
-  if (row.label === "culprit→victim") return "Recorded order";
-  return "Observation";
+  if (row.label === "alone") return "On its own";
+  if (row.label === "reverse") return "Check: order reversed";
+  if (row.label === "pair") return proven ? "Another test that also breaks it" : "Two tests in a row";
+  if (row.label === "culprit→victim") return "What we ran";
+  return "What we ran";
+}
+
+/** The book's small labels for the three proof rows (the page names both tests above them). */
+function bookLabel(row: EvidenceRow, proof: Proof | undefined, proven: boolean): string {
+  if (proof) {
+    const culprit = proof.culprits.length === 1 ? "Culprit" : "Culprits";
+    if (row === proof.alone) return "Victim alone";
+    if (row === proof.reduced) return `${culprit} → Victim`;
+    if (row === proof.reverse) return `Victim → ${culprit}`;
+  }
+  return rowLabel(row, proof, proven);
 }
 
 const gateWords = (gate: string | undefined) =>
-  gate === "OK" ? "Gate passed" : gate === "ERROR" ? "Gate failed" : gate === "NONE" ? "No result" : "Gate status unavailable";
+  gate === "OK"
+    ? "SonarQube review passed"
+    : gate === "ERROR"
+      ? "SonarQube review failed"
+      : gate === "NONE"
+        ? "No SonarQube review result"
+        : "SonarQube review status unknown";
 
 function tone(verdict: string): string {
   if (verdict === "repaired" || verdict === "verified-locally:no-gate") return "ok";
@@ -139,42 +149,33 @@ function factsOf(input: CasePageInput) {
   const victim = c.victim ? (short([c.victim])[0] as string) : "";
   const reasons = c.reasons.map((r) => shortReason(r, copy.label)).filter(Boolean);
   const setup = input.record?.reason && !c.reasons.length ? shortReason(input.record.reason, copy.label) : undefined;
-  const leak = leakCopy(c.leak, c.leakExplanation);
-  const leakLine = leak ? (leak === LEAK_NOT_CLASSIFIED ? `${leak}.` : `Possible mechanism: ${leak}`) : undefined;
+  const leakLine = leakCopy(c.leak, c.leakExplanation);
+  /** One recorded order as a sentence about the failing test. */
+  const say = (row: EvidenceRow) => rowSentence(row, ids, c.victim);
   const sha = c.commit ? c.commit.slice(0, 7) : "";
-  const where = [repoName(c.repo) ?? (c.repo || undefined), sha || undefined].filter(Boolean).join(" / ");
+  const where = [repoName(c.repo) ?? (c.repo || undefined), sha || undefined].filter(Boolean).join(" · ");
   const hasWall = rows.length > 0 && (proven || inconclusive);
   const game = proven && hasWall;
   const proofRows = proof ? [proof.alone, proof.original, proof.reduced, proof.reverse].filter((r): r is EvidenceRow => Boolean(r)) : [];
   const culpritWords = joinWords(culprits);
   let sentence = "";
-  if (proof) {
-    const parts: string[] = [];
-    const alone = proof.alone && parseResult(proof.alone.result);
-    if (alone && alone.failures === 0) parts.push(`${victim} didn't fail when it ran alone.`);
-    const reduced = parseResult(proof.reduced.result);
-    if (reduced && reduced.failures > 0) parts.push(`It failed after ${culpritWords} ran first.`);
-    const reverse = parseResult(proof.reverse.result);
-    if (reverse && reverse.failures === 0) parts.push("With the victim first, it didn't fail.");
-    sentence = parts.join(" ");
-  } else if (c.verdict === "proven" && !proven) sentence = "Proof reported · Pair details unavailable.";
-  else if (proven && !rows.length) sentence = "No recorded orders available.";
+  if (proof) sentence = `${victim} fails only when ${culpritWords} ${culprits.length === 1 ? "runs" : "run"} before ${victim}.`;
+  else if (c.verdict === "proven" && !proven) sentence = "A cause was reported, but the test details are missing.";
+  else if (proven && !rows.length) sentence = `${victim} fails after ${culpritWords}, but no test runs were recorded.`;
   const checks = (input.record?.judgement?.attempts.at(-1)?.checks ?? []).map((ch) => ({
     name: ch.name,
+    label: checkLabel(ch.name),
     pass: ch.pass,
-    short: shortReason(`${ch.name}: ${ch.detail}`, ch.pass ? "Passed." : "Failed."),
+    short: ch.pass ? "Passed." : shortReason(`${ch.name}: ${ch.detail}`, "Failed."),
     detail: ch.detail,
   }));
-  const repairLine =
-    c.attempts === 0
-      ? "No repair attempted."
-      : `${c.attempts} ${c.attempts === 1 ? "attempt" : "attempts"} · ${
-          c.checks && c.checks.total > 0 ? `${c.checks.passed} of ${c.checks.total} checks passed on the last judged attempt.` : "No checks recorded."
-        }`;
+  const checksSentence =
+    c.checks && c.checks.total > 0 ? `${c.checks.passed} of ${c.checks.total} checks passed on the last attempt.` : "No checks were recorded.";
+  const repairLine = c.attempts === 0 ? "No fix was attempted." : `Tirion made ${c.attempts} fix ${c.attempts === 1 ? "attempt" : "attempts"}. ${checksSentence}`;
   const pr = c.pr && safeExternalUrl(c.pr.url) ? { number: c.pr.number, url: safeExternalUrl(c.pr.url) as string } : undefined;
   const sonar = input.sonarUrl ? safeExternalUrl(input.sonarUrl) : undefined;
   return {
-    c, copy, proven, proof, inconclusive, stopped, rows, short, name, culprits, victim, reasons, setup, leak, leakLine, sha, where,
+    c, copy, proven, proof, inconclusive, stopped, rows, ids, short, say, name, culprits, victim, reasons, setup, leakLine, sha, where,
     hasWall, game, proofRows, culpritWords, sentence, checks, repairLine, pr, sonar,
   };
 }
@@ -189,7 +190,8 @@ export function caseData(input: CasePageInput): Record<string, unknown> {
   const date = nightDate(input.night);
   const rowData = rows.map((row) => ({
     label: rowLabel(row, proof, f.proven),
-    result: resultOf(row),
+    result: slipWords(resultOf(row)),
+    say: f.say(row),
     tone: resultTone(row),
     names: f.short(row.order),
     full: row.order,
@@ -198,50 +200,44 @@ export function caseData(input: CasePageInput): Record<string, unknown> {
   const index = (row: EvidenceRow | undefined) => (row ? rows.indexOf(row) : -1);
   const steps: { row: number; label: string; say: string }[] = [];
   if (proof) {
-    const v = f.victim;
-    if (proof.alone) steps.push({ row: index(proof.alone), label: "Victim alone", say: `Alone, ${outcome(v, proof.alone)}` });
-    if (proof.original) {
-      steps.push({ row: index(proof.original), label: `Original order · ${proof.original.order.length} tests`, say: `In the original order of ${proof.original.order.length} tests, ${outcome(v, proof.original)}` });
-    }
-    steps.push({ row: index(proof.reduced), label: rowLabel(proof.reduced, proof, true), say: `After ${f.culpritWords}, ${outcome(v, proof.reduced)}` });
-    steps.push({ row: index(proof.reverse), label: rowLabel(proof.reverse, proof, true), say: `With ${v} first, then ${f.culpritWords}, ${outcome("the victim", proof.reverse)}` });
+    for (const row of f.proofRows) steps.push({ row: index(row), label: rowLabel(row, proof, true), say: f.say(row) });
   } else {
     let group = 0;
     const groups = rows.filter((r, i) => r.label === "alone" && i > 0).length + 1;
     rows.forEach((row, i) => {
       if (i === 0 || row.label === "alone") group++;
-      const label = `${groups > 1 ? `Set ${group} · ` : ""}${rowLabel(row, undefined, f.proven)}`;
-      const lastName = f.short(row.order).at(-1);
-      steps.push({ row: i, label, say: lastName ? `${outcome(lastName, row)} Recorded, not a verdict.` : `${resultOf(row)}.` });
+      const label = `${groups > 1 ? `Round ${group} · ` : ""}${rowLabel(row, undefined, f.proven)}`;
+      steps.push({ row: i, label, say: f.say(row) });
     });
   }
   const reduced = proof?.reduced;
   const alone = proof?.alone;
   const kind = leakKind(c.leak);
+  const breaks = f.culprits.length === 1 ? "is the test that breaks" : "are the tests that break";
   const text = f.proven
     ? {
-        suspect: reduced ? `It ran first in the reduced order, and then ${outcome(f.victim, reduced)}` : "Reported as the culprit; no reduced order was recorded.",
-        victim: alone ? `Alone, ${outcome("it", alone)}` : "It was not recorded running alone.",
-        orderTitle: kind ? `The ${kind}` : "The order",
-        order: reduced ? `${reduced.order.length} tests in the reduced order. Only recorded results are shown.` : "No reduced order was recorded.",
-        ask: "One test failed only after another ran first. Which one ran first?",
-        wrong: `That's where the failure surfaced. ${alone ? `Alone, ${outcome("it", alone)}` : ""} Which test ran before it?`.trim(),
-        solved: [reduced ? `After ${f.culpritWords}, ${outcome(f.victim, reduced)}` : "", proof ? `With ${f.victim} first, ${outcome("the victim", proof.reverse)}` : ""].filter(Boolean).join(" "),
+        suspect: [`${f.culpritWords} ${breaks} ${f.victim}.`, reduced ? f.say(reduced) : "No short run of the two tests was recorded."].join(" "),
+        victim: [`${f.victim} is the failing test.`, alone ? f.say(alone) : `No run of ${f.victim} on its own was recorded.`].join(" "),
+        orderTitle: kind ? `Likely cause: ${kind}` : "The order matters",
+        order: "These are the recorded runs. No tests run on this page.",
+        ask: `${f.victim} fails only after another test runs first. Which test breaks ${f.victim}?`,
+        wrong: `${f.victim} is the failing test, not the cause. Which test ran before ${f.victim}?`,
+        solved: [reduced ? f.say(reduced) : "", proof ? f.say(proof.reverse) : ""].filter(Boolean).join(" "),
       }
-    : { unresolved: "No culprit was proven. These are recorded observations only." };
+    : { unresolved: "No single test was proven to cause the failure. These are the recorded runs only." };
   const n = input.counts ?? {};
-  const ledger: [string, string][] = [["Night", input.night]];
-  if (n.crashRecoveries !== undefined) ledger.push(["Crash recoveries", String(n.crashRecoveries)]);
-  if (n.repeated !== undefined) ledger.push(["Repeated experiments", String(n.repeated)]);
+  const ledger: [string, string][] = [["Night of", input.night]];
+  if (n.crashRecoveries !== undefined) ledger.push(["Restarts after a crash", String(n.crashRecoveries)]);
+  if (n.repeated !== undefined) ledger.push(["Test runs repeated after a restart", String(n.repeated)]);
   const overview: [string, string][] = (
     [
-      ["Experiments", n.experiments],
-      ["Cases", n.cases],
-      ["Proven", n.proven],
-      ["Gate passed", n.repaired],
-      ["Local only", n.verifiedLocally],
-      ["Rejected", n.rejected],
-      ["Unfinished", n.unfinished],
+      ["Test runs", n.experiments],
+      ["Projects checked", n.cases],
+      ["Causes proven", n.proven],
+      ["Fixed and approved by SonarQube", n.repaired],
+      ["Fixed, awaiting review", n.verifiedLocally],
+      ["Fixes rejected", n.rejected],
+      ["Runs that stopped early", n.unfinished],
     ] as [string, number | undefined][]
   )
     .filter(([, v]) => v !== undefined)
@@ -249,6 +245,7 @@ export function caseData(input: CasePageInput): Record<string, unknown> {
   const raw = [...c.reasons, ...(input.record?.reason ? [input.record.reason] : [])].map((r) => r.replace(/\r\n?/g, "\n"));
   return {
     v: 1,
+    explainer: EXPLAINER,
     name: f.name,
     night: input.night,
     nightLong: date?.long ?? input.night,
@@ -275,12 +272,13 @@ export function caseData(input: CasePageInput): Record<string, unknown> {
     notes: input.record?.notes ?? [],
     leak: f.leakLine ?? null,
     leakToken: c.leak ?? null,
-    repair: { attempts: c.attempts, line: f.repairLine, checks: f.checks.map(({ name, pass, short }) => ({ name, pass, short })) },
+    repair: { attempts: c.attempts, line: f.repairLine, checks: f.checks.map(({ name, label, pass, short }) => ({ name, label, pass, short })) },
     pr: f.pr ?? null,
     gate: f.pr ? gateWords(c.gate) : null,
     sonar: f.sonar ?? null,
     patch: input.diff ?? null,
     shrink: input.shrink ?? [],
+    shrinkLine: input.shrink?.length ? shrinkSentence(input.shrink) : null,
     ledger,
     overview,
     text,
@@ -294,49 +292,49 @@ export function caseData(input: CasePageInput): Record<string, unknown> {
 function areasOf(f: Facts, input: CasePageInput): Record<string, Area[]> {
   const hasReasons = f.reasons.length > 0 || Boolean(f.setup);
   const office: Area[] = [
-    ...(f.hasWall ? [area("wall", f.proven ? "Evidence wall" : "Observations", [9, 20, 26, 38])] : []),
-    area("desk", "Open dossier", [38, 58, 13, 11]),
+    ...(f.hasWall ? [area("wall", f.proven ? "Evidence wall" : "What we ran", [9, 20, 26, 38])] : []),
+    area("desk", "Open the case file", [38, 58, 13, 11]),
     ...(hasReasons ? [area("phone", "Reasons", [29, 56, 8, 11])] : []),
-    area("clock", "Night ledger", [19, 3, 13, 16], "low"),
+    area("clock", "Night totals", [19, 3, 13, 16], "low"),
     area("cat", "Pet the cat", [83, 38, 12, 23], "right"),
-    area("archive", "Case register", [77, 68, 22, 27], "right"),
+    area("archive", "All cases", [77, 68, 22, 27], "right"),
     area("window", "Night overview", [40, 23, 31, 27]),
-    ...(f.c.attempts > 0 ? [area("lamp", "Inspect the repair", [37, 49, 10, 10])] : []),
+    ...(f.c.attempts > 0 ? [area("lamp", "The fix", [37, 49, 10, 10])] : []),
     area("coffee", "Coffee", [51, 59, 6, 9]),
     area("door", "Back to the Gazette", [2, 61, 12, 20]),
   ];
   const wall: Area[] = [];
   if (f.hasWall && f.proven) {
     wall.push(
-      area("victim", "The victim", [64, 18, 19, 26], "", NOTE_TACKS.right),
-      area("suspect", f.culprits.length > 1 ? "The culprits" : "The culprit", [5, 22, 23, 27], "", NOTE_TACKS.left),
+      area("victim", "The failing test", [64, 18, 19, 26], "", NOTE_TACKS.right),
+      area("suspect", f.culprits.length > 1 ? "The tests that break it" : "The test that breaks it", [5, 22, 23, 27], "", NOTE_TACKS.left),
       area("order", "The order", [41, 42, 23, 23], "", NOTE_TACKS.centre),
-      area("replay", "Reconstruct the order", [14, 5, 45, 17], "low"),
-      area("rows", "All observations", [64, 45, 19, 18]),
-      area("solve", "Pin your verdict", [62, 58, 20, 15]),
-      ...(input.shrink?.length ? [area("min", "Suspect list", [11, 53, 28, 31])] : []),
+      area("replay", "Replay what we ran", [14, 5, 45, 17], "low"),
+      area("rows", "Everything we ran", [64, 45, 19, 18]),
+      area("solve", "Name the cause", [62, 58, 20, 15]),
+      ...(input.shrink?.length ? [area("min", "How the suspects were narrowed", [11, 53, 28, 31])] : []),
       ...(hasReasons ? [area("phone", "Reasons", [0, 76, 14, 14])] : []),
-      area("desk", "Open file", [77, 76, 21, 20], "right"),
+      area("desk", "Open the case file", [77, 76, 21, 20], "right"),
     );
   } else if (f.hasWall) {
     wall.push(
-      area("rows", "Recorded orders", [5, 22, 23, 27], "", NOTE_TACKS.left),
-      area("observed", "Observed tests", [64, 18, 19, 26], "", NOTE_TACKS.right),
-      area("unresolved", "Unresolved", [41, 42, 23, 23], "", NOTE_TACKS.centre),
-      area("replay", "Replay the record", [14, 5, 45, 17], "low"),
+      area("rows", "What we ran", [5, 22, 23, 27], "", NOTE_TACKS.left),
+      area("observed", "Tests we watched", [64, 18, 19, 26], "", NOTE_TACKS.right),
+      area("unresolved", "Not proven", [41, 42, 23, 23], "", NOTE_TACKS.centre),
+      area("replay", "Replay what we ran", [14, 5, 45, 17], "low"),
       ...(hasReasons ? [area("phone", "Reasons", [0, 76, 14, 14])] : []),
-      area("desk", "Open file", [77, 76, 21, 20], "right"),
+      area("desk", "Open the case file", [77, 76, 21, 20], "right"),
     );
   }
   const desk: Area[] = [
-    ...(f.proven ? [area("suspect", "Test pair", [10, 22, 39, 15], "", [11.8, 29.5])] : []),
-    ...(f.rows.length ? [area("replay", "Replay tests", [11, 36, 39, 29])] : []),
-    ...(f.rows.length ? [area("rows", "All observations", [13, 67, 34, 14], "", [11.8, 74])] : []),
+    ...(f.proven ? [area("suspect", "The two tests", [10, 22, 39, 15], "", [11.8, 29.5])] : []),
+    ...(f.rows.length ? [area("replay", "Replay what we ran", [11, 36, 39, 29])] : []),
+    ...(f.rows.length ? [area("rows", "Everything we ran", [13, 67, 34, 14], "", [11.8, 74])] : []),
     area("finding", "The finding", [52, 15, 36, 42], "", [87.6, 16]),
-    area("repair", f.c.attempts ? "The repair" : "No repair attempted", [53, 61, 37, 13], "", [88, 62.5]),
-    ...(input.diff ? [area("patch", "View patch", [52, 76, 11, 11], "", [53.6, 80.8])] : []),
-    ...(f.sonar ? [area("gate", "SonarQube", [64, 76, 12, 11], "", [66.2, 80.8])] : []),
-    f.pr ? area("review", `Pull request #${f.pr.number}`, [76, 75, 14, 13], "right", [83.5, 75.3]) : area("verdict", "The verdict", [76, 75, 14, 13], "right", [83.5, 75.3]),
+    area("repair", f.c.attempts ? "The fix" : "No fix attempted", [53, 61, 37, 13], "", [88, 62.5]),
+    ...(input.diff ? [area("patch", "View the patch", [52, 76, 11, 11], "", [53.6, 80.8])] : []),
+    ...(f.sonar ? [area("gate", "SonarQube review", [64, 76, 12, 11], "", [66.2, 80.8])] : []),
+    f.pr ? area("review", `Pull request #${f.pr.number}`, [76, 75, 14, 13], "right", [83.5, 75.3]) : area("verdict", "The result", [76, 75, 14, 13], "right", [83.5, 75.3]),
     area("office", "Office", [0, 35, 9, 28]),
   ];
   return { office, ...(wall.length ? { wall } : {}), desk };
@@ -359,11 +357,11 @@ function wallType(f: Facts): string {
     notes = [
       f.culprits.length === 1 ? note("left", f.culprits[0] as string, "check") : note("left", `${f.culprits.length} culprits`, "check"),
       note("right", f.victim, "x"),
-      note("result", reduced ? resultOf(reduced) : ""),
+      note("result", reduced ? slipWords(resultOf(reduced)) : ""),
       note("centre", centre),
     ];
   } else {
-    notes = [note("left", "Orders"), note("right", "Observed"), note("centre", "Unresolved")];
+    notes = [note("left", "What we ran"), note("right", "Tests"), note("centre", "Not proven")];
   }
   return `<div class="type wall" data-view="wall" hidden>${notes.join("")}</div>`;
 }
@@ -377,23 +375,25 @@ function bookType(f: Facts, input: CasePageInput): string {
         ["Victim", f.victim],
       ]
     : [
-        ["Verdict", f.copy.label],
-        ["Night", input.night],
+        ["Result", f.copy.label],
+        ["Night of", input.night],
       ];
   const shownRows: [string, EvidenceRow][] = proof
-    ? [proof.alone, proof.reduced, proof.reverse].filter((r): r is EvidenceRow => Boolean(r)).map((r) => [rowLabel(r, proof, true), r])
-    : f.rows.slice(0, 3).map((r) => [rowLabel(r, undefined, f.proven), r]);
+    ? [proof.alone, proof.reduced, proof.reverse].filter((r): r is EvidenceRow => Boolean(r)).map((r) => [bookLabel(r, proof, true), r])
+    : f.rows.slice(0, 3).map((r) => [bookLabel(r, undefined, f.proven), r]);
   const rowsHtml = shownRows.length
-    ? shownRows.map(([label, r]) => `<div><span>${esc(label)}</span><b${proof && r === proof.reduced ? ' class="circled"' : ""}>${esc(resultOf(r))}</b></div>`).join("")
-    : `<div><span>${esc(f.proven ? "No recorded orders available." : "No test orders were recorded.")}</span></div>`;
-  const foot = f.reasons[0] ?? f.setup ?? (f.rows.length ? `${f.rows.length} ${f.rows.length === 1 ? "observation" : "observations"} recorded` : "");
+    ? shownRows
+        .map(([label, r]) => `<div><span>${esc(label)}</span><b${proof && r === proof.reduced ? ' class="circled"' : ""}>${esc(slipWords(resultOf(r)))}</b></div>`)
+        .join("")
+    : `<div><span>No test runs were recorded.</span></div>`;
+  const foot = f.reasons[0] ?? f.setup ?? (f.rows.length ? `Mafia CI recorded ${f.rows.length} test ${f.rows.length === 1 ? "run" : "runs"}.` : "");
   const title = `Case ${f.name}`;
   // Luckiest Guy runs about 0.66em per glyph; fit the title into the left page's header.
   const titleSize = Math.min(2.8, Math.floor((26 / (title.length * 0.66)) * 100) / 100);
   const notes = [...f.reasons.slice(f.reasons[0] === foot ? 1 : 0, 2), ...(f.leakLine ? [f.leakLine] : [])];
   const links = [
-    input.diff ? `<span class="bk-link l-patch">View patch ↗</span>` : "",
-    f.sonar ? `<span class="bk-link l-gate">SonarQube ↗</span>` : "",
+    input.diff ? `<span class="bk-link l-patch">View the patch ↗</span>` : "",
+    f.sonar ? `<span class="bk-link l-gate">SonarQube review ↗</span>` : "",
   ].join("");
   return [
     `<div class="type book" data-view="desk" hidden>`,
@@ -401,13 +401,13 @@ function bookType(f: Facts, input: CasePageInput): string {
     `<div class="rule r1"></div>`,
     `<div class="bk-parties">${parties.map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join("")}</div>`,
     `<div class="rule r2"></div>`,
-    `<div class="bk-h h-repro">${proof || f.proven ? "Reproduction" : "Observations"}</div>`,
+    `<div class="bk-h h-repro">${proof || f.proven ? "Reproduction" : "What we ran"}</div>`,
     `<div class="bk-rows">${rowsHtml}</div>`,
     foot ? `<div class="bk-foot">${esc(foot)}</div>` : "",
-    `<div class="bk-headline">${esc(proof ? "The order gave it away." : f.copy.label)}</div>`,
+    `<div class="bk-headline">${esc(proof ? "One test breaks another." : f.copy.label)}</div>`,
     `<div class="bk-say">${esc(f.sentence || f.copy.explanation)}</div>`,
     notes.length ? `<div class="bk-notes">${notes.map(esc).join("<br>")}</div>` : "",
-    `<div class="bk-h h-repair">Repair</div>`,
+    `<div class="bk-h h-repair">The fix</div>`,
     `<div class="bk-repair">${esc(f.repairLine)}</div>`,
     `<div class="rule r3"></div>`,
     links,
@@ -423,20 +423,20 @@ function bookType(f: Facts, input: CasePageInput): string {
 function dossierHtml(f: Facts, input: CasePageInput): string {
   const entry = (a: string, b: string) => `<div class="entry"><strong>${esc(a)}</strong><span>${b}</span></div>`;
   const out: string[] = [`<small>${esc([f.where, input.night].filter(Boolean).join(" · "))}</small>`];
-  if (f.proven) {
-    out.push(entry(f.culprits.length > 1 ? "Culprits" : "Culprit", f.culprits.map((t) => `<code>${esc(t)}</code>`).join(" ")));
-    out.push(entry("Victim", `<code>${esc(f.victim)}</code>`));
+  if (f.proven && f.victim && f.culprits.length) {
+    out.push(entry("Failing test", `<code>${esc(f.victim)}</code>`));
+    out.push(entry(f.culprits.length > 1 ? "Tests that break it" : "Test that breaks it", f.culprits.map((t) => `<code>${esc(t)}</code>`).join(" ")));
   }
-  const shown = f.proof ? f.proofRows : f.rows.slice(0, 4);
-  for (const row of shown) out.push(entry(rowLabel(row, f.proof, f.proven), `<samp class="${resultTone(row)}">${esc(resultOf(row))}</samp>`));
   out.push(`<p><strong>${esc(f.copy.label)}.</strong> ${esc(f.sentence || f.copy.explanation)}</p>`);
+  const shown = f.proof ? f.proofRows : f.rows.slice(0, 4);
+  if (shown.length) out.push(`<ul class="facts">${shown.map((row) => `<li class="${resultTone(row)}">${esc(f.say(row))}</li>`).join("")}</ul>`);
   for (const reason of [...f.reasons, ...(f.setup ? [f.setup] : [])]) out.push(`<p>${esc(reason)}</p>`);
   if (f.leakLine) out.push(`<p>${esc(f.leakLine)}</p>`);
-  out.push(entry("Repair", esc(f.repairLine)));
+  out.push(entry("The fix", esc(f.repairLine)));
   const actions = [
-    f.rows.length ? `<button type="button" data-do="replay">Replay the record</button>` : "",
-    input.diff ? `<button type="button" data-do="patch">View patch</button>` : "",
-    f.sonar ? `<button type="button" data-do="gate">SonarQube</button>` : "",
+    f.rows.length ? `<button type="button" data-do="replay">Replay what we ran</button>` : "",
+    input.diff ? `<button type="button" data-do="patch">View the patch</button>` : "",
+    f.sonar ? `<button type="button" data-do="gate">SonarQube review</button>` : "",
     f.pr ? `<button type="button" data-do="review">Pull request #${esc(f.pr.number)}</button>` : "",
   ].filter(Boolean);
   if (actions.length) out.push(`<div class="row">${actions.join("")}</div>`);
@@ -456,6 +456,7 @@ function stageHtml(f: Facts, input: CasePageInput): string {
     bookType(f, input),
     `<div class="vfx" aria-hidden="true"><div class="rain"></div><div class="blink"></div><div class="steam"></div><div class="steam" style="animation-delay:-1.6s"></div></div>`,
     f.hasWall && f.proven ? THREAD : "",
+    `<p class="explain" data-view="office">${esc(EXPLAINER)}</p>`,
     `<div class="points"></div>`,
     `<div class="say" hidden role="status"></div>`,
     `<div class="under"></div>`,
@@ -474,6 +475,15 @@ function stageHtml(f: Facts, input: CasePageInput): string {
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+/** "Narrowed 97 suspects to 1 in 7 rounds." from the recorded suspect counts. */
+export function shrinkSentence(shrink: readonly number[]): string {
+  const first = shrink[0] ?? 0;
+  const last = shrink.at(-1) ?? 0;
+  const rounds = shrink.length - 1;
+  if (rounds <= 0) return `Mafia CI started with ${first} ${first === 1 ? "suspect" : "suspects"}.`;
+  return `Narrowed ${first} ${first === 1 ? "suspect" : "suspects"} to ${last} in ${rounds} ${rounds === 1 ? "round" : "rounds"}.`;
 }
 
 /** JSON that cannot end its <script> element or open markup: `<`, `>`, `&` and line separators are escaped. */
@@ -506,85 +516,93 @@ function chips(order: readonly string[], names: readonly string[], victim: strin
 function linearHtml(f: Facts, input: CasePageInput, steps: readonly { row: number; label: string; say: string }[]): string {
   const { c, proof } = f;
   const status = [`<strong class="${tone(c.verdict)}">${esc(f.copy.label)}</strong>`];
-  if (f.proven && c.verdict !== "proven") status.push("Culprit proven");
+  if (f.proven && c.verdict !== "proven") status.push("Cause proven");
+  const hasRows = f.rows.length > 0;
   const out: string[] = [
     `<div class="linear" id="facts">`,
-    `<nav class="bar" aria-label="Case"><a href="../index.html#cases">← Gazette</a><a href="#file">Case file</a>${steps.length ? `<a href="#replay">Replay</a>` : ""}<a href="#observations">Observations</a></nav>`,
+    `<nav class="bar" aria-label="Case"><a href="../index.html#cases">← Gazette</a><a href="#file">Case file</a>${steps.length ? `<a href="#replay">Replay</a>` : ""}${hasRows ? `<a href="#observations">Everything we ran</a>` : ""}</nav>`,
+    `<p class="explain">${esc(EXPLAINER)}</p>`,
     `<p>${status.join(" · ")}</p>`,
     `<p>${esc(f.copy.explanation)}</p>`,
   ];
-  const left: string[] = [`<h3>Identity</h3>`, `<p><b>${esc(f.name)}</b>${f.where ? ` · ${esc(f.where)}` : ""}<br>Night ${esc(input.night)}</p>`];
-  if (f.proven) {
-    left.push(`<h3>Parties</h3>`, `<p>${f.culprits.length === 1 ? "Culprit" : "Culprits"}: ${f.culprits.map((t) => `<code>${esc(t)}</code>`).join(", ")}<br>Victim: <code>${esc(f.victim)}</code></p>`);
+  const left: string[] = [`<h3>The case</h3>`, `<p><b>${esc(f.name)}</b>${f.where ? ` · ${esc(f.where)}` : ""}<br>Night of ${esc(input.night)}</p>`];
+  if (f.proven && f.victim && f.culprits.length) {
+    left.push(
+      `<h3>The two tests</h3>`,
+      `<p>Failing test: <code>${esc(f.victim)}</code><br>${f.culprits.length === 1 ? "Test that breaks it" : "Tests that break it"}: ${f.culprits.map((t) => `<code>${esc(t)}</code>`).join(", ")}</p>`,
+    );
   }
-  const summary = (proof ? f.proofRows : f.rows.slice(0, 4)).map((row) => `<li>${esc(rowLabel(row, proof, f.proven))} <code>${esc(resultOf(row))}</code></li>`);
-  left.push(`<h3>${proof || f.proven ? "Reproduction" : "Observations"}</h3>`, summary.length ? `<ul class="facts">${summary.join("")}</ul>` : `<p>No test orders were recorded.</p>`);
-  const right: string[] = [`<h3>Finding</h3>`, `<p><b>${esc(f.copy.label)}</b>. ${esc(f.sentence || f.copy.explanation)}</p>`];
+  const summary = (proof ? f.proofRows : f.rows.slice(0, 4)).map((row) => `<li>${esc(f.say(row))}</li>`);
+  left.push(`<h3>What we ran</h3>`, summary.length ? `<ul class="facts">${summary.join("")}</ul>` : `<p>No test runs were recorded.</p>`);
+  const right: string[] = [`<h3>Finding</h3>`, `<p><strong>${esc(f.copy.label)}.</strong> ${esc(f.sentence || f.copy.explanation)}</p>`];
   if (f.reasons.length) right.push(`<ul class="facts">${f.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`);
   if (f.setup) right.push(`<p>${esc(f.setup)}</p>`);
   if (f.leakLine) right.push(`<p>${esc(f.leakLine)}</p>`);
-  right.push(`<h3>Repair</h3>`, `<p>${esc(f.repairLine)}</p>`);
-  if (f.pr) right.push(`<p>${external(f.pr.url, `Pull request #${f.pr.number}`)} · ${esc(gateWords(c.gate))}${f.sonar ? ` · ${external(f.sonar, "SonarQube analysis")}` : ""}</p>`);
+  right.push(`<h3>The fix</h3>`, `<p>${esc(f.repairLine)}</p>`);
+  if (f.pr) right.push(`<p>${external(f.pr.url, `Pull request #${f.pr.number}`)} · ${esc(gateWords(c.gate))}${f.sonar ? ` · ${external(f.sonar, "SonarQube review")}` : ""}</p>`);
   out.push(`<section id="file" aria-labelledby="file-title"><h2 id="file-title">Case file</h2><div class="paper">${left.join("")}</div><div class="paper">${right.join("")}</div></section>`);
 
   if (steps.length) {
     const items = steps.map((st) => {
       const row = f.rows[st.row] as EvidenceRow;
-      return `<li><b>${esc(st.label)}</b><p>${esc(st.say)}</p>${chips(row.order, f.short(row.order), c.victim)}<p class="result ${resultTone(row) === "pass" ? "ok" : resultTone(row)}">${esc(resultOf(row))}</p></li>`;
+      return `<li><b>${esc(st.label)}</b><p>${esc(st.say)}</p>${chips(row.order, f.short(row.order), c.victim)}<p class="result ${resultTone(row) === "pass" ? "ok" : resultTone(row)}">${esc(slipWords(resultOf(row)))}</p></li>`;
     });
-    out.push(`<section id="replay" aria-labelledby="replay-title"><h2 id="replay-title">Replay the record</h2><p>Recorded results · No tests run here</p><ol class="steps">${items.join("")}</ol></section>`);
+    out.push(
+      `<section id="replay" aria-labelledby="replay-title"><h2 id="replay-title">Replay what we ran</h2><p>These are recorded results. No tests run on this page.</p><ol class="steps">${items.join("")}</ol></section>`,
+    );
   }
 
-  out.push(`<section id="observations" aria-labelledby="observations-title"><h2 id="observations-title">All ${f.rows.length} observations</h2>`);
-  if (!f.rows.length) out.push(`<p>No recorded orders available.</p>`);
-  else {
+  if (hasRows) {
+    out.push(`<section id="observations" aria-labelledby="observations-title"><h2 id="observations-title">Everything we ran (${f.rows.length} ${f.rows.length === 1 ? "run" : "runs"})</h2>`);
     const items = f.rows.map((row) => {
-      const names = row.order.length <= 3 ? ` <span>${f.short(row.order).map(esc).join(" → ")}</span>` : ` <span>${row.order.length} tests</span>`;
       const long =
         row.order.length > 3
           ? `<details><summary>Show all ${row.order.length} tests</summary><ol class="ids">${row.order.map((t) => `<li>${t === c.victim ? `<mark>${esc(t)}</mark>` : esc(t)}</li>`).join("")}</ol></details>`
           : "";
-      return `<li><b>${esc(rowLabel(row, proof, f.proven))}</b> <code>${esc(resultOf(row))}</code>${names}${long}</li>`;
+      return `<li><b>${esc(rowLabel(row, proof, f.proven))}</b> ${esc(f.say(row))}${long}</li>`;
     });
-    out.push(`<ol class="observations">${items.join("")}</ol>`);
+    out.push(`<ol class="observations">${items.join("")}</ol>`, `</section>`);
   }
-  out.push(`</section>`);
 
   const identity: [string, string][] = [["Case", esc(f.name)]];
   const repoUrl = safeExternalUrl(c.repo);
   if (c.repo) identity.push(["Repository", repoUrl ? external(repoUrl, c.repo) : esc(c.repo)]);
   if (c.commit) identity.push(["Commit", `<code>${esc(c.commit)}</code>`]);
-  identity.push(["Night", esc(input.night)]);
+  identity.push(["Night of", esc(input.night)]);
   out.push(`<h2>The full record</h2><dl class="identity">${identity.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join("")}</dl>`);
-  if (f.proven) {
-    const full = [...c.culprits.map((t) => `<li>Culprit: <code>${esc(t)}</code></li>`), `<li>Victim: <code>${esc(c.victim ?? "")}</code></li>`];
-    out.push(`<details><summary>Full test IDs</summary><ul class="facts">${full.join("")}</ul></details>`);
+  if (f.proven && c.victim && c.culprits.length) {
+    const full = [`<li>Failing test: <code>${esc(c.victim)}</code></li>`, ...c.culprits.map((t) => `<li>Test that breaks it: <code>${esc(t)}</code></li>`)];
+    out.push(`<details><summary>Full test names</summary><ul class="facts">${full.join("")}</ul></details>`);
     if (c.accomplices.length) {
-      out.push(`<details><summary>Other tests that also triggered the failure (${c.accomplices.length})</summary><ol class="ids">${c.accomplices.map((t) => `<li>${esc(t)}</li>`).join("")}</ol></details>`);
+      out.push(`<details><summary>Other tests that also break it (${c.accomplices.length})</summary><ol class="ids">${c.accomplices.map((t) => `<li>${esc(t)}</li>`).join("")}</ol></details>`);
     }
   }
-  const technical: string[] = [`<p>Verdict token: <code>${esc(c.verdict || "missing")}</code></p>`];
-  for (const reason of c.reasons) technical.push(`<pre>${esc(reason.replace(/\r\n?/g, "\n"))}</pre>`);
-  if (input.record?.reason) technical.push(`<pre>${esc(input.record.reason.replace(/\r\n?/g, "\n"))}</pre>`);
-  if (input.record?.notes?.length) technical.push(`<ul class="facts">${input.record.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`);
-  if (c.leak) technical.push(`<p>Leak classification: <code>${esc(c.leak)}</code></p>`);
-  out.push(`<details><summary>Technical details</summary>${technical.join("\n")}</details>`);
   if (input.shrink?.length) {
     const max = Math.max(...input.shrink);
     const bars = input.shrink.map((n) => `<div class="shrink" style="width:${Math.max(4, Math.round((n / max) * 100))}%">${n}</div>`).join("");
-    out.push(`<details><summary>How the suspect list shrank</summary><p>Suspects: ${input.shrink.join(" → ")}</p>${bars}</details>`);
+    out.push(`<details><summary>How the suspects were narrowed</summary><p>${esc(shrinkSentence(input.shrink))}</p>${bars}</details>`);
   }
   if (f.checks.length) {
-    const rows = f.checks.map((ch) => `<tr><td>${esc(ch.name)}</td><td class="${ch.pass ? "ok" : "fail"}">${ch.pass ? "pass" : "fail"}</td><td>${esc(ch.detail)}</td></tr>`);
-    out.push(`<details><summary>Verification checks · ${f.checks.filter((ch) => ch.pass).length} of ${f.checks.length} passed</summary><table><tr><th>Check</th><th>Result</th><th>Detail</th></tr>${rows.join("")}</table></details>`);
+    const rows = f.checks.map(
+      (ch) => `<tr><td>${esc(ch.label)} <small><code>${esc(ch.name)}</code></small></td><td class="${ch.pass ? "ok" : "fail"}">${ch.pass ? "Passed" : "Failed"}</td><td>${esc(ch.short)}</td></tr>`,
+    );
+    out.push(`<details><summary>Checks of the fix: ${f.checks.filter((ch) => ch.pass).length} of ${f.checks.length} passed</summary><table><tr><th>Check</th><th>Result</th><th>Why</th></tr>${rows.join("")}</table></details>`);
   }
   if (input.diff) {
     const lines = input.diff.split("\n").map((line) => {
       const cls = line.startsWith("+") && !line.startsWith("+++") ? "add" : line.startsWith("-") && !line.startsWith("---") ? "del" : "";
       return cls ? `<span class="${cls}">${esc(line)}</span>` : esc(line);
     });
-    out.push(`<details><summary>The patch</summary><pre>${lines.join("\n")}</pre></details>`);
+    out.push(`<details><summary>The fix as a patch</summary><pre>${lines.join("\n")}</pre></details>`);
   }
+  const technical: string[] = [`<p>Raw verdict: <code>${esc(c.verdict || "missing")}</code></p>`];
+  for (const reason of c.reasons) technical.push(`<pre>${esc(reason.replace(/\r\n?/g, "\n"))}</pre>`);
+  if (input.record?.reason) technical.push(`<pre>${esc(input.record.reason.replace(/\r\n?/g, "\n"))}</pre>`);
+  if (input.record?.notes?.length) technical.push(`<ul class="facts">${input.record.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`);
+  if (c.leak) technical.push(`<p>Raw leak classification: <code>${esc(c.leak)}</code></p>`);
+  if (f.rows.length) technical.push(`<ul class="facts">${f.rows.map((r) => `<li>${esc(r.label)}: <code>${esc(resultOf(r))}</code></li>`).join("")}</ul>`);
+  for (const ch of f.checks) technical.push(`<p><code>${esc(ch.name)}</code>: ${esc(ch.detail)}</p>`);
+  out.push(`<details><summary>Technical details</summary>${technical.join("\n")}</details>`);
   out.push(`<p><a href="../index.html#cases">← Back to the Gazette</a></p>`, `</div>`);
   return out.join("\n");
 }

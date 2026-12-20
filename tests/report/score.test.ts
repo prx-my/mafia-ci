@@ -288,7 +288,9 @@ describe("scoreNight", () => {
     expect(text).toContain("md-clean");
     expect(text).toContain(join(paths.runsDir, NIGHT, "score.md"));
     const gazette = readFileSync(join(paths.runsDir, NIGHT, "gazette.md"), "utf8");
-    expect(gazette).toContain("Benchmark score: found 1 of 3 labelled victims; wrong culprit: 1; missed: 1; false positives: 2; out of scope: 2");
+    expect(gazette).toContain(
+      "Score against known answers: found 1 of 3 known failing tests; missed: 1; blamed the wrong test: 1; false alarms: 2; outside what Mafia CI checks: 2",
+    );
   });
 });
 

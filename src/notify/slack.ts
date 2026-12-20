@@ -2,7 +2,9 @@ import { verdictCopy, verdictHeading } from "../report/copy.js";
 import {
   attentionLines,
   caseLines,
+  caseTestIds,
   evidenceTable,
+  needsHuman,
   leadOf,
   totalsLines,
   type GazetteCase,
@@ -68,12 +70,14 @@ export function caseBlocks(c: GazetteCase, night: string): SlackMessage {
     { type: "header", text: plain(`Case ${c.caseId}: ${verdictHeading(c.verdict)}`) },
     section([verdictCopy(c.verdict).explanation, ...caseLines(c)].join("\n")),
   ];
-  if (c.evidence.length) blocks.push(section(`\`\`\`\n${evidenceTable(c.evidence).join("\n")}\n\`\`\``));
+  if (c.evidence.length) {
+    blocks.push(section(["*What we ran*", ...evidenceTable(c.evidence, caseTestIds(c), c.victim).map((line) => `• ${line}`)].join("\n")));
+  }
   blocks.push({ type: "actions", block_id: `mafia_case_${c.caseId}`.slice(0, 255), elements });
   return { text: `Case ${c.caseId}: ${verdictHeading(c.verdict)}`, blocks };
 }
 
-/** The Gazette's header: prose (if any), totals and "Needs your attention". */
+/** The Gazette's header: prose (if any), totals and "Needs a human". */
 export function totalsBlocks(facts: GazetteFacts, prose?: GazetteProse): SlackMessage {
   const title = `📰 The Night Shift Gazette: ${facts.night}`;
   const blocks: SlackBlock[] = [{ type: "header", text: plain(title) }];
@@ -81,7 +85,7 @@ export function totalsBlocks(facts: GazetteFacts, prose?: GazetteProse): SlackMe
   blocks.push(section(`*${lead.headline}*\n${lead.intro}`));
   blocks.push(section(totalsLines(facts.counts, facts.score).map((line) => `• ${line}`).join("\n")));
   if (facts.needsAttention.length) {
-    blocks.push(section(["*Needs your attention*", ...attentionLines(facts).map((item) => `• *${item.caseId}*: ${item.reason}`)].join("\n")));
+    blocks.push(section([`*${needsHuman(facts.needsAttention.length)}*`, ...attentionLines(facts).map((item) => `• *${item.caseId}*: ${item.reason}`)].join("\n")));
   }
   if (prose) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: clamp(prose.signoff, SECTION_MAX) }] });
   return { text: title, blocks };

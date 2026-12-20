@@ -7,8 +7,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "nod
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EvidenceRow } from "../detective/investigate.js";
-import { leakCopy, offlineLead, orderSummary, shortReason, shortTestName, verdictCopy } from "./copy.js";
-import { checkProse, type GazetteCase, type GazetteCounts, type GazetteFacts, type GazetteProse } from "./gazette.js";
+import { EXPLAINER, leakCopy, offlineLead, rowSentence, shortReason, shortTestName, verdictCopy } from "./copy.js";
+import { checkProse, needsHuman, type GazetteCase, type GazetteCounts, type GazetteFacts, type GazetteProse } from "./gazette.js";
 import type { ScoreTotals } from "./score.js";
 
 /**
@@ -296,21 +296,28 @@ const resultClass = (result: string) => {
   return parsed ? (parsed.failures > 0 ? "fail" : "") : "";
 };
 
-const checksLine = (c: GazetteCase) => (c.checks && c.checks.total > 0 ? `${c.checks.passed}/${c.checks.total} checks passed` : undefined);
+const checksLine = (c: GazetteCase) => (c.checks && c.checks.total > 0 ? `${c.checks.passed} of ${c.checks.total} checks passed` : undefined);
 
-function gateWords(c: GazetteCase): string | undefined {
-  if (c.verdict === "verified-locally:no-gate") return "No gate";
+/** "Failed 1 of 1" or "Passed 5 of 5" for a short slip; the recorded text when it isn't a fraction. */
+export function slipWords(result: string): string {
+  const parsed = parseResult(result);
+  if (!parsed) return result.trim() || "No result";
+  return parsed.failures > 0 ? `Failed ${parsed.failures} of ${parsed.runs}` : `Passed ${parsed.runs} of ${parsed.runs}`;
+}
+
+function reviewLine(c: GazetteCase): string | undefined {
+  if (c.verdict === "verified-locally:no-gate") return "Not yet reviewed by SonarQube";
   if (!c.pr) return undefined;
-  if (c.gate === "OK") return "Gate passed";
-  if (c.gate === "ERROR") return "Gate failed";
-  if (c.gate === "NONE") return "No gate result";
-  return "Gate status unavailable";
+  if (c.gate === "OK") return "SonarQube review passed";
+  if (c.gate === "ERROR") return "SonarQube review failed";
+  if (c.gate === "NONE") return "No SonarQube review result";
+  return "SonarQube review status unknown";
 }
 
 /** The register's one-line note for a case. */
 function noteOf(c: GazetteCase): string {
-  if (isProven(c)) return ["Culprit proven", checksLine(c)].filter(Boolean).join(" · ");
-  if (c.verdict === "proven") return "Proof reported · Pair details unavailable.";
+  if (isProven(c)) return ["Cause proven", checksLine(c)].filter(Boolean).join(" · ");
+  if (c.verdict === "proven") return "A cause was reported, but the test details are missing.";
   const copy = verdictCopy(c.verdict);
   return c.reasons.length ? shortReason(c.reasons[0], copy.label) : copy.explanation;
 }
@@ -353,8 +360,9 @@ function featuredOf(entries: readonly Entry[], attention: readonly { entry?: Ent
   return proofs[0] ?? attention.find((item) => item.entry)?.entry ?? entries[0];
 }
 
-function evidenceRow(label: string, result: string): string {
-  return `<div class="row"><span>${esc(label)}</span><code class="${resultClass(result)}">${esc(result || "Result unavailable")}</code></div>`;
+/** One recorded order as a sentence about the failing test, coloured by its result. */
+function evidenceRow(row: EvidenceRow, ids: readonly string[], victim: string): string {
+  return `<div class="row"><span class="${resultClass(row.result)}">${esc(rowSentence(row, ids, victim))}</span></div>`;
 }
 
 function leadArticle(entry: Entry): string {
@@ -365,37 +373,28 @@ function leadArticle(entry: Entry): string {
   const short = (tests: readonly string[]) => shortTestName(tests, ids);
   const out: string[] = [`<article id="lead" aria-labelledby="lead-title">`];
   out.push(`<div class="label">Lead case &nbsp;/&nbsp; ${esc(entry.name)}${c.commit ? ` <span>${esc(c.commit.slice(0, 7))}</span>` : ""}</div>`);
-  out.push(`<h2 id="lead-title">${proof ? "The order gave it away." : esc(copy.label)}</h2>`);
+  out.push(`<h2 id="lead-title">${proof ? "One test breaks another." : esc(copy.label)}</h2>`);
   const status = [`<strong class="${tone(c.verdict)}">${esc(copy.label)}</strong>`];
-  if (isProven(c) && c.verdict !== "proven") status.push("Culprit proven");
+  if (isProven(c) && c.verdict !== "proven") status.push("Cause proven");
   out.push(`<p class="status">${status.join(" · ")}</p>`);
   if (proof) {
     const victim = code(short([proof.victim])[0] as string);
     const culprits = joinNames(short(proof.culprits).map(code));
-    const sentences: string[] = [];
-    const alone = proof.alone && parseResult(proof.alone.result);
-    if (alone && alone.failures === 0) sentences.push(`${victim} didn't fail when it ran alone.`);
-    const reduced = parseResult(proof.reduced.result);
-    if (reduced && reduced.failures > 0) sentences.push(`It failed when ${culprits} ran first.`);
-    const reverse = parseResult(proof.reverse.result);
-    if (reverse && reverse.failures === 0) sentences.push("Put the victim first and it didn't fail.");
-    if (sentences.length) out.push(`<p>${sentences.join(" ")}</p>`);
-    if (proof.alone) out.push(evidenceRow("Victim alone", proof.alone.result));
-    if (proof.original) out.push(evidenceRow(`Original order · ${proof.original.order.length} tests`, proof.original.result));
-    out.push(evidenceRow(`${proof.culprits.length === 1 ? "Culprit" : "Culprits"} then victim · ${proof.reduced.order.length} tests`, proof.reduced.result));
-    out.push(evidenceRow(`Victim first · ${proof.reverse.order.length} tests`, proof.reverse.result));
+    out.push(`<p>${victim} fails only when ${culprits} ${proof.culprits.length === 1 ? "runs" : "run"} before ${victim}. Here is what we ran:</p>`);
+    for (const row of [proof.alone, proof.original, proof.reduced, proof.reverse]) if (row) out.push(evidenceRow(row, ids, proof.victim));
   } else {
     out.push(`<p>${esc(copy.explanation)}</p>`);
     if (c.reasons.length) out.push(`<p>${esc(shortReason(c.reasons[0], copy.label))}</p>`);
   }
   const checks = checksLine(c);
-  const gate = gateWords(c);
-  if (checks || (c.attempts > 0 && gate)) {
-    const value = [checks ?? "No checks recorded", gate].filter(Boolean).join(" · ");
-    out.push(`<div class="row"><b>${c.verdict === "verified-locally:no-gate" ? "Local checks" : "Repair checks"}</b><code class="${tone(c.verdict)}">${esc(value)}</code></div>`);
+  const review = reviewLine(c);
+  if (checks || (c.attempts > 0 && review)) {
+    const value = [checks ?? "No checks recorded", review].filter(Boolean).join(" · ");
+    const where = c.verdict === "verified-locally:no-gate" ? "Checks of the fix on this machine" : "Checks of the fix";
+    out.push(`<div class="row"><b>${where}</b><span class="${tone(c.verdict)}">${esc(value)}</span></div>`);
   }
   const leak = leakCopy(c.leak, c.leakExplanation);
-  if (leak) out.push(`<p class="muted">${esc(leak === "Leak not classified" ? leak : `Possible mechanism: ${leak}`)}</p>`);
+  if (leak) out.push(`<p class="muted">${esc(leak)}</p>`);
   const links = [`<a class="primary" href="${esc(entry.href)}">Open ${esc(entry.name)} →</a>`];
   if (proof) links.push(`<a href="#wall">Evidence wall ↓</a>`);
   const repo = safeExternalUrl(c.repo);
@@ -413,6 +412,7 @@ function wall(entry: Entry): string {
   const ids = [proof.victim, ...proof.culprits];
   const names = shortTestName(ids);
   const left = proof.culprits.length === 1 ? "Culprit" : `${proof.culprits.length} culprits`;
+  const all = [...ids, ...entry.c.evidence.flatMap((r) => r.order)];
   const note = (style: string, label: string) => `<b style="${style}">${esc(label)}</b>`;
   const leak = leakCopy(entry.c.leak, entry.c.leakExplanation);
   return [
@@ -424,38 +424,40 @@ function wall(entry: Entry): string {
     note("inset:31% auto auto 10.6%;width:12.2%;height:5%", left),
     note("inset:49% auto auto 48.4%;width:11.4%;height:8%", `${proof.reduced.order.length} tests`),
     note("inset:25% auto auto 67.7%;width:11.6%;height:5%", "Victim"),
-    note("inset:33.6% auto auto 70.1%;width:8.7%;height:4%", proof.reduced.result),
+    note("inset:33.6% auto auto 70.1%;width:8.7%;height:4%;font-size:.95cqw", slipWords(proof.reduced.result)),
     `</div>`,
-    `<figcaption class="caption">${joinNames(names.slice(1).map(code))} → victim ${code(names[0] as string)}: ${esc(proof.reduced.result)} in the recorded runs of this order.${leak ? ` ${esc(leak === "Leak not classified" ? "No leak classification was recorded." : `Possible mechanism: ${leak}.`)}` : ""}</figcaption>`,
+    `<figcaption class="caption">The failing test is ${code(names[0] as string)}. The test that breaks it is ${joinNames(names.slice(1).map(code))}. ${esc(
+      rowSentence(proof.reduced, all, proof.victim),
+    )}${leak ? ` ${esc(leak)}` : ""}</figcaption>`,
     `</figure>`,
     `</details>`,
   ].join("\n");
 }
 
 const LEDGER: readonly [CountKey, string][] = [
-  ["experiments", "Experiments"],
-  ["cases", "Cases"],
-  ["proven", "Cases with a proven culprit"],
-  ["repaired", "Repairs that passed the gate"],
-  ["verifiedLocally", "Repairs verified locally, no gate"],
-  ["rejected", "Repairs rejected"],
-  ["inconclusive", "Inconclusive"],
-  ["brittle", "Fail on their own (brittle)"],
-  ["skippedInstalls", "Installation skips"],
-  ["unfinished", "Unfinished runs"],
-  ["crashRecoveries", "Crash recoveries (resumes)"],
-  ["repeated", "Repeated experiments"],
+  ["experiments", "Test runs"],
+  ["cases", "Projects checked"],
+  ["proven", "Causes proven"],
+  ["repaired", "Fixed and approved by SonarQube"],
+  ["verifiedLocally", "Fixed, awaiting review"],
+  ["rejected", "Fixes rejected"],
+  ["inconclusive", "Not proven"],
+  ["brittle", "Tests that fail on their own"],
+  ["skippedInstalls", "Projects that couldn't be installed"],
+  ["unfinished", "Runs that stopped early"],
+  ["crashRecoveries", "Restarts after a crash"],
+  ["repeated", "Test runs repeated after a restart"],
 ];
 
 function ledger(counts: Partial<GazetteCounts>, cases: GazetteCase[] | undefined): string {
   const items: [string, string][] = LEDGER.filter(([key]) => counts[key] !== undefined).map(([key, label]) => [label, String(counts[key])]);
   if (cases) {
-    items.push(["No victim found", String(cases.filter((c) => c.verdict === "no victims").length)]);
-    items.push(["Too few tests", String(cases.filter((c) => c.verdict === "skipped: fewer than two tests: no order to shuffle").length)]);
+    items.push(["Projects where every test passed", String(cases.filter((c) => c.verdict === "no victims").length)]);
+    items.push(["Projects with only one test", String(cases.filter((c) => c.verdict === "skipped: fewer than two tests: no order to shuffle").length)]);
   }
-  if (counts.costUsd !== undefined) items.push(["Spent", money(counts.costUsd)]);
+  if (counts.costUsd !== undefined) items.push(["Spent on AI", money(counts.costUsd)]);
   if (!items.length) return "";
-  const summary = ["Night ledger", counts.experiments !== undefined ? `${counts.experiments} experiments` : "", counts.costUsd !== undefined ? `${money(counts.costUsd)} spent` : ""]
+  const summary = ["Night totals", counts.experiments !== undefined ? `${counts.experiments} test runs` : "", counts.costUsd !== undefined ? `${money(counts.costUsd)} spent on AI` : ""]
     .filter(Boolean)
     .join(" · ");
   return `<details>\n<summary>${esc(summary)}</summary>\n<dl class="ledger">${items.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>\n</details>`;
@@ -463,32 +465,33 @@ function ledger(counts: Partial<GazetteCounts>, cases: GazetteCase[] | undefined
 
 function benchmark(score: ScoreTotals | undefined): string {
   if (!score) return "";
-  const summary = score.victims === 0 ? "No labelled victims to score" : `${score.found} of ${score.victims} labelled victims found`;
+  const summary =
+    score.victims === 0 ? "Score against known answers: no known failing tests to score" : `Score against known answers: found ${score.found} of ${score.victims} known failing tests`;
   const parts = [
-    `${score.cases} cases scored`,
-    `${score.notRun} not run`,
-    `${score.missed} victims missed`,
-    `${score.wrongCulprit} wrong culprits`,
-    `${score.falsePositive} false positives`,
-    `${score.outOfScope} out of scope`,
-    ...(typeof score.unlabelled === "number" ? [`${score.unlabelled} unlabelled pairs to review`] : []),
+    `${score.cases} projects scored`,
+    `${score.notRun} projects not run`,
+    `${score.missed} known failing tests missed`,
+    `${score.wrongCulprit} times the wrong test was blamed`,
+    `${score.falsePositive} false alarms`,
+    `${score.outOfScope} known failing tests outside what Mafia CI checks`,
+    ...(typeof score.unlabelled === "number" ? [`${score.unlabelled} new pairs not in the answer key`] : []),
   ];
   return [
     `<details id="benchmark">`,
-    `<summary>Benchmark · ${esc(summary)}</summary>`,
+    `<summary>${esc(summary)}</summary>`,
     `<p>${esc(parts.join(" · "))}</p>`,
-    `<p>Benchmark totals count individual victims. The front page counts cases with a proven culprit.</p>`,
+    `<p>The score counts individual failing tests. The totals above count projects.</p>`,
     `</details>`,
   ].join("\n");
 }
 
 const STRIP: readonly [CountKey, string][] = [
-  ["proven", "Cases proven"],
-  ["repaired", "Gate passed"],
-  ["verifiedLocally", "Local only"],
-  ["rejected", "Repairs rejected"],
-  ["inconclusive", "Inconclusive"],
-  ["costUsd", "Spent"],
+  ["proven", "Causes proven"],
+  ["repaired", "Fixed and approved by SonarQube"],
+  ["verifiedLocally", "Fixed, awaiting review"],
+  ["rejected", "Fixes rejected"],
+  ["inconclusive", "Not proven"],
+  ["costUsd", "Spent on AI"],
 ];
 
 /** The Gazette's front page: a complete static HTML document. */
@@ -544,11 +547,12 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
 
   // Lead
   const leadLinks: string[] = [];
-  if (featured) leadLinks.push(`<a class="primary" href="#lead">Read the lead ↓</a>`);
-  else if (attention.length) leadLinks.push(`<a class="primary" href="#needs">Needs attention ↓</a>`);
+  if (featured) leadLinks.push(`<a class="primary" href="#lead">Read the lead case ↓</a>`);
+  else if (attention.length) leadLinks.push(`<a class="primary" href="#needs">Needs a human ↓</a>`);
   if (counts.cases !== undefined && counts.cases > 0) leadLinks.push(`<a href="#cases">All ${counts.cases} cases ↓</a>`);
   else if (cases?.length) leadLinks.push(`<a href="#cases">All cases ↓</a>`);
   html.push(`<section class="hero" aria-labelledby="headline">
+<p class="explainer">${esc(EXPLAINER)}</p>
 <h1 class="headline" id="headline">${headlineHtml(lead.headline)}</h1>
 <p class="intro">${esc(lead.intro)}</p>
 ${leadLinks.length ? `<nav class="links" aria-label="In this edition">${leadLinks.join("")}</nav>` : ""}
@@ -561,13 +565,14 @@ ${leadLinks.length ? `<nav class="links" aria-label="In this edition">${leadLink
   });
   if (strip.length) html.push(`<div class="stats" role="group" aria-label="Overnight totals">${strip.join("")}</div>`);
   if (disagree.length) {
-    html.push(`<p class="notice" role="note">Record needs review: the counts and the case records disagree (${esc(disagree.join(", "))}).</p>`);
+    const names = disagree.map((key) => LEDGER.find(([k]) => k === key)?.[1] ?? key);
+    html.push(`<p class="notice" role="note">The totals and the case list disagree on: ${esc(joinNames(names))}. Read this report with care.</p>`);
   }
 
   // Lead case and the morning desk
   const desk: string[] = [`<section class="queue" aria-labelledby="needs">`];
-  desk.push(`<div class="label">Morning desk <span>${attention.length} ${attention.length === 1 ? "file" : "files"}</span></div>`, `<h2 id="needs">Needs attention</h2>`);
-  if (!attention.length) desk.push(`<p class="muted">No cases flagged for review.</p>`);
+  desk.push(`<h2 id="needs">${esc(needsHuman(attention.length))}</h2>`);
+  if (!attention.length) desk.push(`<p class="muted">No case needs a human this morning.</p>`);
   for (const item of attention) {
     const label = verdictCopy(item.entry?.c.verdict).label;
     const reason = shortReason(item.reason || item.entry?.c.reasons[0], label);
@@ -580,8 +585,8 @@ ${leadLinks.length ? `<nav class="links" aria-label="In this edition">${leadLink
 
   // Register
   html.push(`<section id="cases" aria-labelledby="register">`);
-  html.push(`<div class="label"><h2 id="register">The case register</h2>${cases ? `<span>${cases.length} ${cases.length === 1 ? "file" : "files"}</span>` : ""}</div>`);
-  if (!cases) html.push(`<p class="muted">Case records unavailable.</p>`);
+  html.push(`<div class="label"><h2 id="register">Every case</h2>${cases ? `<span>${cases.length} ${cases.length === 1 ? "case" : "cases"}</span>` : ""}</div>`);
+  if (!cases) html.push(`<p class="muted">The case list is missing from this report.</p>`);
   else if (!cases.length) html.push(`<p class="muted">No cases recorded.</p>`);
   else {
     html.push(`<ol class="register">`);
@@ -606,19 +611,21 @@ ${leadLinks.length ? `<nav class="links" aria-label="In this edition">${leadLink
   const reports = entries.filter((entry) => !entry.page);
   if (reports.length) {
     const allStopped = reports.every((entry) => isStopped(entry.c));
-    html.push(`<section class="reports" aria-labelledby="reports">`, `<h2 id="reports">${allStopped ? "Unfinished runs" : "Cases without a case file"}</h2>`);
+    html.push(`<section class="reports" aria-labelledby="reports">`, `<h2 id="reports">${allStopped ? "Runs that stopped early" : "Cases without a case page"}</h2>`);
     for (const entry of reports) {
       const { c } = entry;
       const copy = verdictCopy(c.verdict);
       const reason = c.reasons.length ? shortReason(c.reasons[0], copy.label) : "";
-      const orders = c.evidence.map((row) => `<li>${esc(row.label)}: ${esc(orderSummary(row.order, row.result))}</li>`);
+      const ids = [...(c.victim ? [c.victim] : []), ...c.culprits, ...c.evidence.flatMap((r) => r.order)];
+      const orders = c.evidence.map((row) => `<li>${esc(rowSentence(row, ids, c.victim))}</li>`);
+      const raw = [`<p>Raw verdict: <code>${esc(c.verdict || "missing")}</code></p>`, ...c.reasons.map((r) => `<pre>${esc(r.replace(/\r\n?/g, "\n"))}</pre>`)];
       html.push(
         [
           `<details id="${esc(entry.anchor)}">`,
           `<summary>${esc([entry.name, copy.label, reason].filter(Boolean).join(" · "))}</summary>`,
           `<p>${esc(copy.explanation)}</p>`,
-          ...(c.reasons.length ? [`<h3>Technical details</h3>`, ...c.reasons.map((r) => `<pre>${esc(r.replace(/\r\n?/g, "\n"))}</pre>`)] : []),
-          ...(orders.length ? [`<ul>${orders.join("")}</ul>`] : []),
+          ...(orders.length ? [`<h3>What we ran</h3>`, `<ul>${orders.join("")}</ul>`] : []),
+          `<details><summary>Technical details</summary>${raw.join("\n")}</details>`,
           `<p><a href="#cases">Back to all cases ↑</a></p>`,
           `</details>`,
         ].join("\n"),
@@ -660,6 +667,7 @@ h2{font-size:clamp(30px,4.2cqi,46px)}
 h3{font:500 13px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:12px 0 8px}
 .hero{padding:0}
 .intro{font-size:clamp(16px,1.86cqi,20px);line-height:1.45;max-width:73ch}
+.explainer{color:var(--muted);font-size:15px;max-width:80ch;margin-top:16px}
 .columns{display:grid;gap:32px}
 .wall img{display:block;width:100%;height:auto;aspect-ratio:1672/941}
 .links{justify-content:flex-start;gap:24px;margin-top:16px;font-weight:600;font-size:14px}

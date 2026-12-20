@@ -84,14 +84,16 @@ describe("the benchmark score in the Gazette", () => {
     const facts = buildGazette(night({ score }));
     expect(facts.score).toEqual(score);
     const text = renderGazette(facts);
-    expect(text).toContain("- Benchmark score: found 8 of 11 labelled victims; wrong culprit: 1; missed: 2; false positives: 0; out of scope: 13");
+    expect(text).toContain(
+      "- Score against known answers: found 8 of 11 known failing tests; missed: 2; blamed the wrong test: 1; false alarms: 0; outside what Mafia CI checks: 13",
+    );
     expect(unknownRendered(text, facts)).toEqual([]);
   });
 
   it("has no score line before the night is scored", () => {
     const facts = buildGazette(night());
     expect(facts).not.toHaveProperty("score");
-    expect(renderGazette(facts)).not.toContain("Benchmark score");
+    expect(renderGazette(facts)).not.toContain("Score against known answers");
   });
 });
 
@@ -105,17 +107,17 @@ describe("renderGazette", () => {
     expect(text).toContain("412");
   });
 
-  it("has a Needs your attention section when any repair is rejected", () => {
+  it("has a Needs a human section when any repair is rejected", () => {
     const text = renderGazette(buildGazette(night()));
-    expect(text).toContain("Needs your attention");
-    expect(text).toMatch(/Needs your attention[\s\S]*odrepo/);
+    expect(text).toContain("## Needs a human · 2 cases");
+    expect(text).toMatch(/Needs a human[\s\S]*odrepo/);
   });
 
-  it("has no Needs your attention section on a clean night", () => {
+  it("has no Needs a human section on a clean night", () => {
     const clean = nightRecords().filter((record) => !record.verdict.startsWith("repair-rejected"));
     const log = nightLog().filter((line) => line.caseId !== "odrepo" && line.caseId !== "crashed");
     const text = renderGazette(buildGazette(night({ cases: clean, log })));
-    expect(text).not.toContain("Needs your attention");
+    expect(text).not.toContain("Needs a human");
   });
 
   it("puts accepted prose around the facts", () => {
@@ -130,20 +132,25 @@ describe("renderGazette", () => {
   it("leads with the offline headline and intro when there is no prose", () => {
     const text = renderGazette(smokeFacts());
     expect(text).toContain(
-      "**By dawn, 3 cases had a culprit.**\n\nThe night shift ran 813 experiments across 13 cases. One repair passed locally without a quality gate. Two were rejected. Three runs ended without a verdict.",
+      "**By dawn, 3 failing tests had a proven cause.**\n\nMafia CI ran tests 813 times across 13 projects. 1 fix was checked on this machine and awaits SonarQube review. 2 fixes were rejected. 3 runs stopped before reaching a result.",
     );
+    expect(text).toContain("_Some tests only fail when another test runs before them");
   });
 
-  it("reads like a newspaper: friendly verdicts, short reasons, collapsed orders", () => {
+  it("reads like a newspaper: friendly verdicts, short reasons, results in words", () => {
     const facts = smokeFacts();
     const before = JSON.stringify(facts);
     const text = renderGazette(facts);
     expect(JSON.stringify(facts)).toBe(before);
-    expect(text).toContain("### mdutils: Verified locally · No gate (verified-locally:no-gate)");
-    expect(text).toContain("- **beam**: Collection stopped. Python couldn't find google.");
-    expect(text).toContain("- **pyro5**: Fresh orders, seed 9: testGetInterface failed.");
-    expect(text).toContain("- **breathe**: Full suite: 2 new failures (test_loading, test_reloading).");
-    expect(text).toContain("culprit→victim  Original order · 98 tests · 5/5 failed");
+    expect(text).toContain("### mdutils: Fixed, awaiting review\n");
+    expect(text).toContain('Raw verdict: <code>verified-locally:no-gate</code>');
+    expect(text).toContain(`- **beam**: The tests couldn't start: the Python package "google" isn't installed.`);
+    expect(text).toContain("- **pyro5**: The fix made testGetInterface fail when the tests ran in a new random order (seed 9).");
+    expect(text).toContain("- **breathe**: The fix made 2 other tests fail: test_loading and test_reloading.");
+    expect(text).toContain("- test_create_md_file failed 5 out of 5 times in the original run of 98 tests.");
+    expect(text).toContain("- Failing test: `tests/test_mdutils.py::TestMdUtils::test_create_md_file`");
+    expect(text).not.toContain("Leak");
+    expect(text).not.toMatch(/(?<!\d)\d+\/\d+ failed/);
     expect(text).not.toContain("conftest.py:26");
     expect(text).not.toContain("test_case_17");
     for (const line of text.split("\n")) expect(line.length).toBeLessThanOrEqual(200);

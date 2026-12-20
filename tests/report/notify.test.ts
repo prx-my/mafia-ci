@@ -57,10 +57,11 @@ describe("Discord messages", () => {
   it("gives a repaired case an embed with the evidence and all three buttons", () => {
     const message = caseMessage(byId("mdutils"), NIGHT);
     const embed = message.embeds[0];
-    expect(embed?.title).toBe("Case mdutils: Repair passed the gate (repaired)");
+    expect(embed?.title).toBe("Case mdutils: Fixed and approved by SonarQube");
     const text = JSON.stringify(embed);
     expect(text).toContain("test_new_header");
-    expect(text).toContain("5/5 failed");
+    expect(text).toContain("test_new_header failed 5 out of 5 times in the original run of 4 tests.");
+    expect(text).not.toMatch(/(?<!\d)\d+\/\d+ failed/);
     expect(text).toContain("pull/42");
     const ids = message.components[0]?.components.map((button) => button.custom_id);
     expect(ids).toEqual([`mafia:approve:${NIGHT}:mdutils`, `mafia:reject:${NIGHT}:mdutils`, `mafia:evidence:${NIGHT}:mdutils`]);
@@ -79,7 +80,7 @@ describe("Discord messages", () => {
   it("prints the totals and the attention list, with only the facts' numbers", () => {
     const embed = totalsMessage(facts()).embeds[0];
     const text = [embed?.title, embed?.description, ...(embed?.fields ?? []).flatMap((f) => [f.name, f.value])].join("\n");
-    expect(text).toContain("Needs your attention");
+    expect(text).toContain("Needs a human · 2 cases");
     expect(unknownNumbers(text, facts())).toEqual([]);
   });
 
@@ -92,9 +93,9 @@ describe("Discord messages", () => {
   it("never posts a traceback or a long order", () => {
     const smoke = smokeFacts();
     const posted = JSON.stringify([totalsMessage(smoke), ...smoke.cases.map((c) => caseMessage(c, smoke.night))]);
-    expect(posted).toContain("Collection stopped. Python couldn't find google.");
-    expect(posted).toContain("By dawn, 3 cases had a culprit.");
-    expect(posted).toContain("Original order · 98 tests · 5/5 failed");
+    expect(posted).toContain('The tests couldn\'t start: the Python package \\"google\\" isn\'t installed.');
+    expect(posted).toContain("By dawn, 3 failing tests had a proven cause.");
+    expect(posted).toContain("test_create_md_file failed 5 out of 5 times in the original run of 98 tests.");
     expect(posted).not.toContain("conftest.py:26");
     expect(posted).not.toContain("ModuleNotFoundError");
     expect(posted).not.toContain("test_case_17");
@@ -180,7 +181,7 @@ describe("Slack messages", () => {
     const { text, blocks } = caseBlocks(byId("mdutils"), NIGHT);
     expect(text).toContain("mdutils");
     const json = JSON.stringify(blocks);
-    expect(json).toContain("5/5 failed");
+    expect(json).toContain("failed 5 out of 5 times");
     expect(json).toContain("pull/42");
     const actions = blocks.find((block) => block.type === "actions") as unknown as { elements: { action_id: string; value: string }[] };
     expect(actions.elements.map((e) => e.action_id)).toEqual(["mafia_approve", "mafia_reject", "mafia_evidence"]);
@@ -193,16 +194,16 @@ describe("Slack messages", () => {
       const text = (block as { text?: { text: string } }).text?.text ?? "";
       expect(text.length).toBeLessThanOrEqual(3000);
     }
-    expect(JSON.stringify(blocks)).toContain("Needs your attention");
+    expect(JSON.stringify(blocks)).toContain("Needs a human · 2 cases");
     expect(unknownNumbers(JSON.stringify(blocks), facts())).toEqual([]);
   });
 
   it("never posts a traceback or a long order", () => {
     const smoke = smokeFacts();
     const posted = JSON.stringify([totalsBlocks(smoke), ...smoke.cases.map((c) => caseBlocks(c, smoke.night))]);
-    expect(posted).toContain("Collection stopped. Python couldn't find typing_extensions.");
-    expect(posted).toContain("Full suite: 2 new failures (test_loading, test_reloading).");
-    expect(posted).toContain("Original order · 98 tests · 5/5 failed");
+    expect(posted).toContain('The tests couldn\'t start: the Python package \\"typing_extensions\\" isn\'t installed.');
+    expect(posted).toContain("The fix made 2 other tests fail: test_loading and test_reloading.");
+    expect(posted).toContain("test_create_md_file failed 5 out of 5 times in the original run of 98 tests.");
     expect(posted).not.toContain("conftest.py:10");
     expect(posted).not.toContain("test_case_17");
   });

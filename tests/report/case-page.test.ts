@@ -76,9 +76,14 @@ describe("the ported case stage", () => {
     expect(data.culprits).toEqual([{ short: "test_create_file", full: "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file" }]);
     expect(data.victim).toEqual({ short: "test_create_md_file", full: "tests/test_mdutils.py::TestMdUtils::test_create_md_file" });
     expect(data.clues).toEqual(["victim", "suspect", "order"]);
-    expect(data.steps.map((s) => s.label)).toEqual(["Victim alone", "Original order · 98 tests", "Culprit → Victim", "Victim → Culprit"]);
-    expect(data.steps.map((s) => data.rows[s.row]?.result)).toEqual(["0/5 failed", "5/5 failed", "1/1 failed", "0/1 failed"]);
-    expect(data.steps[2]?.say).toBe("After test_create_file, test_create_md_file failed in 1 of 1 run.");
+    expect(data.steps.map((s) => s.label)).toEqual(["On its own", "Original run of 98 tests", "Right after the test that breaks it", "Check: failing test first"]);
+    expect(data.steps.map((s) => data.rows[s.row]?.result)).toEqual(["Passed 5 of 5", "Failed 5 of 5", "Failed 1 of 1", "Passed 1 of 1"]);
+    expect(data.steps.map((s) => s.say)).toEqual([
+      "test_create_md_file passed 5 out of 5 times on its own.",
+      "test_create_md_file failed 5 out of 5 times in the original run of 98 tests.",
+      "test_create_md_file failed 1 out of 1 time right after test_create_file.",
+      "test_create_md_file passed 1 out of 1 time when it ran before test_create_file.",
+    ]);
     const original = data.rows[data.steps[1]?.row as number];
     expect(original?.full).toHaveLength(98);
     expect(original?.victimAt).toBe(97);
@@ -86,12 +91,14 @@ describe("the ported case stage", () => {
     const stage = stageOf(html);
     expect(stage).toContain("<span>test_<wbr>create_<wbr>file</span><i aria-hidden=\"true\">✓</i></b>");
     expect(stage).toContain('<span>test_<wbr>create_<wbr>md_<wbr>file</span><i class="x" aria-hidden="true">×</i></b>');
-    expect(stage).toContain("<span>1/1 failed</span></b>");
+    expect(stage).toContain("<span>Failed 1 of 1</span></b>");
+    expect(stage).toContain('<p class="explain" data-view="office">Some tests only fail when another test runs before them');
     expect(stage).toContain("<span>2 tests</span></b>");
     expect(stage).toContain('<svg class="web" hidden');
     expect(stage).toContain('<div class="bk-parties"><span>Culprit</span><span>test_create_file</span><span>Victim</span><span>test_create_md_file</span></div>');
-    expect(stage).toContain('<b class="circled">1/1 failed</b>');
-    expect(stage).toContain('<div class="bk-stamp ok">Verified locally · No gate</div>');
+    expect(stage).toContain('<b class="circled">Failed 1 of 1</b>');
+    expect(stage).toContain('<div class="bk-stamp ok">Fixed, awaiting review</div>');
+    expect(stage).toContain('<div class="bk-say">test_create_md_file fails only when test_create_file runs before test_create_md_file.</div>');
     expect(stage).not.toContain("IN REVIEW");
     // No patch, no Sonar link and no PR on the smoke night: the file shows none of them.
     expect(stage).not.toContain("View patch");
@@ -104,10 +111,10 @@ describe("the ported case stage", () => {
   it("pyro5: rejected, with the seed 9 reason", () => {
     const html = page(caseOf("pyro5"));
     const data = dataOf(html);
-    expect(data.label).toBe("Repair rejected");
-    expect(data.reasons).toEqual(["Fresh orders, seed 9: testGetInterface failed."]);
+    expect(data.label).toBe("Fix rejected");
+    expect(data.reasons).toEqual(["The fix made testGetInterface fail when the tests ran in a new random order (seed 9)."]);
     expect(data.raw).toEqual(["fresh-orders: seed 9: tests/test_socketutil.py::TestSocketutil::testGetInterface failed"]);
-    expect(stageOf(html)).toContain('<div class="bk-stamp fail">Repair rejected</div>');
+    expect(stageOf(html)).toContain('<div class="bk-stamp fail">Fix rejected</div>');
   });
 
   it("bottle-neck: inconclusive, the same stage without culprit, clues or thread", () => {
@@ -128,31 +135,37 @@ describe("the ported case stage", () => {
     expect(stage).not.toMatch(/culprit/i);
     expect(stage).not.toContain('class="web"');
     expect(stage).not.toContain("✓");
-    expect(stage).toContain("<span>Unresolved</span></b>");
-    expect(data.steps.map((s) => s.label)).toEqual(["Set 1 · Alone", "Set 1 · Recorded order", "Set 1 · Recorded order", "Set 1 · Control", "Set 2 · Alone"]);
+    expect(stage).toContain("<span>Not proven</span></b>");
+    expect(data.steps.map((s) => s.label)).toEqual([
+      "Round 1 · On its own",
+      "Round 1 · What we ran",
+      "Round 1 · What we ran",
+      "Round 1 · Check: order reversed",
+      "Round 2 · On its own",
+    ]);
   });
 
   it("beam: failed, the short reason in the file and the full traceback only inside a disclosure", () => {
     const html = page(caseOf("beam"));
     const data = dataOf(html);
-    expect(data.reasons).toEqual(["Collection stopped. Python couldn't find google."]);
+    expect(data.reasons).toEqual(['The tests couldn\'t start: the Python package "google" isn\'t installed.']);
     expect(data.raw[0]).toContain("conftest.py:26: in <module>");
     expect(data.wall).toBe(false);
     expect(data.steps).toEqual([]);
     expect(data.areas.wall).toBeUndefined();
     const stage = stageOf(html);
     expect(stage).not.toContain("wall.webp");
-    expect(stage).toContain('<div class="bk-foot">Collection stopped. Python couldn&#39;t find google.</div>');
+    expect(stage).toContain('<div class="bk-foot">The tests couldn&#39;t start: the Python package &quot;google&quot; isn&#39;t installed.</div>');
     expect(stage).not.toContain("conftest");
     const visible = linearOutsideDetails(html);
-    expect(visible).toContain("Collection stopped. Python couldn&#39;t find google.");
+    expect(visible).toContain("The tests couldn&#39;t start: the Python package &quot;google&quot; isn&#39;t installed.");
     expect(visible).not.toContain("ModuleNotFoundError");
     expect(html).toContain("conftest.py:26: in &lt;module&gt;");
   });
 
   it("regex4ocr: no victim, a finding, no wall and no replay", () => {
     const data = dataOf(page(caseOf("regex4ocr")));
-    expect(data.label).toBe("No victim found");
+    expect(data.label).toBe("No failing test found");
     expect(data.wall).toBe(false);
     expect(data.steps).toEqual([]);
     expect(Object.keys(data.areas).sort((a, b) => a.localeCompare(b))).toEqual(["desk", "office"]);
@@ -210,7 +223,7 @@ describe("the ported case stage", () => {
     expect(html).toContain('<div class="linear" id="facts">');
     expect(html).toContain('<li class="victim">test_create_md_file</li>');
     expect(html).toContain('<li class="more">… 94 more</li>');
-    expect(html).toContain('<p class="result fail">5/5 failed</p>');
+    expect(html).toContain('<p class="result fail">Failed 5 of 5</p>');
   });
 
   it("uses only relative local art and no remote resource", () => {

@@ -11,54 +11,54 @@ export interface VerdictCopy {
   explanation: string;
 }
 
+const fix = (explanation: string): VerdictCopy => ({ label: "Fix rejected", explanation });
+const notProven = (explanation: string): VerdictCopy => ({ label: "Not proven", explanation });
+
 const EXACT: Readonly<Record<string, VerdictCopy>> = {
   "verified-locally:no-gate": {
-    label: "Verified locally · No gate",
-    explanation: "The repair passed local checks. No quality gate verified it. Review the change by hand.",
+    label: "Fixed, awaiting review",
+    explanation: "Fixed and checked on this machine; not yet reviewed by SonarQube. A developer should review the change.",
   },
-  "repair-rejected:fresh-orders": { label: "Repair rejected", explanation: "A new test order exposed a failure." },
-  "repair-rejected:full-suite": { label: "Repair rejected", explanation: "The full suite still had failures beyond the allowed baseline." },
-  "inconclusive:no-repro": { label: "Inconclusive", explanation: "The evidence didn't establish a reliable cause. Review the recorded orders." },
-  "no victims": { label: "No victim found", explanation: "No order-dependent failure surfaced in the orders tested." },
+  "repair-rejected:fresh-orders": fix("The fix made a test fail when the tests ran in a new random order."),
+  "repair-rejected:full-suite": fix("The fix made other tests fail when the whole test suite ran."),
+  "inconclusive:no-repro": notProven("The failure came and went, so no single test could be blamed."),
+  "no victims": { label: "No failing test found", explanation: "Every test passed in every order we tried." },
   "skipped: fewer than two tests: no order to shuffle": {
-    label: "Skipped · Too few tests",
-    explanation: "Changing the order takes at least two tests.",
+    label: "Skipped: only one test",
+    explanation: "The project has only one test, so there's no order to change.",
   },
-  failed: { label: "Run failed", explanation: "The run stopped before a verdict." },
+  failed: { label: "Run failed", explanation: "The run stopped before Mafia CI reached a result." },
   proven: {
-    label: "Culprit proven",
-    explanation: "Running the identified tests first caused the victim to fail. No final repair decision was recorded.",
+    label: "Cause proven",
+    explanation: "Running one test first made the failing test fail. No decision about a fix was recorded.",
   },
   repaired: {
-    label: "Repair passed the gate",
-    explanation: "The repair passed verification and the quality gate. Check the pull request for review status.",
+    label: "Fixed and approved by SonarQube",
+    explanation: "The fix passed every check and the SonarQube review. Read the pull request before merging.",
   },
-  "repair-rejected:integrity": { label: "Repair rejected", explanation: "The patch broke a repair rule." },
-  "repair-rejected:repro-before": { label: "Repair rejected", explanation: "The original failure didn't repeat consistently before the patch." },
-  "repair-rejected:repro-after": { label: "Repair rejected", explanation: "The failing sequence still had a failure after the patch." },
-  "repair-rejected:alone": { label: "Repair rejected", explanation: "A test failed on its own after the patch." },
-  "repair-rejected:reverse": { label: "Repair rejected", explanation: "A test failed when the victim ran first after the patch." },
-  "repair-rejected:gate": { label: "Repair rejected", explanation: "SonarQube rejected the change." },
-  "repair-rejected:gate-none": { label: "Repair rejected", explanation: "SonarQube returned no gate result for the pull request." },
-  "inconclusive:not-OD": { label: "Inconclusive", explanation: "The test sometimes failed on its own. Order alone can't explain it." },
-  brittle: { label: "Fails on its own", explanation: "The test failed every time it ran alone. This falls outside the order investigation." },
-  open: { label: "Unfinished", explanation: "No verdict was recorded before this report was filed." },
+  "repair-rejected:integrity": fix("The fix broke one of the repair rules."),
+  "repair-rejected:repro-before": fix("The failure didn't happen reliably before the fix, so the fix couldn't be tested."),
+  "repair-rejected:repro-after": fix("The failing test still failed after the fix."),
+  "repair-rejected:alone": fix("After the fix, a test failed when it ran on its own."),
+  "repair-rejected:reverse": fix("After the fix, a test failed when the failing test ran first."),
+  "repair-rejected:gate": fix("The SonarQube review rejected the fix."),
+  "repair-rejected:gate-none": fix("SonarQube didn't return a review for the pull request."),
+  "inconclusive:not-OD": notProven("The failing test sometimes failed on its own, so test order alone doesn't explain the failure."),
+  brittle: { label: "Fails on its own", explanation: "The test failed every time it ran alone, so test order isn't the cause." },
+  open: { label: "Unfinished", explanation: "The run hadn't finished when this report was written." },
 };
 
 /** Prefix rows, most specific first. */
 const PREFIXES: readonly (readonly [string, VerdictCopy])[] = [
-  ["repair-rejected:tirion-", { label: "Repair rejected", explanation: "The repair attempt ended without a usable patch." }],
-  ["repair-rejected", { label: "Repair rejected", explanation: "The proposed change didn't pass review." }],
-  ["inconclusive", { label: "Inconclusive", explanation: "The investigation ended without a proven culprit." }],
-  [
-    "skipped: won't install",
-    { label: "Installation failed", explanation: "Setup stopped before testing. Check dependencies and the install log if available." },
-  ],
+  ["repair-rejected:tirion-", fix("Tirion didn't produce a usable fix.")],
+  ["repair-rejected", fix("The fix didn't pass its checks.")],
+  ["inconclusive", notProven("The investigation ended without proving which test causes the failure.")],
+  ["skipped: won't install", { label: "Install failed", explanation: "The project's dependencies couldn't be installed, so no tests ran." }],
   [
     "skipped: won't collect",
-    { label: "Collection failed", explanation: "The runner couldn't collect the tests. Check imports and test configuration." },
+    { label: "Tests couldn't start", explanation: "The test runner couldn't load the tests. Check the imports and the test settings." },
   ],
-  ["skipped: no suspects", { label: "Skipped · No suspects", explanation: "No candidate was passed to the investigator." }],
+  ["skipped: no suspects", { label: "Skipped: nothing to check", explanation: "No other test ran before the failing test, so there was nothing to check." }],
 ];
 
 /** Drops trailing `.,;:` (a linear scan, no regex). */
@@ -68,7 +68,7 @@ function trimPunctuation(text: string): string {
   return text.slice(0, end);
 }
 
-const UNKNOWN: VerdictCopy = { label: "Verdict unavailable", explanation: "Review the available record." };
+const UNKNOWN: VerdictCopy = { label: "Result unavailable", explanation: "Mafia CI has no readable result for this case." };
 
 const sentence = (text: string) => {
   const t = trimPunctuation(collapse(text));
@@ -83,26 +83,29 @@ export function verdictCopy(verdict: string | undefined): VerdictCopy {
   for (const [prefix, copy] of PREFIXES) if (verdict.startsWith(prefix)) return copy;
   if (verdict.startsWith("skipped:")) {
     const supplied = sentence(stripControls(verdict.slice("skipped:".length)));
-    return { label: "Investigation skipped", explanation: supplied ? cap(supplied, MAX_REASON) : "The investigation didn't run." };
+    return { label: "Skipped", explanation: supplied ? cap(`Skipped: ${supplied.charAt(0).toLowerCase()}${supplied.slice(1)}`, MAX_REASON) : "The investigation didn't run." };
   }
   return UNKNOWN;
 }
 
-/** "Label (token)" for headings, or the label alone when the token is missing. */
+/** The friendly label for headings (the raw token belongs in technical details only). */
 export function verdictHeading(verdict: string | undefined): string {
-  const { label } = verdictCopy(verdict);
-  return verdict ? `${label} (${verdict})` : label;
+  return verdictCopy(verdict).label;
 }
+
+/** The one-sentence idea of Mafia CI, for the top of the front page and the office scene. */
+export const EXPLAINER_SENTENCES = [
+  "Some tests only fail when another test runs before them and leaves something behind (a changed folder, a global setting, a file).",
+  "Each night Mafia CI finds those pairs, proves them, and asks Tirion to fix the leak.",
+] as const;
+export const EXPLAINER = EXPLAINER_SENTENCES.join(" ");
 
 // ---------------------------------------------------------------- offline lead
 
-const WORDS = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
-/** A count that opens a sentence: One through Nine as words, digits otherwise. */
-const opening = (n: number) => WORDS[n] ?? String(n);
 const noun = (n: number, singular: string, plural = `${singular}s`) => (n === 1 ? singular : plural);
 const known = (n: number | undefined): n is number => typeof n === "number" && Number.isFinite(n);
 
-/** Most outcome sentences the lead carries; the full ledger is printed below it. */
+/** Most outcome sentences the lead carries; the full totals are printed below it. */
 const MAX_OUTCOMES = 3;
 
 export interface Lead {
@@ -111,55 +114,56 @@ export interface Lead {
 }
 
 /**
- * The offline headline and intro (handoff §3, rules 1–6), chosen without a model. `verdicts`, when
- * given, lets the intro say that every case had no victim.
+ * The offline headline and intro (handoff §3, rules 1–6, in plain words), chosen without a model.
+ * Every number names what it counts. `verdicts`, when given, lets the intro say that every case had
+ * no failing test.
  */
 export function offlineLead(counts: Partial<GazetteCounts> | undefined, verdicts?: readonly string[]): Lead {
   const n = counts ?? {};
-  if (n.cases === 0) return { headline: "A quiet desk at dawn.", intro: "No cases were recorded overnight." };
+  if (n.cases === 0) return { headline: "A quiet desk at dawn.", intro: "Mafia CI checked no projects overnight." };
   return { headline: headlineOf(n), intro: introOf(n, verdicts) };
 }
 
 function headlineOf(n: Partial<GazetteCounts>): string {
-  if (known(n.proven) && n.proven > 0) return `By dawn, ${n.proven} ${noun(n.proven, "case", "cases")} had a culprit.`;
+  if (known(n.proven) && n.proven > 0) return `By dawn, ${n.proven} failing ${noun(n.proven, "test")} had a proven cause.`;
   if (known(n.cases) && n.cases > 0) {
-    if (n.unfinished === n.cases) return "Dawn came before a verdict.";
-    if (n.skippedInstalls === n.cases) return "The night ended before the tests could tell their story.";
+    if (n.unfinished === n.cases) return "Dawn came before any result.";
+    if (n.skippedInstalls === n.cases) return "No project could be installed, so no tests ran.";
   }
-  return n.proven === 0 ? "Daybreak, and no culprit proven." : "The night shift files its report.";
+  return n.proven === 0 ? "By dawn, no failing test had a proven cause." : "Here is the night's report.";
 }
 
 function openingOf(n: Partial<GazetteCounts>): string {
-  const experiments = known(n.experiments) ? `${n.experiments} ${noun(n.experiments, "experiment")}` : undefined;
-  const cases = known(n.cases) ? `${n.cases} ${noun(n.cases, "case")}` : undefined;
-  if (experiments && cases) return `The night shift ran ${experiments} across ${cases}.`;
-  if (cases) return `The night shift logged ${cases}.`;
-  if (experiments) return `The night shift ran ${experiments}.`;
-  return "Here's what the night shift recorded.";
+  const runs = known(n.experiments) ? `${n.experiments} ${noun(n.experiments, "time")}` : undefined;
+  const projects = known(n.cases) ? `${n.cases} ${noun(n.cases, "project")}` : undefined;
+  if (runs && projects) return `Mafia CI ran tests ${runs} across ${projects}.`;
+  if (projects) return `Mafia CI checked ${projects}.`;
+  if (runs) return `Mafia CI ran tests ${runs}.`;
+  return "Here is what Mafia CI recorded overnight.";
 }
 
 function introOf(n: Partial<GazetteCounts>, verdicts?: readonly string[]): string {
   type Outcome = { key: keyof GazetteCounts; one: string; many: string };
   const rows: Outcome[] = [
-    { key: "repaired", one: "repair passed the quality gate.", many: "repairs passed the quality gate." },
-    { key: "verifiedLocally", one: "repair passed locally without a quality gate.", many: "repairs passed locally without a quality gate." },
-    { key: "rejected", one: "repair was rejected.", many: "repairs were rejected." },
-    { key: "unfinished", one: "run ended without a verdict.", many: "runs ended without a verdict." },
-    { key: "skippedInstalls", one: "installation failed.", many: "installations failed." },
-    { key: "inconclusive", one: "investigation was inconclusive.", many: "investigations were inconclusive." },
+    { key: "repaired", one: "fix passed every check and the SonarQube review.", many: "fixes passed every check and the SonarQube review." },
+    {
+      key: "verifiedLocally",
+      one: "fix was checked on this machine and awaits SonarQube review.",
+      many: "fixes were checked on this machine and await SonarQube review.",
+    },
+    { key: "rejected", one: "fix was rejected.", many: "fixes were rejected." },
+    { key: "unfinished", one: "run stopped before reaching a result.", many: "runs stopped before reaching a result." },
+    { key: "skippedInstalls", one: "project couldn't be installed.", many: "projects couldn't be installed." },
+    { key: "inconclusive", one: "failure couldn't be pinned on a single test.", many: "failures couldn't be pinned on a single test." },
   ];
   const outcomes: string[] = [];
-  let previous: keyof GazetteCounts | undefined;
   for (const row of rows) {
     const value = n[row.key];
     if (!known(value) || value <= 0) continue;
-    const shortened = row.key === "rejected" && previous === "verifiedLocally";
-    const rest = shortened ? (value === 1 ? "was rejected." : "were rejected.") : value === 1 ? row.one : row.many;
-    outcomes.push(`${opening(value)} ${rest}`);
-    previous = row.key;
+    outcomes.push(`${value} ${value === 1 ? row.one : row.many}`);
   }
   const parts = [openingOf(n), ...outcomes.slice(0, MAX_OUTCOMES)];
-  if (verdicts?.length && verdicts.every((v) => v === "no victims")) parts.push("No order-dependent failures surfaced in the orders tested.");
+  if (verdicts?.length && verdicts.every((v) => v === "no victims")) parts.push("Every test passed in every order we tried.");
   return parts.join(" ");
 }
 
@@ -193,14 +197,67 @@ export function shortTestName(ids: readonly string[], among: readonly string[] =
   });
 }
 
+/** Names joined as "a", "a and b" or "a, b and c". */
+export function joinWords(parts: readonly string[]): string {
+  return parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1) as string}`;
+}
+
+/** A recorded "f/r failed" as numbers, or undefined when it is not such a fraction. */
+export function parseRunResult(result: string | undefined): { failures: number; runs: number } | undefined {
+  const text = (result ?? "").trim();
+  const slash = text.indexOf("/");
+  if (slash < 1 || !text.endsWith(" failed")) return undefined;
+  const failures = Number(text.slice(0, slash));
+  const runs = Number(text.slice(slash + 1, -" failed".length));
+  if (!Number.isInteger(failures) || !Number.isInteger(runs) || runs <= 0 || failures < 0 || failures > runs) return undefined;
+  return { failures, runs };
+}
+
 /**
- * One line for a recorded order: short names for up to three tests, otherwise
- * "Original order · N tests · <result>". `among` widens short names against other ids of the case.
+ * A recorded result in words: "passed 5 out of 5 times", "failed 1 out of 1 time", "failed 2 out of
+ * 5 times"; a result that is not a fraction is quoted as recorded.
  */
+export function resultWords(result: string | undefined): string {
+  const parsed = parseRunResult(result);
+  if (!parsed) return result?.trim() ? `had the recorded result "${collapse(result)}"` : "has no recorded result";
+  const { failures, runs } = parsed;
+  const times = noun(runs, "time");
+  if (failures === 0) return `passed ${runs} out of ${runs} ${times}`;
+  return `failed ${failures} out of ${runs} ${times}`;
+}
+
+/** Whether the observed test failed in any recorded run (undefined when the result is unreadable). */
+export function failedAtAll(result: string | undefined): boolean | undefined {
+  const parsed = parseRunResult(result);
+  return parsed ? parsed.failures > 0 : undefined;
+}
+
+/**
+ * One recorded order as a sentence about the observed test (the failing test when the order holds it,
+ * else the last test): "test_x passed 5 out of 5 times on its own.", "… failed 1 out of 1 time right
+ * after test_y.", "… passed 1 out of 1 time when it ran before test_y.", "… in the original run of 98 tests."
+ */
+export function rowSentence(
+  row: { label?: string; order: readonly string[]; result?: string },
+  among: readonly string[] = row.order,
+  victim?: string,
+): string {
+  const order = row.order;
+  const result = resultWords(row.result);
+  if (!order.length) return `A run with no recorded tests ${result}.`;
+  const at = victim && order.includes(victim) ? order.indexOf(victim) : order.length - 1;
+  const names = shortTestName(order, among);
+  const subject = names[at] as string;
+  const others = names.filter((_, i) => i !== at);
+  if (!others.length) return `${subject} ${result} on its own.`;
+  if (at === 0) return `${subject} ${result} when it ran before ${joinWords(others)}.`;
+  if (order.length <= 3) return `${subject} ${result} right after ${joinWords(others)}.`;
+  return `${subject} ${result} in the original run of ${order.length} tests.`;
+}
+
+/** One line for a recorded order (kept for callers that want it without a known failing test). */
 export function orderSummary(order: readonly string[], result: string, among: readonly string[] = order): string {
-  if (order.length > 3) return `Original order · ${order.length} tests · ${result}`;
-  if (!order.length) return `No tests recorded · ${result}`;
-  return `${shortTestName(order, among).join(" → ")} · ${result}`;
+  return rowSentence({ order, result }, among);
 }
 
 // ---------------------------------------------------------------- reasons
@@ -288,22 +345,28 @@ function messageOf(text: string): { module?: string; line: string } {
 
 /** Stage prefixes written by the runner (`test collection failed (exit 4): …`). */
 const STAGES: readonly (readonly [string, string])[] = [
-  ["test collection failed", "Collection stopped."],
-  ["install failed", "Installation failed."],
+  ["test collection failed", "The tests couldn't start"],
+  ["install failed", "The project couldn't be installed"],
 ];
 
-/** Check names the judge writes as `<check>: <detail>`. */
+/** Check names the judge writes as `<check>: <detail>`, in plain words. */
 const CHECKS: Readonly<Record<string, string>> = {
-  "fresh-orders": "Fresh orders",
-  "full-suite": "Full suite",
-  integrity: "Integrity",
-  alone: "Alone",
-  reverse: "Reverse order",
-  "repro-before": "Before the patch",
-  "repro-after": "After the patch",
-  gate: "Quality gate",
-  tirion: "Repair attempt",
+  "fresh-orders": "New random orders",
+  "full-suite": "Whole test suite",
+  integrity: "Repair rules",
+  alone: "Each test on its own",
+  reverse: "Failing test first",
+  "repro-before": "Failure before the fix",
+  "repro-after": "Failure after the fix",
+  baseline: "Tests that already failed",
+  gate: "SonarQube review",
+  tirion: "Tirion's fix attempt",
 };
+
+/** A verification check's plain label ("New random orders" for `fresh-orders`); unknown names as given. */
+export function checkLabel(name: string): string {
+  return Object.hasOwn(CHECKS, name) ? (CHECKS[name] as string) : name;
+}
 
 const afterColon = (text: string) => {
   const at = text.indexOf(": ");
@@ -312,7 +375,9 @@ const afterColon = (text: string) => {
 
 function listNames(ids: readonly string[], max = 3): string {
   const names = shortTestName(ids);
-  return names.length > max ? `${names.slice(0, max).join(", ")} and ${names.length - max} more` : names.join(", ");
+  if (names.length <= max) return joinWords(names);
+  const rest = names.length - max;
+  return `${names.slice(0, max).join(", ")} and ${rest} other ${noun(rest, "test")}`;
 }
 
 function freshOrders(detail: string): string | undefined {
@@ -323,7 +388,7 @@ function freshOrders(detail: string): string | undefined {
   if (tests.endsWith(" failed")) tests = tests.slice(0, -" failed".length);
   const ids = tests.split(", ").map((t) => t.trim()).filter(Boolean);
   if (!seed || !ids.length) return undefined;
-  return `Fresh orders, seed ${seed}: ${listNames(ids)} failed.`;
+  return `The fix made ${listNames(ids)} fail when the tests ran in a new random order (seed ${seed}).`;
 }
 
 function fullSuite(detail: string): string | undefined {
@@ -333,16 +398,35 @@ function fullSuite(detail: string): string | undefined {
   const still = take("still failing: ");
   if (!fresh.length && !still.length) return undefined;
   const parts: string[] = [];
-  if (fresh.length) parts.push(`${fresh.length} new ${noun(fresh.length, "failure")} (${listNames(fresh)})`);
-  if (still.length) parts.push(`${still.length} still failing (${listNames(still)})`);
-  return `Full suite: ${parts.join("; ")}.`;
+  if (fresh.length) parts.push(`The fix made ${fresh.length} other ${noun(fresh.length, "test")} fail: ${listNames(fresh)}.`);
+  if (still.length) parts.push(`${still.length} ${noun(still.length, "test")} that failed before the fix still ${still.length === 1 ? "fails" : "fail"}: ${listNames(still)}.`);
+  return parts.join(" ");
+}
+
+/** `gate: SonarQube quality gate ERROR on PR #7 (…)` and `gate: no SonarQube gate result on PR #7`. */
+function gateReason(detail: string): string | undefined {
+  const hash = detail.indexOf("PR #");
+  const pr = hash < 0 ? "" : (detail.slice(hash + 4).split(/[^\d]/)[0] ?? "");
+  const where = pr ? `pull request #${pr}` : "the pull request";
+  if (detail.includes("no SonarQube gate result")) return `SonarQube didn't return a review for ${where}.`;
+  if (detail.includes("gate ERROR")) return `The SonarQube review of ${where} failed.`;
+  return undefined;
+}
+
+/** `tirion: the repair attempt ended <status>`. */
+function tirionReason(detail: string): string | undefined {
+  const prefix = "the repair attempt ended ";
+  return detail.startsWith(prefix) ? `Tirion's fix attempt ended with the status "${collapse(detail.slice(prefix.length))}".` : undefined;
 }
 
 function generic(text: string, stage?: string): string {
   const { module, line } = messageOf(text);
-  if (module) return [stage, `Python couldn't find ${module}.`].filter(Boolean).join(" ");
-  const message = collapse(line);
-  return [stage, stage ? capitalise(message) : message].filter(Boolean).join(" ");
+  const missing = module ? `the Python package "${module}" isn't installed` : undefined;
+  if (stage) {
+    const message = missing ?? collapse(line);
+    return message ? `${stage}: ${message}` : `${stage}.`;
+  }
+  return missing ? capitalise(`${missing}.`) : collapse(line);
 }
 
 const capitalise = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
@@ -386,9 +470,17 @@ export function shortReason(text: string | undefined, fallback = ""): string {
     const label = Object.hasOwn(CHECKS, check) ? CHECKS[check] : undefined;
     if (label) {
       const detail = clean.slice(colon + 2);
-      short =
-        (check === "fresh-orders" ? freshOrders(detail) : check === "full-suite" ? fullSuite(detail) : undefined) ??
-        `${label}: ${generic(detail)}`;
+      const known =
+        check === "fresh-orders"
+          ? freshOrders(detail)
+          : check === "full-suite"
+            ? fullSuite(detail)
+            : check === "gate"
+              ? gateReason(detail)
+              : check === "tirion"
+                ? tirionReason(detail)
+                : undefined;
+      short = known ?? `${label}: ${generic(detail)}`;
     }
   }
   short ??= generic(clean);
@@ -397,30 +489,28 @@ export function shortReason(text: string | undefined, fallback = ""): string {
 
 // ---------------------------------------------------------------- leaks
 
-export const LEAK_NOT_CLASSIFIED = "Leak not classified";
-
 const LEAK_KINDS: Readonly<Record<string, string>> = {
-  cwd: "working directory",
-  env: "environment",
-  mock: "mock",
-  global: "global state",
-  time: "clock",
-  file: "file",
-  other: "other state",
+  cwd: "a changed working folder",
+  env: "a changed environment variable",
+  mock: "a mock left in place",
+  global: "a changed global setting",
+  time: "a changed clock",
+  file: "a file left behind",
+  other: "something left behind by the earlier test",
 };
 
 /**
- * The leak as a possible mechanism (handoff §4): the kind in words plus its explanation, or
- * "Leak not classified" when classification was skipped (its configuration note is dropped).
+ * The leak as a likely cause (handoff §4), "Likely cause: a changed working folder (…).", or
+ * undefined when no leak kind was classified (a skipped classification says nothing to a reader).
  */
 export function leakCopy(leak: string | undefined, explanation?: string): string | undefined {
-  if (!leak) return undefined;
-  if (leak.startsWith("skipped")) return LEAK_NOT_CLASSIFIED;
-  const kind = Object.hasOwn(LEAK_KINDS, leak) ? (LEAK_KINDS[leak] as string) : leak;
-  return oneLine(`${kind}${explanation ? `: ${explanation}` : ""}`);
+  const kind = leakKind(leak);
+  if (!kind) return undefined;
+  const why = explanation ? trimPunctuation(oneLine(explanation)) : "";
+  return `Likely cause: ${kind}${why ? ` (${why})` : ""}.`;
 }
 
-/** The leak's kind in plain words ("working directory"), or undefined when none was classified. */
+/** The leak's kind in plain words ("a changed working folder"), or undefined when none was classified. */
 export function leakKind(leak: string | undefined): string | undefined {
   if (!leak || leak.startsWith("skipped")) return undefined;
   return Object.hasOwn(LEAK_KINDS, leak) ? (LEAK_KINDS[leak] as string) : oneLine(leak);
