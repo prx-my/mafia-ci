@@ -56,8 +56,11 @@ export const SLACK: Markup = {
 /** Plain text (Discord button labels, Slack plain_text): only mentions are broken. */
 export const plainSafe = (value: string) => unmention(value);
 
+/** Plain-text markup: mentions broken, nothing else changed (the default for titles). */
+export const PLAIN: Pick<Markup, "text"> = { text: plainSafe };
+
 /** The case's name in a title: "Case mdutils: Fixed, awaiting review". */
-export function caseTitle(c: GazetteCase, m: Pick<Markup, "text"> = { text: plainSafe }): string {
+export function caseTitle(c: GazetteCase, m: Pick<Markup, "text"> = PLAIN): string {
   return `Case ${m.text(c.caseId || "unnamed")}: ${verdictCopy(c.verdict).label}`;
 }
 
