@@ -35,12 +35,29 @@ const ZWSP = "\u200b";
 /** No ping and no `<@…>`, `<#…>`, `<!channel>` or `<t:…>` token survives: a zero-width space follows `@` and `<`. */
 const unmention = (value: string) => value.replace(/@/g, `@${ZWSP}`).replace(/</g, `<${ZWSP}`);
 
+/**
+ * Characters Discord could turn into formatting inside a masked link's label: `*`, `~`, `|`, and an
+ * underscore at a word's edge (one inside a word, as in finds_subdirectories, never formats).
+ */
+const LABEL_FORMATS = /[*~|]|(?<!\w)_|_(?!\w)/;
+
+/**
+ * A masked link's label as Discord shows it. Discord keeps backslashes in a label, so only what can end
+ * the link (`[`, `]`, a backslash before them) is escaped; a label that could format is shown as code,
+ * which Discord renders inside a link (see nodeLink in discord.ts).
+ */
+function discordLabel(label: string): string {
+  const closed = (value: string) => value.replace(/[\\[\]]/g, "\\$&");
+  if (LABEL_FORMATS.test(label)) return `\`${closed(unmention(label.replace(/`/g, "'")))}\``;
+  return closed(unmention(label)).replace(/`/g, "\\`");
+}
+
 /** Discord markdown: mentions broken, formatting characters backslash-escaped. */
 export const DISCORD: Markup = {
   text: (value) => unmention(value).replace(/[\\*_~`|>[\]]/g, "\\$&"),
   code: (value) => `\`${unmention(value.replace(/`/g, "'"))}\``,
   bold: (value) => `**${value}**`,
-  link: (label, url) => `[${DISCORD.text(label)}](${url.replace(/\(/g, "%28").replace(/\)/g, "%29")})`,
+  link: (label, url) => `[${discordLabel(label)}](${url.replace(/\(/g, "%28").replace(/\)/g, "%29")})`,
 };
 
 const slackEntities = (value: string) => value.replace(/&/g, "&amp;amp;").replace(/</g, "&amp;lt;").replace(/>/g, "&gt;");

@@ -242,10 +242,10 @@ describe("Discord case cards", () => {
     expect(who).toBe(
       [
         "🔪 **Who did it**",
-        `[finds\\_subdirectories.py](${BLOB}/test_determine_repo_dir_finds_subdirectories.py) · Leaves a fake-repo folder behind in the shared directory.`,
+        `[finds_subdirectories.py](${BLOB}/test_determine_repo_dir_finds_subdirectories.py) · Leaves a fake-repo folder behind in the shared directory.`,
         "",
         "🩸 **Who got hurt**",
-        `[finds\\_existing\\_cookiecutter.py](${BLOB}/test_determine_repo_dir_finds_existing_cookiecutter.py) · The next test finds that folder instead of its own.`,
+        `[finds_existing_cookiecutter.py](${BLOB}/test_determine_repo_dir_finds_existing_cookiecutter.py) · The next test finds that folder instead of its own.`,
       ].join("\n"),
     );
     expect(how?.replace(ANSI, "")).toBe(
