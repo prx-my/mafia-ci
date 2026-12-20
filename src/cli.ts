@@ -10,6 +10,7 @@ import { checkSubdir } from "./sandbox/runner.js";
 import { publishGazette, startBots, writeGazetteFiles } from "./notify/publish.js";
 import { latestNight, readSavedGazette } from "./report/gazette.js";
 import { scoreNight, scoreTable } from "./report/score.js";
+import { loadEnvFile } from "./envfile.js";
 
 /** Kill the worker once this many experiments are recorded (plan, Task 6). */
 export const PLUG_TEST_KILL_AFTER = 20;
@@ -207,12 +208,21 @@ function printResult(result: CaseRunResult, paths: NightPaths, out: (line: strin
   if (existsSync(file)) out(formatEvidence(JSON.parse(readFileSync(file, "utf8")) as CaseRecord));
 }
 
+let envFileLoaded = false;
+
 /** Runs one CLI command; returns the exit code. */
 export async function main(
   argv: readonly string[],
   out: (line: string) => void = console.log,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<number> {
+  // The real run reads `<project root>/.env` once; a caller passing its own env keeps it untouched.
+  if (env === process.env && !envFileLoaded) {
+    envFileLoaded = true;
+    const file = join(projectRoot(), ".env");
+    const keys = loadEnvFile(file);
+    if (keys.length > 0) out(`Loaded ${keys.length} key(s) from ${file}`);
+  }
   const { command, flags } = parseArgs(argv);
   const paths: NightPaths = {
     stateDir: resolve(stringFlag(flags, "state") ?? "state"),

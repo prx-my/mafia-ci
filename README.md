@@ -15,7 +15,7 @@ npm run lint   # eslint
 npm run build  # tsc
 ```
 
-Copy `.env.example` to `.env` for secrets. `.env` is git-ignored.
+Copy `.env.example` to `.env` for secrets. `.env` is git-ignored. The CLI reads `.env` in the project root automatically; variables already set in the environment win.
 
 ## Commands (Docker, no keys)
 
