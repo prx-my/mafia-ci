@@ -412,9 +412,13 @@ describe("registering the Discord commands", () => {
   it("sets the guild commands of the configured channel's server on start", async () => {
     const set: unknown[] = [];
     const channel = { guild: { commands: { set: async (data: unknown) => void set.push(data) } } };
+    const made: unknown[] = [];
     class Client {
       private ready?: () => void;
       channels = { fetch: async () => channel };
+      constructor(options: unknown) {
+        made.push(options);
+      }
       once(_event: string, listener: () => void) {
         this.ready = listener;
       }
@@ -428,6 +432,7 @@ describe("registering the Discord commands", () => {
     const { narrator } = fakeNarrator();
     const started = await startDiscordBot({ token: "fake", channelId: "C9" }, noReviewer, load, () => {}, { env: ENV, narrator });
     expect(set).toEqual([DISCORD_COMMANDS]);
+    expect(made).toEqual([{ intents: [1], rest: { makeRequest: globalThis.fetch } }]);
     expect(DISCORD_COMMANDS.map((c) => c.name)).toEqual(["goodnight", "wakeup", "nightshift"]);
     await started.stop();
   });

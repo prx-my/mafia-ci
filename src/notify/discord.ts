@@ -517,7 +517,7 @@ export async function handleInteraction(interaction: DiscordInteraction, reviewe
 
 /** The parts of discord.js (v14) the bot uses. */
 export interface DiscordModule {
-  Client: new (options: { intents: number[] }) => DiscordClient;
+  Client: new (options: { intents: number[]; rest?: { makeRequest: typeof fetch } }) => DiscordClient;
   GatewayIntentBits: { Guilds: number };
   Events: { ClientReady: string; InteractionCreate: string };
 }
@@ -553,7 +553,8 @@ export const importModule: ModuleLoader = async (name) => {
 /** Logs in (gateway, the Guilds intent only) and waits until the client is ready. */
 async function login(config: DiscordConfig, load: ModuleLoader): Promise<{ client: DiscordClient; mod: DiscordModule }> {
   const mod = (await load("discord.js")) as DiscordModule;
-  const client = new mod.Client({ intents: [mod.GatewayIntentBits.Guilds] });
+  // discord.js's own undici 6 would send through the undici 8 global dispatcher Slack installs, which rejects Node's FormData.
+  const client = new mod.Client({ intents: [mod.GatewayIntentBits.Guilds], rest: { makeRequest: fetch } });
   const ready = new Promise<void>((resolve) => client.once(mod.Events.ClientReady, () => resolve()));
   await client.login(config.token);
   await ready;

@@ -587,12 +587,19 @@ describe("Slack buttons", () => {
 
 /** A fake discord.js module: a client that is ready on login and has one channel. */
 function fakeDiscord(channel: unknown) {
-  const seen = { token: "", intents: [] as number[], listeners: new Map<string, (...args: never[]) => void>(), destroyed: 0 };
+  const seen = {
+    token: "",
+    intents: [] as number[],
+    makeRequest: undefined as unknown,
+    listeners: new Map<string, (...args: never[]) => void>(),
+    destroyed: 0,
+  };
   class Client {
     private ready?: () => void;
     channels = { fetch: async () => channel };
-    constructor(options: { intents: number[] }) {
+    constructor(options: { intents: number[]; rest?: { makeRequest: unknown } }) {
       seen.intents = options.intents;
+      seen.makeRequest = options.rest?.makeRequest;
     }
     once(_event: string, listener: () => void) {
       this.ready = listener;
@@ -622,6 +629,7 @@ describe("connecting with a fake library", () => {
     expect(await channel.send(totalsMessage(facts()))).toEqual({ id: "m1" });
     await close();
     expect(seen).toMatchObject({ token: "t", intents: [1], destroyed: 1 });
+    expect(seen.makeRequest).toBe(globalThis.fetch);
     expect(sent).toHaveLength(1);
   });
 
@@ -639,6 +647,7 @@ describe("connecting with a fake library", () => {
     seen.listeners.get("interactionCreate")?.(fake as never);
     await new Promise((wake) => setTimeout(wake, 0));
     expect(calls).toHaveLength(1);
+    expect(seen.makeRequest).toBe(globalThis.fetch);
     await bot.stop();
     expect(seen.destroyed).toBe(1);
   });
