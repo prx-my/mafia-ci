@@ -24,7 +24,7 @@ For AI agents: start with [docs/repo-map.md](docs/repo-map.md), which opens with
 
 The **Night Shift Gazette** is the morning report of a night's work: a web newspaper with a front page (A1) and one page per case ([page A2](docs/images/gazette-a2.webp), [A1 on a phone](docs/images/gazette-a1-phone.webp)), and the same news posted as cards to Discord and Slack. It leads with what needs a human, then the proven culprits, the refused repairs and the runs that stopped, each with its reason and a link to its evidence.
 
-The site is [prx-my.github.io/mafia-ci](https://prx-my.github.io/mafia-ci/), built by `npm run pages` from the nights committed under `runs/` and published by [pages.yml](.github/workflows/pages.yml). **No night is published there yet**; the first one will be the 6-hour night below.
+The site is [prx-my.github.io/mafia-ci](https://prx-my.github.io/mafia-ci/), built by `npm run pages` from the nights committed under `runs/` and published by [pages.yml](.github/workflows/pages.yml). The 2026-12-21 test night is published there. The landing page shows the newest night's paper as a book whose pages turn as you scroll, and a reader that switches between its Discord and Slack cards. On page A1, the evidence clipping sits beside the lead story. The 6-hour unattended night is still to run.
 
 ## Proof it works
 
@@ -34,8 +34,8 @@ The site is [prx-my.github.io/mafia-ci](https://prx-my.github.io/mafia-ci/), bui
 | It finds new bugs in real projects | 3 order-dependent tests no one had reported, in cookiecutter, pydantic-settings and Pyro5, plus a second Pyro5 leak: [docs/findings.md](docs/findings.md). Not reported upstream yet. |
 | It is measured against known answers, misses included | Scratch runs on 2026-12-20 against [hand-labelled ground truth](benchmark/ground-truth/README.md): see [the benchmark](#the-benchmark-honestly) below. **No false accusations; 3 of 6 runnable known bugs caught.** |
 | A killed night loses no work | The plug test: mdutils killed with SIGKILL after 20 experiments, then resumed. 20 completed, 0 repeated, 1 interrupted, 0 Tirion calls redone, 0 duplicate patches or PRs, verdict proven. Run it with `npm run plug-test`; the same check is the Docker test [`tests/workflow/resume.docker.test.ts`](tests/workflow/resume.docker.test.ts). |
-| This repo passes its own gate | SonarQube project `prx-my_mafia-ci`: the gate passes on `main` (`ecc7c50`). When it failed, Tirion fixed it without suppressions ([build journal](docs/build-journal.md#tirion-acting-on-sonarqube)). CI is green on `main`: [ci.yml](.github/workflows/ci.yml) runs the tests and the scan, and builds the Docker image. |
-| Tests | 53 test files, 787 tests, all passing with Docker. |
+| This repo passes its own gate | SonarQube project `prx-my_mafia-ci`: the gate passes on `main`. When it failed, Tirion fixed it without suppressions ([build journal](docs/build-journal.md#tirion-acting-on-sonarqube)). CI is green on `main`: [ci.yml](.github/workflows/ci.yml) runs the tests and the scan, and builds the Docker image. |
+| Tests | 55 test files, 848 tests, all passing with Docker. |
 | The 6-hour unattended night | **To run before submission. It has not happened yet.** Its timestamped log will be `runs/<night>/night.log`, and its Gazette will be published on the site. |
 
 ### The benchmark, honestly
@@ -76,7 +76,7 @@ Run it again and every experiment is served from the record (`0 repeated`). What
 
 With colima, clone under your home folder. The container drives the host's Docker through its socket, which amounts to root on the host; run it only on a machine you control. Details: [docs/docker.md](docs/docker.md).
 
-To keep Mafia CI always on, fill in `.env` (from `.env.example`) and start the bots with `docker compose --profile bots up -d bots`. There is no Tirion in the container, so it proves culprits but makes no repairs.
+To keep Mafia CI always on, fill in `.env` (from `.env.example`) and start the bots with `docker compose --profile bots up -d --build bots`. There is no Tirion in the container, so it proves culprits but makes no repairs.
 
 ### Without Docker for Mafia CI itself
 
@@ -99,7 +99,7 @@ Mafia CI is self-hosted: the bot is a process (`npm run bots`, or the `bots` ser
 
 The link asks for the scopes `bot` and `applications.commands` (for `/goodnight`, `/wakeup` and `/nightshift`), and the permissions View Channel, Send Messages and Attach Files (1024 + 2048 + 32768 = 35840). Attach Files carries the Gazette's art and the evidence page.
 
-This invites the bot Prakhar runs for the hackathon demo. It answers only while his machine is running Mafia CI, and it posts the Gazette to the channel set in his `.env`. To run your own, create your own bot with [docs/setup-discord.md](docs/setup-discord.md) (about 5 minutes) and invite it with the same link, with your application id (Developer Portal → your app → **General Information**) in place of `1584267401317584938`:
+This invites the bot Prakhar runs for the hackathon demo. The demo bot runs around the clock on a server, and posts the Gazette to the demo channel. To run your own, create your own bot with [docs/setup-discord.md](docs/setup-discord.md) (about 5 minutes) and invite it with the same link, with your application id (Developer Portal → your app → **General Information**) in place of `1584267401317584938`:
 
 ```text
 https://discord.com/oauth2/authorize?client_id=<your application id>&scope=bot+applications.commands&permissions=35840
@@ -192,8 +192,12 @@ Mafia CI uses three Omega packages, pinned to `1.5.0` in [package.json](package.
 | The front-page card | A case card |
 |---|---|
 | <img src="docs/images/discord-front.webp" alt="The Gazette's front-page card in Discord: the night's headline, its totals and the Needs your attention list" width="400"> | <img src="docs/images/discord-card.webp" alt="A Mafia CI case card in Discord: what broke, who did it, how we know, the fix and the checks, with the Evidence, Approve and Reject buttons" width="400"> |
+| The front page in Slack: the night's headline, What happened and Where it stands as bullets | A case card in Slack: who did it, how we know, and the fix's diff with red and green squares |
+| <img src="docs/images/slack-front.webp" alt="The Gazette's front page in Slack: the night's headline, then What happened and Where it stands as bullet lists" width="400"> | <img src="docs/images/slack-card.webp" alt="A Mafia CI case card in Slack: who did it, how we know, and the fix's diff with a red square before each removed line and a green square before each added line" width="400"> |
 
-<sub>Screenshots from Discord, taken before the fix that removes the backslashes from file-name links.</sub>
+<sub>Screenshots taken before the fixes that remove stray backslashes from test-name links.</sub>
+
+The Slack cards use headings and bullets built only from the night's facts. Slack can't colour text, so the fix's diff marks removed lines with 🟥 and added lines with 🟩.
 
 **The cards.** The Gazette posts a front card with the night's totals and "Needs your attention", then one card per case: what broke, who did it, how we know, the fix and the checks. Discord gets Components V2 messages ([`src/notify/discord.ts`](src/notify/discord.ts)) and Slack gets Block Kit ([`src/notify/slack.ts`](src/notify/slack.ts)); both use the same words ([`src/notify/cards.ts`](src/notify/cards.ts), [`src/notify/format.ts`](src/notify/format.ts)). Each case has buttons:
 
@@ -282,6 +286,7 @@ tests/        vitest tests, offline with fakes; *.docker.test.ts and tests/sandb
 sandbox/      the pytest plugin that runs tests in a given order inside the container
 docker/       the per-project test image (mafia-py)
 scripts/      build-backlog, pages-site and the headless Tirion spike
+site/         the landing page: template, styles, the book and card-reader scripts, and a sample paper
 benchmark/    the night's queue (IDoFT cases, controls, backlog) and hand-labelled ground truth
 cases/        single cases for investigate (mdutils)
 assets/       the Gazette's art and fonts
@@ -294,13 +299,12 @@ The full map, file by file, with a "Where is…?" index and the data each run wr
 
 ## How it was built
 
-For the WeMakeDevs "Night Shift" hackathon, by Prakhar ([prx-my](https://github.com/prx-my)):
+For the WeMakeDevs "Night Shift" hackathon, by Prakhar ([prx-my](https://github.com/prx-my)).
 
-- **Tirion wrote the product code and tests**, one headless session per task.
-- **Claude Code** planned the work, wrote each brief, reviewed every session's result, and made the commits.
-- **ChatGPT (Codex)** did research, the design mockups and the diagrams.
+- **Prakhar** came up with Mafia CI and steered it from the first idea: set the direction, asked for every piece, reviewed each change closely and kept every agent inside its sandbox.
+- **The agents did the typing.** **Tirion** wrote the product code and tests, one headless session per task. **Claude Code** turned Prakhar's direction into briefs, checked the results and made the commits. **ChatGPT (Codex)** made the research, design mockups and diagrams Prakhar asked for.
 
-Of the 116 commits on `main` before this README update, 111 carry a `Built-with: Tirion` trailer and 5 carry `Built-with: Claude Code` (the empty first commit, the hand-labelled ground truth, a benchmark pin and two design mockups). The [build journal](docs/build-journal.md) lists every Tirion session with its time, cost estimate and commits, and how Tirion fixed each SonarQube gate failure on this repo. Check the trailers yourself:
+Of the 137 commits on `main` before this README update, 129 carry a `Built-with: Tirion` trailer and 8 carry `Built-with: Claude Code` (the empty first commit, the hand-labelled ground truth, a benchmark pin, two design mockups, a repo-map note, and publishing and re-rendering the 2026-12-21 test night). The [build journal](docs/build-journal.md) lists every Tirion session with its time, cost estimate and commits, and how Tirion fixed each SonarQube gate failure on this repo. Check the trailers yourself:
 
 ```sh
 git log --format='%(trailers:key=Built-with)' | sort | uniq -c
@@ -312,12 +316,12 @@ git log --format='%(trailers:key=Built-with)' | sort | uniq -c
 - **One gate target repo.** Only the `mdutils-mafia` fork has a SonarQube project, so only its repairs reach the gate. Other cases end as `verified-locally:no-gate` and say so.
 - **Python and pytest only,** and only order-dependent failures. Timing, network and randomness flakes are out of scope.
 - **Memory doesn't make nights faster yet.** It reorders the work toward new failures; the total number of experiments stayed the same.
-- **No published night on the site yet.** The 6-hour unattended night is still to run.
+- **Only a 15-minute test night is published so far.** The 6-hour unattended night is still to run.
 - A repair is proven for the orders that were tried, not for every possible order.
 
 ## Credits and license
 
-- Built with Tirion. Claude Code planned, briefed and reviewed. Research, design mockups and diagrams: ChatGPT (Codex).
+- Directed by Prakhar. Code by Tirion. Briefs and reviews by Claude Code. Research, design mockups and diagrams by ChatGPT (Codex).
 - Art: ChatGPT (Codex) image generation: the title card, office, evidence wall, case file and cat in [`assets/report/`](assets/report/).
 - Fonts, all under the SIL Open Font License 1.1, shipped as Latin woff2 subsets with their licences in [`assets/report/fonts/`](assets/report/fonts/): Chomsky by Fredrick R. Brennan for the nameplate, Newsreader by Production Type for headlines, Source Serif 4 by Adobe (Frank Grießhammer) for body text, and Courier Prime by Quote-Unquote Apps for code and test names.
 - The order-dependent test data comes from [IDoFT](https://github.com/TestingResearchIllinois/idoft).

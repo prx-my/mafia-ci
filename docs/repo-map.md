@@ -182,8 +182,22 @@ All paths are relative to the repository root. "Exports" names the main exported
 | File | What it does | Exports |
 |---|---|---|
 | `scripts/build-backlog.ts` | `npm run build-backlog -- --csv <py-data.csv> [--out benchmark] [--write-cases]`: builds `backlog.json` (and `cases.json`) from IDoFT's CSV. | (script) |
-| `scripts/pages-site.ts` | `npm run pages`: copies every `runs/<night>/` with an `index.html` to `_site/<night>/` (never `raw/`) and writes the index of nights. | `buildSite`, `publishedNights`, `renderIndex` |
+| `scripts/pages-site.ts` | `npm run pages`: copies every published `runs/<night>/` (one with an `index.html`) to `_site/<night>/`, never `raw/` or `posted.json`. Writes the landing page from `site/index.html`, with the newest night's pages for the book and the archive of nights. Copies `site/`'s static files, puts Lenis in `vendor/` and the Slack title art in `assets/title.png`, writes `robots.txt` and `sitemap.xml`, and copies `llms.txt`. | `buildSite`, `publishedNights`, `paperPages`, `paperFor`, `renderArchive`, `renderLanding` |
 | `scripts/spike-tirion.sh` | The first headless Tirion check: a two-file pytest fixture, one Tirion run, the result and diff. | (shell) |
+
+### `site/`: the landing page
+
+`npm run pages` copies these files into the site and fills in the template.
+
+| File | What it is |
+|---|---|
+| `site/index.html` | The landing page template, with `{{name}}` slots that `scripts/pages-site.ts` fills in (the site's address, the book's pages, the archive). |
+| `site/base.css`, `site/print.css` | The page styles: fonts, layout, newsprint and type. |
+| `site/flip.css`, `site/flip.js` | The page-turning book: the newest night's pages, turned as you scroll. |
+| `site/night.js` | The hero, the demo replay and the card reader that switches between the Discord and Slack cards. |
+| `site/paper.js` | Draws the hero's front page as a sheet of crumpled newsprint with WebGL 2, moving with the mouse and the scroll. Without WebGL 2, the page shows a still picture instead. |
+| `site/assets/` | Images (the art, card screenshots, logos) and fonts. |
+| `site/sample/2026-12-20/` | The sample paper shown before any night is published. |
 
 ### `sandbox/`, `docker/`, `slack/`, `cases/`
 
@@ -229,6 +243,7 @@ No queue file names a test: the agents find victims and culprits by experiment.
 | `docs/design/gazette-newspaper/mockup.html`, `mockup-fixes.html`, `fonts/` | The approved newspaper design mockups the Gazette pages follow. |
 | `docs/images/gazette-a1.webp`, `gazette-a2.webp`, `gazette-a1-phone.webp` | Screenshots of the web Gazette. |
 | `docs/images/discord-front.webp`, `discord-card.webp` | Screenshots of the Discord front-page card and a case card. |
+| `docs/images/slack-front.webp`, `slack-card.webp` | Screenshots of the Slack front page and a case card. |
 | `docs/images/pipeline.svg`, `night-and-morning.svg`, `evidence-chain.svg`, `omega.svg` | Diagrams used in the README. |
 
 ### `tests/`
@@ -319,7 +334,7 @@ Three places hold a run's data. The CLI's `--state` and `--runs` flags move the 
 | `runs/<night>/posted.json` | The message ids where the paper was posted, so it is posted once per night. |
 | `runs/<night>/raw/` | Raw logs; git-ignored and never published. |
 
-Nights committed under `runs/` are published to GitHub Pages. None is committed yet.
+Nights committed under `runs/` are published to GitHub Pages. The 2026-12-21 test night is the first one.
 
 ### The work root (`~/.mafia-ci/work`, or `MAFIA_WORK_ROOT`)
 
