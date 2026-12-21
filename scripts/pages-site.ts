@@ -1,7 +1,8 @@
 // Builds the GitHub Pages site from the committed nights:
 //   npm run pages -- [--runs runs] [--out _site]
 // copies the landing page's static files from site/, every runs/<night>/ that has an index.html to
-// <out>/<night>/ (never raw/ or posted.json) and Lenis to <out>/vendor/, then writes <out>/index.html
+// <out>/<night>/ (never raw/ or posted.json), Lenis to <out>/vendor/ and the Slack front page's title art
+// (assets/report/title.png) to <out>/assets/title.png, then writes <out>/index.html
 // from site/index.html: the latest night's pages in "The morning paper" (the sample edition before the
 // first night) and every night in the archive, newest first. Also robots.txt, sitemap.xml and llms.txt.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -208,6 +209,9 @@ export function buildSite(runsDir: string, outDir: string, options: BuildOptions
   mkdirSync(outDir, { recursive: true });
   cpSync(siteDir, outDir, { recursive: true, filter: (src) => src !== templatePath });
   copyLenis(options.lenisDir ?? join(root, "node_modules", "lenis"), outDir);
+  // Slack's front page links its title art here rather than uploading it (an upload shows its size).
+  mkdirSync(join(outDir, "assets"), { recursive: true });
+  cpSync(join(root, "assets", "report", "title.png"), join(outDir, "assets", "title.png"));
   const nights = publishedNights(runsDir);
   for (const night of nights) {
     const from = join(runsDir, night);

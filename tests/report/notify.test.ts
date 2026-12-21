@@ -25,6 +25,7 @@ import {
   slackConfig,
   startSlackBot,
   totalsBlocks,
+  withoutImages,
   type SlackApp,
 } from "../../src/notify/slack.js";
 import { buildGazette, unknownNumbers, type GazetteFacts } from "../../src/report/gazette.js";
@@ -267,8 +268,9 @@ describe("the morning notification (handoff §7)", () => {
   });
 
   it("gives Slack the same story and a fallback text with date, headline and attention count", () => {
-    const { text, blocks } = totalsBlocks(smokeFacts());
+    const { text, blocks: [title, ...blocks] } = totalsBlocks(smokeFacts());
     expect(text).toBe("The Night Shift Gazette · 20 Dec 2026: 3 flaky tests solved overnight Needs a human · 5 cases");
+    expect(title).toMatchObject({ type: "image", image_url: expect.stringMatching(/\/assets\/title\.png$/) });
     expect(blocks.map((b) => b.type)).toEqual(["header", "context", "section", "section", "section", "section", "actions"]);
     expect(blocks[0]).toEqual({ type: "header", text: { type: "plain_text", text: "The Night Shift Gazette", emoji: true } });
     expect(JSON.stringify(blocks[1])).toContain("Sunday, 20 December 2026");
@@ -448,10 +450,28 @@ describe("Slack messages", () => {
         if (posted.length <= refusals) throw new Error(error);
         return { ts: String(posted.length) };
       },
-      uploadImage: async (_file: string, name: string) => (name === "title.png" ? "F_TITLE" : "F_CAT"),
+      uploadImage: async (_file: string, name: string) => (uploads.push(name), "F_CAT"),
     };
-    return { poster, posted, waits, wait: async (ms: number) => void waits.push(ms) };
+    const uploads: string[] = [];
+    return { poster, posted, waits, uploads, wait: async (ms: number) => void waits.push(ms) };
   }
+
+  const TITLE_BLOCK = { type: "image", image_url: "https://prx-my.github.io/mafia-ci/assets/title.png", alt_text: "The Night Shift Gazette" };
+
+  it("links the front page's title art from the Pages site and uploads only the cat", async () => {
+    const { poster, posted, uploads, wait } = refusingPoster(0);
+    await postGazetteToSlack(oneCase(), poster, "C1", undefined, { wait });
+    expect((posted[0] as { blocks: unknown[] }).blocks[0]).toEqual(TITLE_BLOCK);
+    expect(uploads).toEqual(["cat-avatar.png"]);
+  });
+
+  it("drops the linked title art with the other images", () => {
+    const front = totalsBlocks(oneCase());
+    expect(front.blocks[0]).toEqual(TITLE_BLOCK);
+    const bare = withoutImages(front);
+    expect(bare.blocks).toEqual(front.blocks.slice(1));
+    expect(JSON.stringify(bare)).not.toContain("image_url");
+  });
 
   it("sends a refused message once more after a pause, unchanged", async () => {
     const { poster, posted, waits, wait } = refusingPoster(1);
@@ -459,7 +479,7 @@ describe("Slack messages", () => {
     await postGazetteToSlack(facts, poster, "C1", undefined, { wait });
     expect(posted).toHaveLength(3);
     expect(posted[1]).toEqual(posted[0]);
-    expect(JSON.stringify(posted[0])).toContain("F_TITLE");
+    expect(JSON.stringify(posted[0])).toContain("assets/title.png");
     expect(waits).toEqual([2000]);
   });
 
@@ -467,8 +487,8 @@ describe("Slack messages", () => {
     const { poster, posted, waits, wait } = refusingPoster(2);
     await postGazetteToSlack({ ...oneCase(), cases: [] }, poster, "C1", undefined, { wait });
     expect(posted).toHaveLength(3);
-    expect(JSON.stringify(posted[1])).toContain("slack_file");
-    expect(JSON.stringify(posted[2])).not.toContain("slack_file");
+    expect(JSON.stringify(posted[1])).toContain("image_url");
+    expect(JSON.stringify(posted[2])).not.toContain("image_url");
     expect(JSON.stringify(posted[2])).toContain("What happened");
     expect(waits).toEqual([2000]);
   });

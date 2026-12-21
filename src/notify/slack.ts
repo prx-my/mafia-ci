@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { GAZETTE_PAGES_URL } from "../judge/github.js";
 import { joinWords } from "../report/copy.js";
 import { defaultAssetsDir, safeExternalUrl } from "../report/gazette-page.js";
 import type { GazetteCase, GazetteFacts, GazetteProse } from "../report/gazette.js";
@@ -116,9 +117,11 @@ export function markDiff(excerpt: string): string {
 
 /** Image ids from `files.uploadV2`; a missing one means the block is posted without its image. */
 export interface SlackImages {
-  title?: string;
   cat?: string;
 }
+
+/** The front page's title art, served by the Pages site (an uploaded file would show its size above it). */
+export const TITLE_IMAGE_URL = `${GAZETTE_PAGES_URL}/assets/title.png`;
 
 /**
  * "Who did it" and "Who got hurt" as bold headings, each with a bullet per test (bold, linked when
@@ -226,7 +229,7 @@ function whereFixesStand(fixes: readonly GazetteCase[]): string[] {
 }
 
 /**
- * The front page: the title art, "The Night Shift Gazette" and the date, the headline built from the
+ * The front page: the title art (from the Pages site), "The Night Shift Gazette" and the date, the headline built from the
  * counts, "What happened" and "Where it stands" as bullets built only from the facts, "Needs a human"
  * and a link to the full Gazette. The model's prose never shows here: it can disagree with the
  * numbers. The fallback text names the date, the headline and how many cases need a human.
@@ -236,7 +239,7 @@ export function totalsBlocks(facts: GazetteFacts, prose?: GazetteProse, opts: { 
   const date = frontDate(facts.night);
   const fixes = facts.cases.filter(readyFix);
   const blocks: SlackBlock[] = [
-    ...(opts.images?.title ? [{ type: "image", slack_file: { id: opts.images.title }, alt_text: "The Night Shift Gazette" }] : []),
+    { type: "image", image_url: TITLE_IMAGE_URL, alt_text: "The Night Shift Gazette" },
     { type: "header", text: plain("The Night Shift Gazette") },
     ...(date ? [context(date)] : []),
     section(SLACK.bold(`🕵️ ${headline}`)),
@@ -260,14 +263,14 @@ export interface SlackPoster {
   uploadImage?(file: string, filename: string): Promise<string | undefined>;
 }
 
-/** The art as PNG (Slack does not take webp), uploaded once per post; a missing file or a failed upload is skipped. */
+/**
+ * The cat avatar as PNG (Slack does not take webp), uploaded once per post; a missing file or a
+ * failed upload is skipped. The title art is not uploaded: the front page links it from the Pages site.
+ */
 export async function uploadImages(poster: SlackPoster, assetsDir: string = defaultAssetsDir()): Promise<SlackImages> {
   const images: SlackImages = {};
   if (!poster.uploadImage) return images;
-  for (const [key, name] of [
-    ["title", "title.png"],
-    ["cat", "cat-avatar.png"],
-  ] as const) {
+  for (const [key, name] of [["cat", "cat-avatar.png"]] as const) {
     const file = join(assetsDir, name);
     if (!existsSync(file)) continue;
     try {
@@ -283,12 +286,12 @@ export async function uploadImages(poster: SlackPoster, assetsDir: string = defa
 /** The narrator's line before the paper ("Town, wake up", or the early edition's header). */
 export const introBlocks = (text: string): SlackMessage => message(text, [section(text)]);
 
-/** How long to wait before sending a refused message again (Slack may still be processing a just-uploaded image). */
+/** How long to wait before sending a refused message again (Slack may still be processing a just-uploaded image or fetching a linked one). */
 export const RETRY_WAIT_MS = 2000;
 
 const refusedBlocks = (error: unknown) => (error instanceof Error ? error.message : String(error)).includes("invalid_blocks");
 
-/** The message without its image blocks and image accessories. */
+/** The message without its image blocks (uploaded or linked by `image_url`) and image accessories. */
 export function withoutImages(m: SlackMessage): SlackMessage {
   const isImage = (value: unknown) => (value as { type?: unknown } | undefined)?.type === "image";
   const blocks = m.blocks
@@ -298,7 +301,8 @@ export function withoutImages(m: SlackMessage): SlackMessage {
 }
 
 /**
- * Posts a message; when Slack refuses its blocks (`invalid_blocks`), waits and sends it once more,
+ * Posts a message; when Slack refuses its blocks (`invalid_blocks`, also its answer when it can't
+ * fetch the title art's URL), waits and sends it once more,
  * then once more without its images, so the message always arrives. Any other error is thrown.
  */
 async function postSafely(poster: SlackPoster, args: { channel: string } & SlackMessage, wait: (ms: number) => Promise<unknown>): Promise<{ ts?: string }> {

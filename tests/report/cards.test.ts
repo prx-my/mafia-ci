@@ -478,10 +478,10 @@ describe("Slack cards", () => {
     expect(markDiff("@@ -1,2 +1,3 @@\n import os\n+import shutil\n")).toBe("  @ -1,2 +1,3 @@\n  import os\n🟩import shutil\n");
   });
 
-  it("builds the front page with the uploaded title art", () => {
-    const { blocks } = totalsBlocks(cookiecutterFacts(), undefined, { images: { title: "F_TITLE" } });
+  it("builds the front page with the title art from the Pages site", () => {
+    const { blocks } = totalsBlocks(cookiecutterFacts());
     expect(blocks.map((b) => b.type)).toEqual(["image", "header", "context", "section", "section", "section", "actions"]);
-    expect(blocks[0]).toMatchObject({ slack_file: { id: "F_TITLE" } });
+    expect(blocks[0]).toEqual({ type: "image", image_url: "https://prx-my.github.io/mafia-ci/assets/title.png", alt_text: "The Night Shift Gazette" });
     expect(blocks.slice(3, 6).map((b) => (b.text as { text: string }).text)).toEqual([
       "*🕵️ 1 flaky test solved overnight*",
       ["*What happened*", "• Ran your tests *24 times* in different orders", "• Caught *1 test* breaking another: *finds_subdirectories.py*", "• *1 fix* ready to review (+3 −1)"].join("\n"),
@@ -532,8 +532,8 @@ describe("Slack cards", () => {
       uploadImage: async (_file: string, name: string) => (uploads.push(name), `F_${name}`),
     };
     await postGazetteToSlack(facts, poster, "C1");
-    expect(uploads).toEqual(["title.png", "cat-avatar.png"]);
-    expect(posted[0]?.blocks[0]).toMatchObject({ type: "image", slack_file: { id: "F_title.png" } });
+    expect(uploads).toEqual(["cat-avatar.png"]);
+    expect(posted[0]?.blocks[0]).toMatchObject({ type: "image", image_url: "https://prx-my.github.io/mafia-ci/assets/title.png" });
     expect(JSON.stringify(posted[2]?.blocks)).toContain("F_cat-avatar.png");
 
     const failing = { postMessage: poster.postMessage, uploadImage: async () => Promise.reject(new Error("no scope")) };

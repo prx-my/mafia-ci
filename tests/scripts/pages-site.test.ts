@@ -72,7 +72,7 @@ describe("buildSite", () => {
     expect(index).toContain(`<link rel="canonical" href="${GAZETTE_PAGES_URL}/">`);
     expect(index).toContain('<script defer src="night.js"></script>');
     expect(index).not.toContain("base64");
-    for (const file of ["sample/2026-12-20/index.html", "sample/2026-12-20/cases/cookiecutter.html", "vendor/lenis.min.js", "vendor/lenis.LICENSE.txt", "night.js", "flip.js", "flip.css", "assets/gazette-a1.webp", "llms.txt"]) {
+    for (const file of ["sample/2026-12-20/index.html", "sample/2026-12-20/cases/cookiecutter.html", "vendor/lenis.min.js", "vendor/lenis.LICENSE.txt", "night.js", "flip.js", "flip.css", "assets/gazette-a1.webp", "assets/title.png", "llms.txt"]) {
       expect(existsSync(join(site(), file)), file).toBe(true);
     }
     expect(readFileSync(join(site(), "night.js"), "utf8")).toContain("script.src='vendor/lenis.min.js'");
