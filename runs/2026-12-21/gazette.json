@@ -1,0 +1,475 @@
+{
+  "facts": {
+    "night": "2026-12-21",
+    "counts": {
+      "experiments": 354,
+      "cases": 6,
+      "proven": 2,
+      "repaired": 0,
+      "verifiedLocally": 0,
+      "rejected": 0,
+      "inconclusive": 0,
+      "brittle": 0,
+      "skippedInstalls": 1,
+      "unfinished": 1,
+      "crashRecoveries": 0,
+      "repeated": 0,
+      "costUsd": 0.16
+    },
+    "cases": [
+      {
+        "caseId": "beam",
+        "repo": "https://github.com/apache/beam",
+        "commit": "faae168fa34e97475df70b707f4df91c4946c6ca",
+        "verdict": "skipped: won't install",
+        "culprits": [],
+        "accomplices": [],
+        "evidence": [],
+        "attempts": 0,
+        "reasons": [],
+        "why": "Install timed out after 300 s.",
+        "log": [
+          {
+            "at": "2026-12-21T08:36:06.399Z",
+            "kind": "detective",
+            "text": "The Detective couldn’t prove which test broke it"
+          }
+        ]
+      },
+      {
+        "caseId": "mdutils",
+        "repo": "https://github.com/didix21/mdutils",
+        "commit": "2ef859ecc1e4f1a3e24f4150c96f61180bc57ceb",
+        "verdict": "proven",
+        "victim": "tests/test_mdutils.py::TestMdUtils::test_create_md_file",
+        "culprits": [
+          "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file"
+        ],
+        "accomplices": [
+          "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_end",
+          "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_read",
+          "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_1",
+          "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_0",
+          "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_rewrite_all_file",
+          "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_second_line"
+        ],
+        "leak": "cwd",
+        "leakExplanation": "The culprit calls os.chdir(tmp) inside a tempfile.TemporaryDirectory() and never restores the original directory. After the directory is deleted, the cwd points to a removed path, so the victim's open('Test_file.md', 'w+') raises FileNotFoundError.",
+        "evidence": [
+          {
+            "label": "alone",
+            "order": [
+              "tests/test_mdutils.py::TestMdUtils::test_create_md_file"
+            ],
+            "result": "0/5 failed"
+          },
+          {
+            "label": "culprit→victim",
+            "order": [
+              "tests/test_tools/test_mdlist.py::TestMDList::test_another_marker",
+              "tests/test_tools/test_header.py::TestHeader::test_atx_level_2",
+              "tests/test_tools/test_table_of_contents.py::TestTableOfContents::test_table_of_contents_with_dot",
+              "tests/test_tools/test_textutils.py::TestTextUtils::test_inline_code",
+              "tests/test_tools/test_reference.py::TestReference::test_get_reference_when_references_are_empty",
+              "tests/test_tools/test_header.py::TestHeader::test_setext_level_2",
+              "tests/test_mdutils.py::TestMdUtils::test_new_inline_link",
+              "tests/test_tools/test_inline.py::TestLink::test_link_without_text_tooltip",
+              "tests/test_tools/test_image.py::TestLink::test_inline_inline_tooltip",
+              "tests/test_tools/test_mdlist.py::TestMDList::test_basic_list",
+              "tests/test_tools/test_table_of_contents.py::TestTableOfContents::test_table_of_contents_with_back_slash",
+              "tests/test_tools/test_textutils.py::TestTextUtils::test_text_format",
+              "tests/test_mdutils.py::TestMdUtils::test_insert_code",
+              "tests/test_tools/test_reference.py::TestReference::test_reference_link_if_already_exists_in_global_references",
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file",
+              "tests/test_tools/test_mdlist.py::TestMDList::test_ordered_with_mixed_unordered_list",
+              "tests/test_tools/test_textutils.py::TestTextUtils::test_bold",
+              "tests/test_tools/test_reference.py::TestReference::test_add_multiple_link_references",
+              "tests/test_tools/test_html.py::TestHtmlSize::test_size_to_width_height_when_providing_number",
+              "tests/test_mdutils.py::TestMdUtils::test_new_checkbox_list",
+              "tests/test_tools/test_html.py::TestHtml::test_image_path",
+              "tests/test_tools/test_html.py::TestHtml::test_image_size_height",
+              "tests/test_tools/test_mdlist.py::TestMDList::test_ordered_list",
+              "tests/test_mdutils.py::TestMdUtils::test_new_reference_image_markdown_data",
+              "tests/test_mdutils.py::TestMdUtils::test_new_inline_link_italic_format",
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_end",
+              "tests/test_tools/test_header.py::TestHeader::test_atx_level_1",
+              "tests/test_tools/test_html.py::TestHtml::test_image_align_center_width_height",
+              "tests/test_tools/test_html.py::TestHtmlSize::test_size_to_width_height_when_providing_int_x_int",
+              "tests/test_tools/test_inline.py::TestLink::test_link_tooltip",
+              "tests/test_mdutils.py::TestMdUtils::test_new_reference_link_when_reference_tag_not_defined_and_bold_italics_code_is_defined",
+              "tests/test_tools/test_header.py::TestHeader::test_atx_level_6",
+              "tests/test_tools/test_textutils.py::TestTextUtils::test_add_tooltip",
+              "tests/test_tools/test_reference.py::TestReference::test_tooltip_get_reference",
+              "tests/test_mdutils.py::TestMdUtils::test_new_inline_link_bold_italic_code_format",
+              "tests/test_tools/test_header.py::TestHeader::test_atx_level_5",
+              "tests/test_tools/test_reference.py::TestReference::test_new_reference",
+              "tests/test_mdutils.py::TestMdUtils::test_references_placed_in_markdown_file",
+              "tests/test_tools/test_header.py::TestHeader::test_atx_level_4",
+              "tests/test_mdutils.py::TestMdUtils::test_new_bold_reference_link",
+              "tests/test_tools/test_mdcheckbox.py::TestMDCheckbox::test_complex_checkbox_checked",
+              "tests/test_mdutils.py::TestMdUtils::test_new_table_of_contents",
+              "tests/test_mdutils.py::TestMdUtils::test_new_reference_link",
+              "tests/test_tools/test_header.py::TestHeader::test_choose_header",
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_read",
+              "tests/test_mdutils.py::TestMdUtils::test_new_inline_link_bold_italic_format",
+              "tests/test_tools/test_textutils.py::TestTextUtils::test_text_external_link",
+              "tests/test_mdutils.py::TestMdUtils::test_new_inline_link_code_format",
+              "tests/test_tools/test_html.py::TestHtmlSize::test_size_to_width_height_when_providing_int_whitespace_X_int",
+              "tests/test_tools/test_html.py::TestHtml::test_image_align_center",
+              "tests/test_mdutils.py::TestMdUtils::test_new_code_reference_link",
+              "tests/test_tools/test_textutils.py::TestTextUtils::test_text_color",
+              "tests/test_tools/test_inline.py::TestLink::test_text_is_not_defined",
+              "tests/test_tools/test_image.py::TestLink::test_reference_image_tooltip",
+              "tests/test_mdutils.py::TestMdUtils::test_new_inline_link_empty",
+              "tests/test_tools/test_inline.py::TestLink::test_inline_link",
+              "tests/test_tools/test_table.py::TestTable::test_create_table",
+              "tests/test_mdutils.py::TestMdUtils::test_new_inline_link_text_empty",
+              "tests/test_mdutils.py::TestMdUtils::test_new_reference_image",
+              "tests/test_tools/test_html.py::TestHtml::test_paragraph_when_invalid_align_is_passed",
+              "tests/test_tools/test_html.py::TestHtml::test_image_size_width_height",
+              "tests/test_tools/test_mdcheckbox.py::TestMDCheckbox::test_basic_checkbox",
+              "tests/test_mdutils.py::TestMdUtils::test_new_line",
+              "tests/test_mdutils.py::TestMdUtils::test_new_inline_image",
+              "tests/test_mdutils.py::TestMdUtils::test_new_italics_reference_link",
+              "tests/test_tools/test_html.py::TestHtml::test_image_size_width",
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_1",
+              "tests/test_mdutils.py::TestMdUtils::test_new_inline_link_align_format",
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_0",
+              "tests/test_tools/test_mdlist.py::TestMDList::test_complex_list",
+              "tests/test_tools/test_header.py::TestHeader::test_atx_level_3",
+              "tests/test_tools/test_html.py::TestHtml::test_paragraph",
+              "tests/test_tools/test_html.py::TestHtml::test_paragraph_when_align_is_not_defined",
+              "tests/test_tools/test_html.py::TestHtmlSize::test_size_to_width_height_when_providing_x_str_int",
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_rewrite_all_file",
+              "tests/test_tools/test_table_of_contents.py::TestTableOfContents::test_create_table_of_contents",
+              "tests/test_tools/test_reference.py::TestReference::test_get_references_in_markdown_format_check_they_are_sorted",
+              "tests/test_tools/test_textutils.py::TestTextUtils::test_center_text",
+              "tests/test_tools/test_mdcheckbox.py::TestMDCheckbox::test_basic_checkbox_checked",
+              "tests/test_tools/test_html.py::TestHtmlSize::test_raise_exception",
+              "tests/test_mdutils.py::TestMdUtils::test_new_inline_link_bold_format",
+              "tests/test_tools/test_image.py::TestLink::test_new_inline_image",
+              "tests/test_tools/test_mdcheckbox.py::TestMDCheckbox::test_complex_checkbox",
+              "tests/test_tools/test_image.py::TestLink::test_new_reference_when_reference_tag_is_not_defined",
+              "tests/test_tools/test_textutils.py::TestTextUtils::test_insert_code",
+              "tests/test_mdutils.py::TestMdUtils::test_new_checkbox_checked_list",
+              "tests/test_tools/test_header.py::TestHeader::test_setext_level_1",
+              "tests/test_tools/test_reference.py::TestReference::test_new_reference_without_defining_reference_tag",
+              "tests/test_tools/test_mdcheckbox.py::TestMDCheckbox::test_checkbox_with_some_items_checked",
+              "tests/test_mdutils.py::TestMdUtils::test_new_header",
+              "tests/test_mdutils.py::TestMdUtils::test_new_reference_link_when_reference_tag_not_defined_and_align_is_defined",
+              "tests/test_tools/test_html.py::TestHtmlSize::test_size_to_width_height_when_providing_x_int",
+              "tests/test_tools/test_textutils.py::TestTextUtils::test_italics",
+              "tests/test_tools/test_table_of_contents.py::TestTableOfContents::test_table_of_contents_with_hyphen",
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_second_line",
+              "tests/test_tools/test_table_of_contents.py::TestTableOfContents::test_table_of_contents_with_colon",
+              "tests/test_tools/test_mdlist.py::TestMDList::test_unordered_with_mixed_ordered_list",
+              "tests/test_mdutils.py::TestMdUtils::test_create_md_file"
+            ],
+            "result": "5/5 failed"
+          },
+          {
+            "label": "culprit→victim",
+            "order": [
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file",
+              "tests/test_mdutils.py::TestMdUtils::test_create_md_file"
+            ],
+            "result": "1/1 failed"
+          },
+          {
+            "label": "reverse",
+            "order": [
+              "tests/test_mdutils.py::TestMdUtils::test_create_md_file",
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file"
+            ],
+            "result": "0/1 failed"
+          },
+          {
+            "label": "pair",
+            "order": [
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_end",
+              "tests/test_mdutils.py::TestMdUtils::test_create_md_file"
+            ],
+            "result": "1/1 failed"
+          },
+          {
+            "label": "pair",
+            "order": [
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_read",
+              "tests/test_mdutils.py::TestMdUtils::test_create_md_file"
+            ],
+            "result": "1/1 failed"
+          },
+          {
+            "label": "pair",
+            "order": [
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_1",
+              "tests/test_mdutils.py::TestMdUtils::test_create_md_file"
+            ],
+            "result": "1/1 failed"
+          },
+          {
+            "label": "pair",
+            "order": [
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_create_file_case_0",
+              "tests/test_mdutils.py::TestMdUtils::test_create_md_file"
+            ],
+            "result": "1/1 failed"
+          },
+          {
+            "label": "pair",
+            "order": [
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_rewrite_all_file",
+              "tests/test_mdutils.py::TestMdUtils::test_create_md_file"
+            ],
+            "result": "1/1 failed"
+          },
+          {
+            "label": "pair",
+            "order": [
+              "tests/test_fileutils/test_fileutils.py::TestMarkdownFile::test_append_second_line",
+              "tests/test_mdutils.py::TestMdUtils::test_create_md_file"
+            ],
+            "result": "1/1 failed"
+          }
+        ],
+        "attempts": 0,
+        "reasons": [],
+        "aloneChecks": {
+          "alwaysFailing": 4,
+          "checked": 4,
+          "promoted": [
+            "tests/test_mdutils.py::TestMdUtils::test_new_checkbox_list",
+            "tests/test_mdutils.py::TestMdUtils::test_new_reference_image_markdown_data",
+            "tests/test_mdutils.py::TestMdUtils::test_new_table_of_contents",
+            "tests/test_mdutils.py::TestMdUtils::test_references_placed_in_markdown_file"
+          ],
+          "failedAlone": [],
+          "unchecked": 0
+        },
+        "log": [
+          {
+            "at": "2026-12-21T08:29:18.430Z",
+            "kind": "scout",
+            "text": "The Scout found the failing test"
+          },
+          {
+            "at": "2026-12-21T08:36:57.526Z",
+            "kind": "detective",
+            "text": "The Detective proved which test broke it"
+          }
+        ]
+      },
+      {
+        "caseId": "pyro5",
+        "repo": "",
+        "commit": "",
+        "verdict": "open",
+        "culprits": [],
+        "accomplices": [],
+        "evidence": [],
+        "attempts": 0,
+        "reasons": [
+          "the run did not reach a verdict"
+        ]
+      },
+      {
+        "caseId": "regex4ocr",
+        "repo": "https://github.com/juntossomosmais/regex4ocr",
+        "commit": "a140c62e01b378ef9fc334e66eaf3450da70feed",
+        "verdict": "no victims",
+        "culprits": [],
+        "accomplices": [],
+        "evidence": [],
+        "attempts": 0,
+        "reasons": [],
+        "aloneChecks": {
+          "alwaysFailing": 15,
+          "checked": 15,
+          "promoted": [],
+          "failedAlone": [
+            "tests/integration/test_type_casting.py::test_remove_wrong_types_no_removal",
+            "tests/integration/test_type_casting.py::test_remove_wrong_types_with_removal",
+            "tests/integration/test_type_casting.py::test_validate_types_no_removal",
+            "tests/integration/test_type_casting.py::test_validate_types_removal",
+            "tests/unit/test_drm_scanner.py::test_has_drm_match_with_matching_regexp_identifier",
+            "tests/unit/test_drm_scanner.py::test_has_drm_match_with_no_matching_regexp_identifier",
+            "tests/unit/test_drm_scanner.py::test_sat_coupon_has_sat_drm_match",
+            "tests/unit/test_drm_scanner.py::test_get_all_drms_match",
+            "tests/unit/test_drm_scanner.py::test_scan_drms_folder",
+            "tests/unit/test_extraction.py::test_extract_fields_with_match_group",
+            "tests/unit/test_extraction.py::test_extract_fields_without_matches",
+            "tests/unit/test_extraction.py::test_extract_table_data",
+            "tests/unit/test_extraction.py::test_extract_row_named_groups_no_group_names",
+            "tests/unit/test_extraction.py::test_extract_row_named_groups_with_inline_regexp",
+            "tests/unit/test_yml_parser.py::test_yml_parser"
+          ],
+          "unchecked": 0
+        },
+        "log": [
+          {
+            "at": "2026-12-21T08:38:22.957Z",
+            "kind": "scout",
+            "text": "The Scout found no failing test"
+          },
+          {
+            "at": "2026-12-21T08:38:22.975Z",
+            "kind": "detective",
+            "text": "The Detective couldn’t prove which test broke it"
+          }
+        ]
+      },
+      {
+        "caseId": "clashogram",
+        "repo": "https://github.com/mehdisadeghi/clashogram",
+        "commit": "6ea9eef543201f117749fa290df800c32eb18f54",
+        "verdict": "no victims",
+        "culprits": [],
+        "accomplices": [],
+        "evidence": [],
+        "attempts": 0,
+        "reasons": [],
+        "aloneChecks": {
+          "alwaysFailing": 3,
+          "checked": 3,
+          "promoted": [],
+          "failedAlone": [
+            "test_everything.py::MessageFactoryTestCase::test_format_time_fa",
+            "test_everything.py::MessageFactoryTestCase::test_format_time_fa_IR",
+            "test_everything.py::MessageFactoryTestCase::test_format_time_fa_IR_locale"
+          ],
+          "unchecked": 0
+        },
+        "log": [
+          {
+            "at": "2026-12-21T08:39:31.497Z",
+            "kind": "scout",
+            "text": "The Scout found no failing test"
+          },
+          {
+            "at": "2026-12-21T08:39:31.506Z",
+            "kind": "detective",
+            "text": "The Detective couldn’t prove which test broke it"
+          }
+        ]
+      },
+      {
+        "caseId": "breathe",
+        "repo": "https://github.com/mrob95/Breathe",
+        "commit": "3ebcdfc9c011f1b64f00ae320f4704b78783f751",
+        "verdict": "proven",
+        "victim": "tests/test_loading.py::test_loading_failure",
+        "culprits": [
+          "tests/test_merger.py::test_core_commands"
+        ],
+        "accomplices": [
+          "tests/test_top_level.py::test_top_level_command",
+          "tests/test_merger.py::test_kaldi_weight_passthrough"
+        ],
+        "leak": "global",
+        "leakExplanation": "test_core_commands calls Breathe.add_commands(None, {...}), which adds 4 BoundCompound entries to the class-level Breathe.core_commands. Nothing resets them before the victim runs, so its assert len(Breathe.core_commands) == 0 fails with 4. The only cleanup is Breathe.clear() in test_clear, which runs later.",
+        "evidence": [
+          {
+            "label": "alone",
+            "order": [
+              "tests/test_loading.py::test_loading_failure"
+            ],
+            "result": "0/5 failed"
+          },
+          {
+            "label": "culprit→victim",
+            "order": [
+              "tests/test_top_level.py::test_global_top_level",
+              "tests/test_top_level.py::test_clear",
+              "tests/test_merger.py::test_nomapping_commands",
+              "tests/test_merger.py::test_global_extras",
+              "tests/test_merger.py::test_noccr_commands",
+              "tests/test_command_context.py::test_clear",
+              "tests/test_command_context.py::test_manual_context",
+              "tests/test_merger.py::test_grammar_numbers",
+              "tests/test_loading.py::test_reloading",
+              "tests/test_top_level.py::test_top_level_command",
+              "tests/test_merger.py::test_clear",
+              "tests/test_command_context.py::test_manual_context_noccr",
+              "tests/test_top_level.py::test_top_level_command2",
+              "tests/test_elements.py::test_bound_compound",
+              "tests/test_merger.py::test_core_commands",
+              "tests/test_merger.py::test_invalid",
+              "tests/test_merger.py::test_context_commands",
+              "tests/test_command_context.py::test_negated_context",
+              "tests/test_loading.py::test_clear",
+              "tests/test_loading.py::test_loading",
+              "tests/test_top_level.py::test_recognition",
+              "tests/test_merger.py::test_kaldi_weight_passthrough",
+              "tests/test_top_level.py::test_top_level_command_failure",
+              "tests/test_loading.py::test_loading_failure"
+            ],
+            "result": "5/5 failed"
+          },
+          {
+            "label": "culprit→victim",
+            "order": [
+              "tests/test_merger.py::test_core_commands",
+              "tests/test_loading.py::test_loading_failure"
+            ],
+            "result": "1/1 failed"
+          },
+          {
+            "label": "reverse",
+            "order": [
+              "tests/test_loading.py::test_loading_failure",
+              "tests/test_merger.py::test_core_commands"
+            ],
+            "result": "0/1 failed"
+          },
+          {
+            "label": "pair",
+            "order": [
+              "tests/test_top_level.py::test_top_level_command",
+              "tests/test_loading.py::test_loading_failure"
+            ],
+            "result": "1/1 failed"
+          },
+          {
+            "label": "pair",
+            "order": [
+              "tests/test_merger.py::test_kaldi_weight_passthrough",
+              "tests/test_loading.py::test_loading_failure"
+            ],
+            "result": "1/1 failed"
+          }
+        ],
+        "attempts": 0,
+        "reasons": [],
+        "aloneChecks": {
+          "alwaysFailing": 2,
+          "checked": 2,
+          "promoted": [],
+          "failedAlone": [
+            "tests/test_top_level.py::test_recognition",
+            "tests/test_top_level.py::test_top_level_command_failure"
+          ],
+          "unchecked": 0
+        },
+        "log": [
+          {
+            "at": "2026-12-21T08:40:28.284Z",
+            "kind": "scout",
+            "text": "The Scout found the failing test"
+          },
+          {
+            "at": "2026-12-21T08:44:54.885Z",
+            "kind": "detective",
+            "text": "The Detective proved which test broke it"
+          }
+        ]
+      }
+    ],
+    "needsAttention": [
+      {
+        "caseId": "pyro5",
+        "reason": "the run did not reach a verdict"
+      }
+    ]
+  },
+  "note": "model run failed: Structured output failed validation: $.intro is required; $.signoff is required; $.caseId is not allowed; $.deck is not allowed; $.story is not allowed"
+}
