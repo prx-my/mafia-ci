@@ -86,7 +86,7 @@ describe("buildSite", () => {
     );
     expect(index).not.toContain("sample/2026-12-20");
     const archive = index.slice(index.indexOf('id="archive"'));
-    expect(archive).toContain('<ol reversed>\n<li><a href="2026-12-20/"><time datetime="2026-12-20">20 December 2026</time></a>\n<p>By dawn, 3 failing tests had a proven cause.</p>');
+    expect(archive).toContain('<ol reversed>\n<li><a href="2026-12-20/"><time datetime="2026-12-20">20 December 2026</time></a>\n<p>3 flaky tests solved overnight</p>');
     expect(archive.indexOf('href="2026-12-20/"')).toBeLessThan(archive.indexOf('href="2026-12-19/"'));
     expect(archive).not.toContain("No nights published yet.");
     const sitemap = readFileSync(join(site(), "sitemap.xml"), "utf8");
@@ -106,14 +106,32 @@ describe("buildSite", () => {
     expect(index).toContain('<p class="reader-note">The latest edition Mafia CI printed, for the night of 20 December 2026.</p>');
   });
 
-  it("escapes a headline from the night's files", () => {
+  it("never shows the model's headline in the archive", () => {
     const facts = smokeFacts();
     write(join(runs(), "2026-12-20", "index.html"), "new");
     write(join(runs(), "2026-12-20", "gazette.json"), JSON.stringify({ facts, prose: { headline: "<script>alert(1)</script>", intro: "A quiet night.", signoff: "Good morning." } }));
     build();
     const index = readFileSync(join(site(), "index.html"), "utf8");
-    expect(index).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
-    expect(index).not.toContain("<script>alert(1)");
+    expect(index).not.toContain("alert(1)");
+    expect(index).toContain("<p>3 flaky tests solved overnight</p>");
+  });
+
+  it("keeps the reader's tabs apart from the Discord and Slack switch", () => {
+    build();
+    const index = readFileSync(join(site(), "index.html"), "utf8");
+    expect(index).toContain("document.querySelectorAll('.reader .reader-bar [role=tab]')");
+    expect(index).not.toContain("querySelectorAll('.reader-bar [role=tab]')");
+    const reader = index.indexOf('<div class="reader"');
+    const readerEnd = index.indexOf('<iframe id="readerFrame"');
+    expect(reader).toBeGreaterThan(-1);
+    let at = index.indexOf('aria-controls="readerFrame"');
+    expect(at).toBeGreaterThan(-1);
+    for (; at !== -1; at = index.indexOf('aria-controls="readerFrame"', at + 1)) {
+      expect(at).toBeGreaterThan(reader);
+      expect(at).toBeLessThan(readerEnd);
+    }
+    const cardBar = index.slice(index.indexOf('class="reader-bar card-bar"'));
+    expect(cardBar.slice(0, cardBar.indexOf("</div>"))).not.toContain('aria-controls="readerFrame"');
   });
 
   it("copies every night with a front page, newest first, without raw/", () => {
@@ -142,7 +160,7 @@ describe("the night list", () => {
     write(join(runs(), "2026-12-20", "gazette.json"), JSON.stringify({ facts: smokeFacts() }));
     expect(nightEntry(runs(), "2026-12-20")).toEqual({
       night: "2026-12-20",
-      headline: "By dawn, 3 failing tests had a proven cause.",
+      headline: "3 flaky tests solved overnight",
       counts: "13 projects checked · 3 causes proven · 0 fixes approved by SonarQube · 5 cases need a human",
     });
   });

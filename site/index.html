@@ -208,7 +208,7 @@
 tabs.forEach(t=>t.addEventListener('click',()=>tabs.forEach(x=>{const on=x===t;x.setAttribute('aria-selected',on);document.getElementById(x.getAttribute('aria-controls')).hidden=!on})));})();
 </script>
 <script>
-(()=>{const tabs=[...document.querySelectorAll('.reader-bar [role=tab]')],f=document.getElementById('readerFrame'),o=document.getElementById('readerOpen');
+(()=>{const tabs=[...document.querySelectorAll('.reader .reader-bar [role=tab]')],f=document.getElementById('readerFrame'),o=document.getElementById('readerOpen');
 // Reaching the paper's top or bottom must not hand the scroll to the page behind it.
 const contain=()=>{try{f.contentDocument.documentElement.style.overscrollBehavior='contain'}catch{}};f.addEventListener('load',contain);contain();
 tabs.forEach(t=>t.addEventListener('click',()=>{tabs.forEach(x=>x.setAttribute('aria-selected',x===t));f.src=t.dataset.src;o.href=t.dataset.src;f.title='The Night Shift Gazette, {{date}}, '+t.textContent}));})();

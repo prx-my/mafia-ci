@@ -10,7 +10,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "../src/cli.js";
 import { GAZETTE_PAGES_URL } from "../src/judge/github.js";
 import { nightDate } from "../src/report/gazette-page.js";
-import { leadOf, type SavedGazette } from "../src/report/gazette.js";
+import type { SavedGazette } from "../src/report/gazette.js";
+import { frontLead } from "../src/notify/cards.js";
+import type { Markup } from "../src/notify/format.js";
 
 const REPO_URL = "https://github.com/prx-my/mafia-ci";
 
@@ -43,6 +45,9 @@ export interface NightEntry {
 const esc = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+/** Plain text, unchanged: the archive escapes it as HTML itself. */
+const AS_IS: Markup = { text: (value) => value, code: (value) => value, bold: (value) => value, link: (label) => label };
+
 /** The nights under `runsDir` with a front page, newest first. */
 export function publishedNights(runsDir: string): string[] {
   if (!existsSync(runsDir)) return [];
@@ -51,7 +56,11 @@ export function publishedNights(runsDir: string): string[] {
     .sort((a, b) => b.localeCompare(a));
 }
 
-/** A night's headline and counts from its gazette.json; just the night when the file is missing or unreadable. */
+/**
+ * A night's headline and counts from its gazette.json; just the night when the file is missing or
+ * unreadable. The headline is built from the counts, as on Slack's front page: the model's prose can
+ * disagree with the numbers.
+ */
 export function nightEntry(runsDir: string, night: string): NightEntry {
   try {
     const saved = JSON.parse(readFileSync(join(runsDir, night, "gazette.json"), "utf8")) as SavedGazette;
@@ -59,7 +68,7 @@ export function nightEntry(runsDir: string, night: string): NightEntry {
     const waiting = saved.facts.needsAttention?.length ?? 0;
     return {
       night,
-      headline: leadOf(saved.facts, saved.prose).headline,
+      headline: frontLead(saved.facts, undefined, AS_IS).headline,
       counts: [
         plural(counts.cases, "project checked", "projects checked"),
         plural(counts.proven, "cause proven", "causes proven"),
