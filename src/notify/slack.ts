@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { joinWords } from "../report/copy.js";
 import { defaultAssetsDir, safeExternalUrl } from "../report/gazette-page.js";
 import type { GazetteCase, GazetteFacts, GazetteProse } from "../report/gazette.js";
 import {
@@ -24,11 +26,11 @@ import {
   proofRows,
   proofTable,
   reasonsLine,
-  tallyLine,
   tellsStory,
+  testLink,
   testUrl,
   whoDidIt,
-  whoText,
+  type WhoDidIt,
 } from "./cards.js";
 import { gazettePagesUrl, importModule, type BotOptions, type ModuleLoader } from "./discord.js";
 import type { Answer, Asker, Narrator, Posted, Reply } from "./narrator.js";
@@ -100,6 +102,24 @@ export interface SlackImages {
 }
 
 /**
+ * "Who did it" and "Who got hurt" as bold headings, each with a bullet per test (bold, linked when
+ * the file is known), "and N more" when culprits were left out, and the sentence as the last bullet.
+ */
+export function slackWhoText(who: WhoDidIt): string {
+  const test = (t: { name: string; url?: string }) => `• ${SLACK.bold(testLink(SLACK, t.name, t.url))}`;
+  return [
+    SLACK.bold("🔪 Who did it"),
+    ...who.culprits.map(test),
+    ...(who.more > 0 ? [`• and ${who.more} more`] : []),
+    `• ${SLACK.text(who.culpritSentence)}`,
+    "",
+    SLACK.bold("🩸 Who got hurt"),
+    test(who.victim),
+    `• ${SLACK.text(who.victimSentence)}`,
+  ].join("\n");
+}
+
+/**
  * The same case card as Discord in Block Kit: the title, CASE #n and the status, who did it and who
  * got hurt beside the cat, how we know and the fix as preformatted text, the checks, the same
  * buttons (`ACTION_IDS`) with the pull request or the culprit's file, and where the fix stands.
@@ -129,7 +149,7 @@ export function caseBlocks(c: GazetteCase, night: string, opts: { n?: number; im
   const who = story ? whoDidIt(c) : undefined;
   if (who) {
     const accessory = opts.images?.cat ? { accessory: { type: "image", slack_file: { id: opts.images.cat }, alt_text: "Mafia CI cat" } } : {};
-    blocks.push(divider(), { ...section(whoText(who, SLACK)), ...accessory });
+    blocks.push(divider(), { ...section(slackWhoText(who)), ...accessory });
     const rows = proofRows(c);
     if (rows.length) blocks.push(preformatted("🔬 How we know", "", proofTable(rows, false)));
     if (c.fix) blocks.push(preformatted("🛠️ The fix", ` · ${FIX_SUMMARY}`, c.fix.excerpt));
@@ -146,26 +166,72 @@ export function caseBlocks(c: GazetteCase, night: string, opts: { n?: number; im
   return message(`${header}: ${SLACK.text(status.label)}`, blocks);
 }
 
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** A case whose fix the tally counts as ready (`repaired + verifiedLocally`). */
+const readyFix = (c: GazetteCase) => c.verdict === "repaired" || c.verdict === "verified-locally:no-gate";
+const bullets = (heading: string, lines: readonly string[]) => section([SLACK.bold(heading), ...lines.map((line) => `• ${line}`)].join("\n"));
+
+/** "What happened": the runs, the test caught breaking another (named when only one), the fixes ready. */
+function whatHappened(facts: GazetteFacts, fixes: readonly GazetteCase[]): string[] {
+  const { experiments: n, proven: k } = facts.counts;
+  const lines = [`Ran your tests ${SLACK.bold(count(n, "time", "times"))} in different orders`];
+  if (k === 0) lines.push("No test was caught breaking another");
+  else if (k === 1) {
+    const proven = facts.cases.map(whoDidIt).find((who) => who !== undefined);
+    const names = proven ? proven.culprits.map((t) => SLACK.bold(SLACK.text(t.name))).join(" + ") + (proven.more > 0 ? ` and ${proven.more} more` : "") : "";
+    lines.push(`Caught ${SLACK.bold("1 test")} breaking another${names ? `: ${names}` : ""}`);
+  } else lines.push(`Caught ${SLACK.bold(`${k} tests`)} breaking others`);
+  const f = facts.counts.repaired + facts.counts.verifiedLocally;
+  if (f > 0) {
+    const stat = f === 1 && fixes.length === 1 ? fixStat(fixes[0] as GazetteCase) : undefined;
+    lines.push(`${SLACK.bold(count(f, "fix", "fixes"))} ready to review${stat ? ` (${stat.lines})` : ""}`);
+  }
+  return lines;
+}
+
+/** Where the ready fixes were checked: on this machine only, or on their pull requests (as the case footer says). */
+function whereFixesStand(fixes: readonly GazetteCase[]): string[] {
+  const prs = (gate: (c: GazetteCase) => boolean) => {
+    const numbers = fixes.filter((c) => c.pr && gate(c)).map((c) => `#${c.pr?.number}`);
+    return numbers.length ? `${numbers.length === 1 ? "pull request" : "pull requests"} ${joinWords(numbers)}` : undefined;
+  };
+  const passed = prs((c) => c.gate === "OK");
+  const failed = prs((c) => c.gate === "ERROR");
+  const waiting = prs((c) => c.gate !== "OK" && c.gate !== "ERROR");
+  return [
+    ...(fixes.some((c) => !c.pr) ? ["Checked on this machine only, not sent upstream"] : []),
+    ...(passed ? [`Passed the gate on ${passed}`] : []),
+    ...(failed ? [`Failed the gate on ${failed}`] : []),
+    ...(waiting ? [`Waiting for the gate on ${waiting}`] : []),
+  ];
+}
+
 /**
- * The front page: the title art, "The Night Shift Gazette" and the date, the headline and one
- * sentence, the tally, "Needs a human" and a link to the full Gazette. The fallback text names the
- * date, the headline and how many cases need a human.
+ * The front page: the title art, "The Night Shift Gazette" and the date, the headline built from the
+ * counts, "What happened" and "Where it stands" as bullets built only from the facts, "Needs a human"
+ * and a link to the full Gazette. The model's prose never shows here: it can disagree with the
+ * numbers. The fallback text names the date, the headline and how many cases need a human.
  */
 export function totalsBlocks(facts: GazetteFacts, prose?: GazetteProse, opts: { images?: SlackImages; pagesUrl?: string } = {}): SlackMessage {
-  const lead = frontLead(facts, prose, SLACK);
+  const headline = frontLead(facts, undefined, SLACK).headline;
   const date = frontDate(facts.night);
+  const fixes = facts.cases.filter(readyFix);
   const blocks: SlackBlock[] = [
     ...(opts.images?.title ? [{ type: "image", slack_file: { id: opts.images.title }, alt_text: "The Night Shift Gazette" }] : []),
     { type: "header", text: plain("The Night Shift Gazette") },
     ...(date ? [context(date)] : []),
-    section(`${SLACK.bold(`🕵️ ${lead.headline}`)}\n${lead.sentence}`),
-    { type: "section", text: plain(tallyLine(facts, false), SECTION_MAX) },
+    section(SLACK.bold(`🕵️ ${headline}`)),
+    bullets("What happened", whatHappened(facts, fixes)),
+    bullets("Where it stands", [
+      ...(facts.counts.repaired + facts.counts.verifiedLocally > 0 ? whereFixesStand(fixes) : []),
+      `AI cost ${SLACK.bold(`$${facts.counts.costUsd.toFixed(2)}`)}`,
+    ]),
   ];
   const heading = attentionHeading(facts);
   if (heading) blocks.push(section([SLACK.bold("👀 Needs a human"), ...attentionList(facts, SLACK).map((line) => `• ${line}`)].join("\n")));
   const url = safeExternalUrl(opts.pagesUrl ?? gazettePagesUrl(facts.night));
   if (url) blocks.push({ type: "actions", elements: [urlButton("📰 Read the full Gazette", url)] });
-  const fallback = `${gazetteTitle(facts.night)}: ${lead.headline} ${heading ?? "No case needs a human."}`;
+  const fallback = `${gazetteTitle(facts.night)}: ${headline} ${heading ?? "No case needs a human."}`;
   return message(fallback, blocks);
 }
 
@@ -198,19 +264,57 @@ export async function uploadImages(poster: SlackPoster, assetsDir: string = defa
 /** The narrator's line before the paper ("Town, wake up", or the early edition's header). */
 export const introBlocks = (text: string): SlackMessage => message(text, [section(text)]);
 
-/** Posts the intro line if any, the front page, then one card per case (CASE #1, #2…); returns the message timestamps. */
+/** How long to wait before sending a refused message again (Slack may still be processing a just-uploaded image). */
+export const RETRY_WAIT_MS = 2000;
+
+const refusedBlocks = (error: unknown) => (error instanceof Error ? error.message : String(error)).includes("invalid_blocks");
+
+/** The message without its image blocks and image accessories. */
+export function withoutImages(m: SlackMessage): SlackMessage {
+  const isImage = (value: unknown) => (value as { type?: unknown } | undefined)?.type === "image";
+  const blocks = m.blocks
+    .filter((block) => !isImage(block))
+    .map((block) => (isImage(block.accessory) ? (Object.fromEntries(Object.entries(block).filter(([key]) => key !== "accessory")) as SlackBlock) : block));
+  return { text: m.text, blocks };
+}
+
+/**
+ * Posts a message; when Slack refuses its blocks (`invalid_blocks`), waits and sends it once more,
+ * then once more without its images, so the message always arrives. Any other error is thrown.
+ */
+async function postSafely(poster: SlackPoster, args: { channel: string } & SlackMessage, wait: (ms: number) => Promise<unknown>): Promise<{ ts?: string }> {
+  try {
+    return await poster.postMessage(args);
+  } catch (error) {
+    if (!refusedBlocks(error)) throw error;
+  }
+  await wait(RETRY_WAIT_MS);
+  try {
+    return await poster.postMessage(args);
+  } catch (error) {
+    if (!refusedBlocks(error)) throw error;
+  }
+  return poster.postMessage({ channel: args.channel, ...withoutImages(args) });
+}
+
+/**
+ * Posts the intro line if any, the front page, then one card per case (CASE #1, #2…); returns the
+ * message timestamps. A refused message is retried (see postSafely); `wait` replaces the 2-second pause.
+ */
 export async function postGazetteToSlack(
   facts: GazetteFacts,
   poster: SlackPoster,
   channel: string,
   prose?: GazetteProse,
-  opts: { assetsDir?: string; pagesUrl?: string; intro?: string } = {},
+  opts: { assetsDir?: string; pagesUrl?: string; intro?: string; wait?: (ms: number) => Promise<unknown> } = {},
 ): Promise<string[]> {
+  const wait = opts.wait ?? ((ms: number) => sleep(ms));
+  const post = async (m: SlackMessage) => (await postSafely(poster, { channel, ...m }, wait)).ts ?? "";
   const images = await uploadImages(poster, opts.assetsDir);
   const front = totalsBlocks(facts, prose, { images, ...(opts.pagesUrl ? { pagesUrl: opts.pagesUrl } : {}) });
-  const stamps = opts.intro ? [(await poster.postMessage({ channel, ...introBlocks(opts.intro) })).ts ?? ""] : [];
-  stamps.push((await poster.postMessage({ channel, ...front })).ts ?? "");
-  for (const [i, c] of facts.cases.entries()) stamps.push((await poster.postMessage({ channel, ...caseBlocks(c, facts.night, { n: i + 1, images }) })).ts ?? "");
+  const stamps = opts.intro ? [await post(introBlocks(opts.intro))] : [];
+  stamps.push(await post(front));
+  for (const [i, c] of facts.cases.entries()) stamps.push(await post(caseBlocks(c, facts.night, { n: i + 1, images })));
   return stamps;
 }
 

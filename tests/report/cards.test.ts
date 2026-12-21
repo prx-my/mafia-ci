@@ -445,6 +445,17 @@ describe("Slack cards", () => {
     expect(text).toBe("CASE #1 · cookiecutter/cookiecutter: Fix ready for review");
     expect(blocks.map((b) => b.type)).toEqual(["header", "context", "divider", "section", "rich_text", "rich_text", "divider", "context", "actions", "context"]);
     expect(blocks[3]).toMatchObject({ accessory: { type: "image", slack_file: { id: "F_CAT" } } });
+    expect((blocks[3]?.text as { text: string }).text).toBe(
+      [
+        "*🔪 Who did it*",
+        `• *<${BLOB}/test_determine_repo_dir_finds_subdirectories.py|finds_subdirectories.py>*`,
+        "• Leaves a fake-repo folder behind in the shared directory.",
+        "",
+        "*🩸 Who got hurt*",
+        `• *<${BLOB}/test_determine_repo_dir_finds_existing_cookiecutter.py|finds_existing_cookiecutter.py>*`,
+        "• The next test finds that folder instead of its own.",
+      ].join("\n"),
+    );
     const json = JSON.stringify(blocks);
     expect(json).toContain(`<${BLOB}/test_determine_repo_dir_finds_subdirectories.py|finds_subdirectories.py>`);
     expect(json).toContain("Run it alone              ✔ passes 5 of 5\\nRun it after the culprit  ✘ fails 5 of 5\\nSwap their order          ✔ passes");
@@ -458,10 +469,39 @@ describe("Slack cards", () => {
 
   it("builds the front page with the uploaded title art", () => {
     const { blocks } = totalsBlocks(cookiecutterFacts(), undefined, { images: { title: "F_TITLE" } });
-    expect(blocks.map((b) => b.type)).toEqual(["image", "header", "context", "section", "section", "actions"]);
+    expect(blocks.map((b) => b.type)).toEqual(["image", "header", "context", "section", "section", "section", "actions"]);
     expect(blocks[0]).toMatchObject({ slack_file: { id: "F_TITLE" } });
-    expect(blocks[4]).toMatchObject({ text: { type: "plain_text", text: "✔ 1 cause found   ✔ 1 fix ready   $0.42 AI cost" } });
+    expect(blocks.slice(3, 6).map((b) => (b.text as { text: string }).text)).toEqual([
+      "*🕵️ 1 flaky test solved overnight*",
+      ["*What happened*", "• Ran your tests *24 times* in different orders", "• Caught *1 test* breaking another: *finds_subdirectories.py*", "• *1 fix* ready to review (+3 −1)"].join("\n"),
+      ["*Where it stands*", "• Checked on this machine only, not sent upstream", "• AI cost *$0.42*"].join("\n"),
+    ]);
     checkSlackLimits(blocks);
+  });
+
+  const whoSection = (c: GazetteCase) => (caseBlocks(c, NIGHT).blocks[3]?.text as { text: string }).text.split("\n");
+
+  it("gives each named culprit its own bullet, then counts the rest in a bullet of its own", () => {
+    const culprits = Array.from({ length: 5 }, (_, i) => `${DIR}/test_other_${i}.py::test_${i}`);
+    const lines = whoSection({ ...cookiecutter(), culprits });
+    expect(lines[0]).toBe("*🔪 Who did it*");
+    for (const i of [0, 1, 2]) expect(lines[i + 1]).toMatch(new RegExp(String.raw`^• \*<[^|>]+test_other_${i}\.py\|[^>]+>\*$`));
+    expect(lines.slice(4, 7)).toEqual(["• and 2 more", "• Leaves a fake-repo folder behind in the shared directory.", ""]);
+    expect(lines[7]).toBe("*🩸 Who got hurt*");
+  });
+
+  it("shows the test names in bold code when there is no repo to link to", () => {
+    const lines = whoSection({ ...cookiecutter(), repo: "" });
+    expect(lines).toEqual([
+      "*🔪 Who did it*",
+      "• *`finds_subdirectories.py`*",
+      "• Leaves a fake-repo folder behind in the shared directory.",
+      "",
+      "*🩸 Who got hurt*",
+      "• *`finds_existing_cookiecutter.py`*",
+      "• The next test finds that folder instead of its own.",
+    ]);
+    expect(lines.join("\n")).not.toContain("<http");
   });
 
   it("stays within SLACK_LIMITS for an oversized case", () => {

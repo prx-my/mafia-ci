@@ -269,12 +269,13 @@ describe("the morning notification (handoff §7)", () => {
   it("gives Slack the same story and a fallback text with date, headline and attention count", () => {
     const { text, blocks } = totalsBlocks(smokeFacts());
     expect(text).toBe("The Night Shift Gazette · 20 Dec 2026: 3 flaky tests solved overnight Needs a human · 5 cases");
-    expect(blocks.map((b) => b.type)).toEqual(["header", "context", "section", "section", "section", "actions"]);
+    expect(blocks.map((b) => b.type)).toEqual(["header", "context", "section", "section", "section", "section", "actions"]);
     expect(blocks[0]).toEqual({ type: "header", text: { type: "plain_text", text: "The Night Shift Gazette", emoji: true } });
     expect(JSON.stringify(blocks[1])).toContain("Sunday, 20 December 2026");
-    expect(JSON.stringify(blocks[2])).toContain("*🕵️ 3 flaky tests solved overnight*\\nWhile you slept, Mafia CI ran your tests *813 times in different orders*");
-    expect(blocks[3]).toEqual({ type: "section", text: { type: "plain_text", text: "✔ 3 causes found   ✔ 1 fix ready   $2.80 AI cost", emoji: true } });
-    expect(JSON.stringify(blocks[4])).toContain("*👀 Needs a human*");
+    expect(blocks[2]).toEqual({ type: "section", text: { type: "mrkdwn", text: "*🕵️ 3 flaky tests solved overnight*" } });
+    expect(JSON.stringify(blocks[3])).toContain("• Ran your tests *813 times* in different orders");
+    expect(JSON.stringify(blocks)).not.toContain("✔");
+    expect(JSON.stringify(blocks[5])).toContain("*👀 Needs a human*");
     const mdutils = caseBlocks(smokeFacts().cases[1] as GazetteFacts["cases"][number], NIGHT, { n: 2 });
     expect(mdutils.blocks[0]).toMatchObject({ type: "header", text: { text: "One test was breaking another" } });
     expect(mdutils.text).toBe("CASE #2 · didix21/mdutils: Fix ready for review");
@@ -385,6 +386,114 @@ describe("Slack messages", () => {
     expect(posted).not.toContain("98 tests");
     expect(posted).not.toContain("conftest.py:10");
     expect(posted).not.toContain("test_case_17");
+  });
+
+  /** The smoke night reduced to mdutils, its one proven case, fixed and checked on this machine. */
+  const oneCase = (): GazetteFacts => {
+    const smoke = smokeFacts();
+    const mdutils = smoke.cases.find((c) => c.caseId === "mdutils") as GazetteFacts["cases"][number];
+    const fix = { files: 1, additions: 11, deletions: 3, excerpt: "+os.chdir(cwd)" };
+    return { ...smoke, counts: { ...smoke.counts, experiments: 131, proven: 1, verifiedLocally: 1, costUsd: 0.33 }, cases: [{ ...mdutils, fix }], needsAttention: [] };
+  };
+  const sectionTexts = (m: { blocks: unknown[] }) =>
+    m.blocks.filter((b) => (b as { type: string }).type === "section").map((b) => (b as { text: { text: string } }).text.text);
+
+  it("builds the front page as headed bullets from the facts, never the model's prose", () => {
+    const prose = { night: "2026-12-20", headline: "Quiet night at the station", intro: "The repair count stands at 0." };
+    const m = totalsBlocks(oneCase(), prose as never);
+    expect(sectionTexts(m)).toEqual([
+      "*🕵️ 1 flaky test solved overnight*",
+      ["*What happened*", "• Ran your tests *131 times* in different orders", "• Caught *1 test* breaking another: *fileutils.py*", "• *1 fix* ready to review (+11 −3)"].join("\n"),
+      ["*Where it stands*", "• Checked on this machine only, not sent upstream", "• AI cost *$0.33*"].join("\n"),
+    ]);
+    expect(JSON.stringify(m.blocks)).not.toContain("repair count");
+    expect(JSON.stringify(m.blocks)).not.toContain("Quiet night");
+    expect(m.text).toBe("The Night Shift Gazette · 20 Dec 2026: 1 flaky test solved overnight No case needs a human.");
+    expect(m.blocks.some((b) => b.type === "header" && JSON.stringify(b).includes("What happened"))).toBe(false);
+  });
+
+  it("says where a fix stands on its pull request", () => {
+    const facts = oneCase();
+    const fixed = { ...(facts.cases[0] as GazetteFacts["cases"][number]), verdict: "repaired", pr: { number: 1, url: "https://github.com/o/r/pull/1" }, gate: "OK" as const };
+    const m = totalsBlocks({ ...facts, counts: { ...facts.counts, verifiedLocally: 0, repaired: 1 }, cases: [fixed] });
+    expect(sectionTexts(m)[2]).toBe(["*Where it stands*", "• Passed the gate on pull request #1", "• AI cost *$0.33*"].join("\n"));
+  });
+
+  it("says no flaky tests were found, with no fix line and no check line, on a night with no case", () => {
+    const facts = oneCase();
+    const m = totalsBlocks({ ...facts, counts: { ...facts.counts, proven: 0, verifiedLocally: 0, repaired: 0 }, cases: [] });
+    expect(sectionTexts(m)).toEqual([
+      "*🕵️ No flaky tests found tonight*",
+      ["*What happened*", "• Ran your tests *131 times* in different orders", "• No test was caught breaking another"].join("\n"),
+      ["*Where it stands*", "• AI cost *$0.33*"].join("\n"),
+    ]);
+  });
+
+  it("names no test when several were caught", () => {
+    const smoke = smokeFacts();
+    const [, whatHappened] = sectionTexts(totalsBlocks(smoke));
+    expect(whatHappened).toContain("• Caught *3 tests* breaking others\n");
+    expect(whatHappened).not.toMatch(/fileutils|test_server|test_merger/);
+    expect(whatHappened).toContain("• *1 fix* ready to review");
+    expect(whatHappened).not.toContain("(+");
+  });
+
+  /** A poster that refuses the first `refusals` posts with `error`, and records every post. */
+  function refusingPoster(refusals: number, error = "An API error occurred: invalid_blocks") {
+    const posted: unknown[] = [];
+    const waits: number[] = [];
+    const poster = {
+      postMessage: async (args: unknown) => {
+        posted.push(structuredClone(args));
+        if (posted.length <= refusals) throw new Error(error);
+        return { ts: String(posted.length) };
+      },
+      uploadImage: async (_file: string, name: string) => (name === "title.png" ? "F_TITLE" : "F_CAT"),
+    };
+    return { poster, posted, waits, wait: async (ms: number) => void waits.push(ms) };
+  }
+
+  it("sends a refused message once more after a pause, unchanged", async () => {
+    const { poster, posted, waits, wait } = refusingPoster(1);
+    const facts = oneCase();
+    await postGazetteToSlack(facts, poster, "C1", undefined, { wait });
+    expect(posted).toHaveLength(3);
+    expect(posted[1]).toEqual(posted[0]);
+    expect(JSON.stringify(posted[0])).toContain("F_TITLE");
+    expect(waits).toEqual([2000]);
+  });
+
+  it("sends a twice-refused message without its images", async () => {
+    const { poster, posted, waits, wait } = refusingPoster(2);
+    await postGazetteToSlack({ ...oneCase(), cases: [] }, poster, "C1", undefined, { wait });
+    expect(posted).toHaveLength(3);
+    expect(JSON.stringify(posted[1])).toContain("slack_file");
+    expect(JSON.stringify(posted[2])).not.toContain("slack_file");
+    expect(JSON.stringify(posted[2])).toContain("What happened");
+    expect(waits).toEqual([2000]);
+  });
+
+  it("drops the cat beside a twice-refused case card", async () => {
+    const { poster, posted, wait } = refusingPoster(0);
+    let refusals = 0;
+    const refusing = {
+      ...poster,
+      postMessage: async (args: { blocks: unknown[] }) => {
+        if (JSON.stringify(args.blocks).includes("F_CAT") && refusals++ < 2) throw new Error("An API error occurred: invalid_blocks");
+        return poster.postMessage(args);
+      },
+    };
+    await postGazetteToSlack(oneCase(), refusing, "C1", undefined, { wait });
+    const card = JSON.stringify(posted.at(-1));
+    expect(card).toContain("Who did it");
+    expect(card).not.toContain("slack_file");
+  });
+
+  it("throws any other error without a retry", async () => {
+    const { poster, posted, waits, wait } = refusingPoster(1, "An API error occurred: channel_not_found");
+    await expect(postGazetteToSlack(oneCase(), poster, "C1", undefined, { wait })).rejects.toThrow("channel_not_found");
+    expect(posted).toHaveLength(1);
+    expect(waits).toEqual([]);
   });
 
   it("posts the totals and every case to the channel", async () => {
