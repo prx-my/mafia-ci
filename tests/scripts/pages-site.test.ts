@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { buildSite, nightEntry, publishedNights, renderIndex } from "../../scripts/pages-site.js";
+import { buildSite, nightEntry, publishedNights, renderIndex, scriptJson } from "../../scripts/pages-site.js";
 import { GAZETTE_PAGES_URL } from "../../src/judge/github.js";
 import { smokeFacts } from "../report/smoke-fixture.js";
 
@@ -17,6 +17,23 @@ const write = (path: string, text: string) => {
 // A fake lenis package, so the tests need no installed dependency.
 const lenis = () => join(dir, "lenis");
 const build = () => buildSite(runs(), site(), { lenisDir: lenis() });
+
+const SLOT = '<script type="application/json" id="paper-pages">';
+/** The built landing page's pages JSON, as written between its script tags. */
+const slotText = (index: string) => {
+  const start = index.indexOf(SLOT) + SLOT.length;
+  expect(start).toBeGreaterThanOrEqual(SLOT.length);
+  return index.slice(start, index.indexOf("</script>", start));
+};
+const paperPages = (index: string): unknown => JSON.parse(slotText(index));
+/** facts whose first cases have the given ids, in that order. */
+const factsWith = (...ids: string[]) => {
+  const facts = smokeFacts();
+  ids.forEach((id, i) => {
+    facts.cases[i]!.caseId = id;
+  });
+  return facts;
+};
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "pages-site-"));
@@ -45,15 +62,17 @@ describe("buildSite", () => {
     const index = readFileSync(join(site(), "index.html"), "utf8");
     expect(index).toContain("<h1><span>The failing<br> test is often<br> innocent.</span></h1>");
     expect(index).not.toMatch(/\{\{\w+\}\}/);
-    expect(index).toContain('<iframe id="readerFrame" title="The Night Shift Gazette, 20 December 2026, front page" src="sample/2026-12-20/index.html"');
-    expect(index).toContain('href="sample/2026-12-20/index.html" target="_blank"');
-    expect(index).toContain('data-src="sample/2026-12-20/cases/cookiecutter.html">Case page, A2</button>');
-    expect(index).toContain("The real edition Mafia CI printed for the cookiecutter case.");
+    expect(paperPages(index)).toEqual([
+      { label: "A1", url: "sample/2026-12-20/index.html" },
+      { label: "A2", url: "sample/2026-12-20/cases/cookiecutter.html" },
+    ]);
+    expect(index).toContain('<link rel="stylesheet" href="flip.css">');
+    expect(index).toContain('<script defer src="flip.js"></script>');
     expect(index).toContain('<h2>Gazette archive</h2><p>No nights published yet. <a href="#paper">');
     expect(index).toContain(`<link rel="canonical" href="${GAZETTE_PAGES_URL}/">`);
     expect(index).toContain('<script defer src="night.js"></script>');
     expect(index).not.toContain("base64");
-    for (const file of ["sample/2026-12-20/index.html", "sample/2026-12-20/cases/cookiecutter.html", "vendor/lenis.min.js", "vendor/lenis.LICENSE.txt", "night.js", "assets/gazette-a1.webp", "llms.txt"]) {
+    for (const file of ["sample/2026-12-20/index.html", "sample/2026-12-20/cases/cookiecutter.html", "vendor/lenis.min.js", "vendor/lenis.LICENSE.txt", "night.js", "flip.js", "flip.css", "assets/gazette-a1.webp", "llms.txt"]) {
       expect(existsSync(join(site(), file)), file).toBe(true);
     }
     expect(readFileSync(join(site(), "night.js"), "utf8")).toContain("script.src='vendor/lenis.min.js'");
@@ -63,28 +82,27 @@ describe("buildSite", () => {
     expect(readFileSync(join(site(), "sitemap.xml"), "utf8")).toContain(`<url><loc>${GAZETTE_PAGES_URL}/</loc></url>\n</urlset>`);
   });
 
-  it("puts the newest night and its first case in the reader, and lists every night", () => {
-    const facts = smokeFacts();
-    const caseId = facts.cases[0]!.caseId;
+  it("turns the newest night's pages in folio order, skips missing case pages, and lists every night", () => {
+    const facts = factsWith("alpha", "beta", "gamma", "delta");
     write(join(runs(), "2026-12-19", "index.html"), "old");
+    write(join(runs(), "2026-12-19", "gazette.json"), JSON.stringify({ facts }));
+    write(join(runs(), "2026-12-19", "cases", "alpha.html"), "old case");
     write(join(runs(), "2026-12-20", "index.html"), "new");
     write(join(runs(), "2026-12-20", "gazette.json"), JSON.stringify({ facts }));
-    write(join(runs(), "2026-12-20", "cases", `${caseId}.html`), "case");
+    write(join(runs(), "2026-12-20", "cases", "delta.html"), "case");
+    write(join(runs(), "2026-12-20", "cases", "beta.html"), "case");
     write(join(runs(), "2026-12-20", "posted.json"), '{"discord":"123"}');
     write(join(runs(), "2026-12-20", "raw", "big.log"), "raw");
 
     expect(build()).toEqual(["2026-12-20", "2026-12-19"]);
     const index = readFileSync(join(site(), "index.html"), "utf8");
-    const a2 = `2026-12-20/cases/${encodeURIComponent(caseId)}.html`;
-    expect(index).toContain('<button role="tab" aria-selected="true" aria-controls="readerFrame" data-src="2026-12-20/index.html">Front page, A1</button>');
-    expect(index).toContain(`<button role="tab" aria-selected="false" aria-controls="readerFrame" data-src="${a2}">Case page, A2</button>`);
-    expect(index).toContain('<a class="reader-open" id="readerOpen" href="2026-12-20/index.html"');
-    expect(index).toContain('<iframe id="readerFrame" title="The Night Shift Gazette, 20 December 2026, front page" src="2026-12-20/index.html"');
-    expect(index).toContain("f.title='The Night Shift Gazette, 20 December 2026, '");
-    expect(index).toContain(
-      '<p class="reader-note">The latest edition Mafia CI printed, for the night of 20 December 2026. Scroll inside it, or follow &quot;Continued on Page A2&quot;.</p>',
-    );
+    expect(paperPages(index)).toEqual([
+      { label: "A1", url: "2026-12-20/index.html" },
+      { label: "A3", url: "2026-12-20/cases/beta.html" },
+      { label: "A5", url: "2026-12-20/cases/delta.html" },
+    ]);
     expect(index).not.toContain("sample/2026-12-20");
+    expect(slotText(index)).not.toContain("2026-12-19");
     const archive = index.slice(index.indexOf('id="archive"'));
     expect(archive).toContain('<ol reversed>\n<li><a href="2026-12-20/"><time datetime="2026-12-20">20 December 2026</time></a>\n<p>3 flaky tests solved overnight</p>');
     expect(archive.indexOf('href="2026-12-20/"')).toBeLessThan(archive.indexOf('href="2026-12-19/"'));
@@ -94,16 +112,41 @@ describe("buildSite", () => {
     expect(sitemap).toContain(`<loc>${GAZETTE_PAGES_URL}/2026-12-19/</loc>`);
     expect(existsSync(join(site(), "2026-12-20", "posted.json"))).toBe(false);
     expect(existsSync(join(site(), "2026-12-20", "raw"))).toBe(false);
-    expect(existsSync(join(site(), "2026-12-20", "cases", `${caseId}.html`))).toBe(true);
+    expect(existsSync(join(site(), "2026-12-20", "cases", "beta.html"))).toBe(true);
   });
 
-  it("has no A2 tab when the newest night has no case page", () => {
+  it("shows only the front page when the newest night has no case page or no gazette.json", () => {
     write(join(runs(), "2026-12-20", "index.html"), "new");
     write(join(runs(), "2026-12-20", "gazette.json"), JSON.stringify({ facts: smokeFacts() }));
     build();
+    expect(paperPages(readFileSync(join(site(), "index.html"), "utf8"))).toEqual([{ label: "A1", url: "2026-12-20/index.html" }]);
+    write(join(runs(), "2026-12-20", "gazette.json"), "{not json");
+    build();
+    expect(paperPages(readFileSync(join(site(), "index.html"), "utf8"))).toEqual([{ label: "A1", url: "2026-12-20/index.html" }]);
+  });
+
+  it("keeps a hostile case id from breaking out of the pages JSON", () => {
+    const hostile = `x</script><script>alert("1")</script>'`;
+    write(join(runs(), "2026-12-20", "index.html"), "new");
+    write(join(runs(), "2026-12-20", "gazette.json"), JSON.stringify({ facts: factsWith("alpha", hostile) }));
+    // The renderer gives an unsafe id the file name case-<folio>.
+    write(join(runs(), "2026-12-20", "cases", "case-02.html"), "case");
+    build();
     const index = readFileSync(join(site(), "index.html"), "utf8");
-    expect(index).not.toContain("Case page, A2");
-    expect(index).toContain('<p class="reader-note">The latest edition Mafia CI printed, for the night of 20 December 2026.</p>');
+    expect(index).not.toContain("alert(");
+    expect(slotText(index)).not.toMatch(/[<>&]/);
+    expect(paperPages(index)).toEqual([
+      { label: "A1", url: "2026-12-20/index.html" },
+      { label: "A3", url: "2026-12-20/cases/case-02.html" },
+    ]);
+  });
+
+  it("escapes <, > and & in the pages JSON", () => {
+    const pages = [{ label: "A1", url: `a</script><!--&"'.html` }];
+    const text = scriptJson(pages);
+    expect(text).not.toMatch(/[<>&]/);
+    expect(text).toContain("\\u003c/script\\u003e\\u003c!--\\u0026");
+    expect(JSON.parse(text)).toEqual(pages);
   });
 
   it("never shows the model's headline in the archive", () => {
@@ -116,22 +159,21 @@ describe("buildSite", () => {
     expect(index).toContain("<p>3 flaky tests solved overnight</p>");
   });
 
-  it("keeps the reader's tabs apart from the Discord and Slack switch", () => {
+  it("keeps the Discord and Slack switch outside the book, with no old reader left", () => {
     build();
     const index = readFileSync(join(site(), "index.html"), "utf8");
-    expect(index).toContain("document.querySelectorAll('.reader .reader-bar [role=tab]')");
-    expect(index).not.toContain("querySelectorAll('.reader-bar [role=tab]')");
-    const reader = index.indexOf('<div class="reader"');
-    const readerEnd = index.indexOf('<iframe id="readerFrame"');
-    expect(reader).toBeGreaterThan(-1);
-    let at = index.indexOf('aria-controls="readerFrame"');
-    expect(at).toBeGreaterThan(-1);
-    for (; at !== -1; at = index.indexOf('aria-controls="readerFrame"', at + 1)) {
-      expect(at).toBeGreaterThan(reader);
-      expect(at).toBeLessThan(readerEnd);
-    }
-    const cardBar = index.slice(index.indexOf('class="reader-bar card-bar"'));
-    expect(cardBar.slice(0, cardBar.indexOf("</div>"))).not.toContain('aria-controls="readerFrame"');
+    expect(index).not.toContain("readerFrame");
+    expect(index).not.toContain('class="reader"');
+    expect(index).not.toContain("<iframe");
+    expect(index).toContain("document.querySelectorAll('.card-bar [role=tab]')");
+    const trackEnd = index.indexOf('<div class="wrap">', index.indexOf('<div class="paper-track">'));
+    expect(index.indexOf('<div class="paper-track">')).toBeGreaterThan(-1);
+    expect(index.indexOf('class="reader-bar card-bar"')).toBeGreaterThan(trackEnd);
+    const book = index.slice(index.indexOf('<div class="paper-track">'), trackEnd);
+    expect(book).not.toContain('role="tab"');
+    expect(book).toContain('<div class="folios" role="group" aria-label="Pages of the Night Shift Gazette"></div>');
+    expect(readFileSync(join(site(), "night.js"), "utf8")).not.toContain(".reader");
+    expect(readFileSync(join(site(), "print.css"), "utf8")).not.toMatch(/\.reader(?:[ {]|-note|-open)/);
   });
 
   it("copies every night with a front page, newest first, without raw/", () => {

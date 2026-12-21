@@ -106,8 +106,6 @@ const clamp=n=>Math.max(0,Math.min(1,n));
 const smooth=t=>t*t*(3-2*t);
 const box=el=>el.getBoundingClientRect();
 let lenis=null;
-// The paper scrolls on its own inside the reader: hold the page's glide while the pointer is over it.
-document.querySelectorAll('.reader').forEach(r=>{r.addEventListener('pointerenter',()=>lenis?.stop());r.addEventListener('pointerleave',()=>lenis?.start())});
 function inertia(){
   if(still()||lenis)return;
   if(window.Lenis){

@@ -81,7 +81,9 @@
 <link rel="stylesheet" href="print.css">
 <script defer src="paper.js"></script>
 <script>if(!matchMedia('(prefers-reduced-motion: reduce)').matches && new URLSearchParams(location.search).get('motion')!=='reduce') document.documentElement.classList.add('motion')</script>
+<link rel="stylesheet" href="flip.css">
 <script defer src="night.js"></script>
+<script defer src="flip.js"></script>
 </head>
 <body id="top">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><filter id="crease" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency=".009 .012" numOctaves="3" seed="14" result="ripple"/><feDisplacementMap in="SourceGraphic" in2="ripple" scale="16" xChannelSelector="R" yChannelSelector="G"/></filter></defs></svg>
@@ -188,31 +190,40 @@
 <li><h3>Gazette</h3><p>Prints what needs a decision, including refused repairs and unfinished cases. Each comes with its evidence.</p></li>
 </ol></div>
 </section>
-<section class="press" id="paper"><div class="wrap">
-<h2>The morning paper</h2>
-<p>Read the Night Shift Gazette’s front page or go straight to the evidence in Discord. An operator decides whether to merge a gated fix.</p>
-<div class="reader" data-lenis-prevent>
-<div class="reader-bar" role="tablist" aria-label="Pages of the Night Shift Gazette">
-<button role="tab" aria-selected="true" aria-controls="readerFrame" data-src="{{a1}}">Front page, A1</button>
-{{a2Tab}}<a class="reader-open" id="readerOpen" href="{{a1}}" target="_blank" rel="noopener">Open the full paper ↗</a>
+<section class="press" id="paper" aria-label="The morning paper">
+<script type="application/json" id="paper-pages">{{pagesJson}}</script>
+<div class="paper-track">
+  <div class="paper-pin">
+    <div class="book">
+      <div class="compact-title"><img src="assets/cat.webp" width="44" height="44" alt=""><h2>The morning paper</h2></div>
+      <div class="spread">
+        <div class="stack">
+          <div class="verso">
+            <div class="bookplate">
+              <img src="assets/cat.webp" width="192" height="192" alt="">
+              <h2>The morning paper</h2>
+              <p class="turn-hint"></p>
+            </div>
+          </div>
+          <div class="cast" aria-hidden="true"><div></div></div>
+        </div>
+      </div>
+      <div class="paper-tools">
+        <div class="folios" role="group" aria-label="Pages of the Night Shift Gazette"></div>
+        <a class="reader-open" target="_blank" rel="noopener">Open this page ↗</a>
+      </div>
+    </div>
+  </div>
 </div>
-<iframe id="readerFrame" title="The Night Shift Gazette, {{date}}, front page" src="{{a1}}" loading="lazy"></iframe>
-<p class="reader-note">{{note}}</p>
-</div>
+<div class="wrap">
 <figure class="reader-card"><div class="reader-bar card-bar" role="tablist" aria-label="Where the cards arrive"><button role="tab" aria-selected="true" aria-controls="cards-discord" id="tab-discord">Discord</button><button role="tab" aria-selected="false" aria-controls="cards-slack" id="tab-slack">Slack</button></div>
 <div class="cards" role="tabpanel" id="cards-discord" aria-labelledby="tab-discord"><img src="assets/discord-front.webp" width="1444" height="1288" alt="The front page as a Discord card: 1 flaky test solved overnight, 131 runs in different orders, 1 cause found, 1 fix ready, $0.33 AI cost" loading="lazy"><img src="assets/discord-card.webp" width="1428" height="1382" alt="The same case as a Discord card: who did it, who got hurt, how we know, the fix and the checks" loading="lazy"></div>
 <div class="cards" role="tabpanel" id="cards-slack" aria-labelledby="tab-slack" hidden><img src="assets/slack-front.webp" width="1365" height="1470" alt="The front page as a Slack card: 1 flaky test solved overnight; what happened (131 runs, 1 test caught, 1 fix ready) and where it stands" loading="lazy"><img src="assets/slack-card.webp" width="1915" height="1370" alt="The same case as a Slack card: who did it, who got hurt, how we know, the fix and the checks" loading="lazy"></div>
-<figcaption>The same news arrives as cards in Discord and Slack: the front page, then each case.</figcaption></figure>
+<figcaption>Discord and Slack get the front page, then a card for each case. Here’s the Cookiecutter example.</figcaption></figure>
 <script>
 (()=>{const tabs=[...document.querySelectorAll('.card-bar [role=tab]')];
 tabs.forEach(t=>t.addEventListener('click',()=>tabs.forEach(x=>{const on=x===t;x.setAttribute('aria-selected',on);document.getElementById(x.getAttribute('aria-controls')).hidden=!on})));})();
 </script>
-<script>
-(()=>{const tabs=[...document.querySelectorAll('.reader .reader-bar [role=tab]')],f=document.getElementById('readerFrame'),o=document.getElementById('readerOpen');
-// Reaching the paper's top or bottom must not hand the scroll to the page behind it.
-const contain=()=>{try{f.contentDocument.documentElement.style.overscrollBehavior='contain'}catch{}};f.addEventListener('load',contain);contain();
-tabs.forEach(t=>t.addEventListener('click',()=>{tabs.forEach(x=>x.setAttribute('aria-selected',x===t));f.src=t.dataset.src;o.href=t.dataset.src;f.title='The Night Shift Gazette, {{date}}, '+t.textContent}));})();
-</script></div>
 </div></section>
 
 <section class="section wrap" id="quick">

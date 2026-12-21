@@ -263,15 +263,11 @@ html:not(.motion) .btn:hover,html:not(.motion) .proof a:hover svg,html:not(.moti
 .about dt.tool .wordmark{font:700 24px/1 News,Georgia,serif;letter-spacing:-.01em}
 @media (max-width:560px){.about dl{grid-template-columns:1fr;row-gap:6px}.about dd{margin-bottom:14px}}
 
-/* The morning paper: the real edition, live */
-.reader{margin-top:44px;border:1px solid #00000040;background:#1a1a17;box-shadow:0 30px 60px -30px #000c,0 2px 6px #0006}
+/* Discord and Slack examples */
 .reader-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:10px 12px;background:#141411;border-bottom:1px solid #ffffff1f}
 .reader-bar [role=tab]{font:600 15px/1 News,Georgia,serif;color:#e9e4d6;background:transparent;border:1px solid #ffffff2e;padding:10px 14px;cursor:pointer}
 .reader-bar [role=tab][aria-selected=true]{background:#efe9dc;color:#141411;border-color:#efe9dc}
-.reader-bar [role=tab]:focus-visible,.reader-open:focus-visible{outline:2px solid #8fb0ff;outline-offset:2px}
-.reader-open{margin-left:auto;font:500 15px/1 News,Georgia,serif;color:#e9e4d6;text-decoration:underline;text-underline-offset:4px;padding:10px 4px}
-.reader iframe{display:block;width:100%;height:min(1100px,86svh);border:0;background:#efe9dc}
-.reader-note{margin:0;padding:12px 16px;font-size:15px;color:#cfc9ba;background:#141411}
+.reader-bar [role=tab]:focus-visible{outline:2px solid #8fb0ff;outline-offset:2px}
 .reader-card{max-width:1200px;margin:48px auto 0}
 .card-bar{justify-content:center;background:transparent;border:0;margin-bottom:16px}
 .reader-card .cards[hidden]{display:none}
@@ -279,4 +275,3 @@ html:not(.motion) .btn:hover,html:not(.motion) .proof a:hover svg,html:not(.moti
 @media (max-width:760px){.reader-card .cards{grid-template-columns:1fr}}
 .reader-card img{width:100%;height:auto;display:block;box-shadow:0 24px 40px -24px #000b}
 .reader-card figcaption{margin-top:12px;color:#e9e4d6;font-size:16px;text-align:center}
-@media (max-width:560px){.reader iframe{height:78svh}.reader-open{margin-left:0}}

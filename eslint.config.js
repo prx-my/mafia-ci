@@ -39,5 +39,10 @@ export default tseslint.config(
     files: ["site/night.js"],
     languageOptions: { globals: { pressPaper: "readonly" } },
   },
+  {
+    // flip.js runs after night.js and shares its motion helpers and Lenis instance.
+    files: ["site/flip.js"],
+    languageOptions: { globals: { quiet: "readonly", still: "readonly", clamp: "readonly", lenis: "readonly" } },
+  },
   { plugins: { regexp }, rules: { "regexp/no-super-linear-backtracking": "error", "regexp/no-super-linear-move": "error" } },
 );

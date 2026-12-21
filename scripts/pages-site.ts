@@ -2,14 +2,14 @@
 //   npm run pages -- [--runs runs] [--out _site]
 // copies the landing page's static files from site/, every runs/<night>/ that has an index.html to
 // <out>/<night>/ (never raw/ or posted.json) and Lenis to <out>/vendor/, then writes <out>/index.html
-// from site/index.html: the latest night in "The morning paper" (the sample edition before the first
-// night) and every night in the archive, newest first. Also robots.txt, sitemap.xml and llms.txt.
+// from site/index.html: the latest night's pages in "The morning paper" (the sample edition before the
+// first night) and every night in the archive, newest first. Also robots.txt, sitemap.xml and llms.txt.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "../src/cli.js";
 import { GAZETTE_PAGES_URL } from "../src/judge/github.js";
-import { nightDate } from "../src/report/gazette-page.js";
+import { caseFileNames, nightDate } from "../src/report/gazette-page.js";
 import type { SavedGazette } from "../src/report/gazette.js";
 import { frontLead } from "../src/notify/cards.js";
 import type { Markup } from "../src/notify/format.js";
@@ -27,13 +27,8 @@ function repoRoot(): string {
   return dir;
 }
 
-/** The edition the reader shows before any night is published, under `<out>/sample/`. */
-const SAMPLE = {
-  a1: "sample/2026-12-20/index.html",
-  a2: "sample/2026-12-20/cases/cookiecutter.html",
-  date: "20 December 2026",
-  note: 'The real edition Mafia CI printed for the cookiecutter case. Scroll inside it, or follow "Continued on Page A2".',
-};
+/** The edition "The morning paper" shows before any night is published: site/sample/<night>/, under `<out>/sample/`. */
+const SAMPLE_NIGHT = "2026-12-20";
 const NO_NIGHTS = '<p>No nights published yet. <a href="#paper">View the cookiecutter example ↑</a></p>';
 
 export interface NightEntry {
@@ -116,36 +111,45 @@ export function renderArchive(entries: readonly NightEntry[]): string {
   return entries.length ? `<ol reversed>\n${entries.map(nightItem).join("\n")}\n</ol>` : NO_NIGHTS;
 }
 
-/** The first case of a night with a page at `<night>/cases/<caseId>.html`, if any. */
-export function firstCasePage(runsDir: string, night: string): string | undefined {
+/** One page of "The morning paper": its printed folio and its URL, relative to the site root. */
+export interface PaperPage {
+  label: string;
+  url: string;
+}
+
+/**
+ * The pages of the edition in `editionDir`, published at `base/`: A1, then each case page that exists
+ * under `cases/`, in `facts.cases` order. Each keeps the folio the front page prints for it (A2 is the
+ * first case), even when a page before it is missing. Just A1 when gazette.json is missing or unreadable.
+ */
+export function paperPages(editionDir: string, base: string): PaperPage[] {
+  const pages: PaperPage[] = [{ label: "A1", url: `${base}/index.html` }];
+  let cases: unknown;
   try {
-    const saved = JSON.parse(readFileSync(join(runsDir, night, "gazette.json"), "utf8")) as SavedGazette;
-    const caseId: unknown = saved.facts.cases[0]?.caseId;
-    if (typeof caseId !== "string" || !caseId || caseId.startsWith(".") || basename(caseId) !== caseId) return undefined;
-    return existsSync(join(runsDir, night, "cases", `${caseId}.html`)) ? `${night}/cases/${encodeURIComponent(caseId)}.html` : undefined;
+    cases = (JSON.parse(readFileSync(join(editionDir, "gazette.json"), "utf8")) as SavedGazette).facts.cases;
   } catch {
-    return undefined;
+    return pages;
   }
+  if (!Array.isArray(cases)) return pages;
+  const ids = cases.map((c: unknown) => {
+    const id = (c as { caseId?: unknown } | null)?.caseId;
+    return typeof id === "string" ? id : undefined;
+  });
+  caseFileNames(ids).forEach((file, i) => {
+    if (existsSync(join(editionDir, "cases", file))) pages.push({ label: `A${i + 2}`, url: `${base}/cases/${encodeURIComponent(file)}` });
+  });
+  return pages;
 }
 
-export interface Reader {
-  /** The front page shown first, relative to the site root. */
-  a1: string;
-  /** The first case page, when there is one. */
-  a2?: string;
-  /** The night's date, as in "20 December 2026". */
-  date: string;
-  note: string;
-}
-
-/** What "The morning paper" shows: the newest night, or the sample edition before any night. */
-export function readerFor(runsDir: string, nights: readonly string[]): Reader {
+/** What "The morning paper" shows: the newest night's pages, or the sample edition's before any night. */
+export function paperFor(runsDir: string, nights: readonly string[], siteDir: string): PaperPage[] {
   const night = nights[0];
-  if (!night) return SAMPLE;
-  const a2 = firstCasePage(runsDir, night);
-  const date = nightDate(night)?.long ?? night;
-  const follow = a2 ? ' Scroll inside it, or follow "Continued on Page A2".' : "";
-  return { a1: `${night}/index.html`, ...(a2 ? { a2 } : {}), date, note: `The latest edition Mafia CI printed, for the night of ${date}.${follow}` };
+  return night ? paperPages(join(runsDir, night), night) : paperPages(join(siteDir, "sample", SAMPLE_NIGHT), `sample/${SAMPLE_NIGHT}`);
+}
+
+/** JSON for a `<script type="application/json">` element: `<`, `>` and `&` escaped, so nothing in it can close the element. */
+export function scriptJson(value: unknown): string {
+  return JSON.stringify(value).replace(/[<>&]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
 /** Fills `{{name}}` in the landing page template; every name must be given. Values are inserted as is. */
@@ -157,17 +161,11 @@ export function fillTemplate(template: string, values: Readonly<Record<string, s
   });
 }
 
-/** The landing page from its template, the reader and the archive. */
-export function renderLanding(template: string, reader: Reader, entries: readonly NightEntry[]): string {
-  const a2Tab = reader.a2
-    ? `<button role="tab" aria-selected="false" aria-controls="readerFrame" data-src="${esc(reader.a2)}">Case page, A2</button>\n`
-    : "";
+/** The landing page from its template, the morning paper's pages and the archive. */
+export function renderLanding(template: string, pages: readonly PaperPage[], entries: readonly NightEntry[]): string {
   return fillTemplate(template, {
     siteUrl: esc(GAZETTE_PAGES_URL),
-    a1: esc(reader.a1),
-    a2Tab,
-    date: esc(reader.date),
-    note: esc(reader.note),
+    pagesJson: scriptJson(pages),
     archive: renderArchive(entries),
   });
 }
@@ -220,7 +218,7 @@ export function buildSite(runsDir: string, outDir: string, options: BuildOptions
     });
   }
   const entries = nights.map((night) => nightEntry(runsDir, night));
-  writeFileSync(join(outDir, "index.html"), renderLanding(readFileSync(templatePath, "utf8"), readerFor(runsDir, nights), entries));
+  writeFileSync(join(outDir, "index.html"), renderLanding(readFileSync(templatePath, "utf8"), paperFor(runsDir, nights, siteDir), entries));
   writeFileSync(join(outDir, "robots.txt"), renderRobots());
   writeFileSync(join(outDir, "sitemap.xml"), renderSitemap(nights));
   cpSync(join(root, "llms.txt"), join(outDir, "llms.txt"));
