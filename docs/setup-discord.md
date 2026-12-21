@@ -42,8 +42,9 @@ npm run bots      # keep running: the buttons, the commands below and the daily 
 npm run gazette   # write and post the latest ended night's Gazette by hand (once per night)
 ```
 
-`npm run bots` registers the slash commands on the server of `DISCORD_CHANNEL_ID` when it starts
-(guild commands appear at once; the invite's `applications.commands` scope covers them):
+`npm run bots` registers the slash commands globally when it starts, so they work in every server
+the bot is added to (the invite's `applications.commands` scope covers them), and clears any older
+copies on the server of `DISCORD_CHANNEL_ID`:
 
 - **`/goodnight [hours]`** (operators) starts the night shift for `hours` (default 6.5, at most 8):
   `node dist/src/cli.js night` in the background with the bot's `--state`, `--runs` and
@@ -55,6 +56,9 @@ npm run gazette   # write and post the latest ended night's Gazette by hand (onc
   says how far it got, with a **Print the early edition** button (operators): the night stops
   after the experiments in progress, checkpoints (a later night resumes it, repeating none), and
   the Gazette of what is done is posted under "Early edition".
+  In any other channel (another server the bot was added to), anyone's `/wakeup` posts a copy of
+  today's paper there once it is out in `DISCORD_CHANNEL_ID`, once per channel per night, from the
+  saved Gazette (no model call). Asked again, it links that copy.
 - **`/nightshift`**: the status line (running or done, cases done, when it is back), privately.
 
 ### The daily schedule

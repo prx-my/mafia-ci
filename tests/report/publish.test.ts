@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { main } from "../../src/cli.js";
 import type { DiscordMessage } from "../../src/notify/discord.js";
-import { publishGazette, startBots, type Connectors } from "../../src/notify/publish.js";
+import { WAKEUP_INTRO } from "../../src/notify/narrator.js";
+import { postPaperElsewhere, publishGazette, readPosted, startBots, type Connectors } from "../../src/notify/publish.js";
 import type { Reviewer } from "../../src/notify/review.js";
 import { appendRecord } from "../../src/store/records.js";
 import { caseRecordPath } from "../../src/workflow/steps.js";
@@ -88,6 +89,24 @@ describe("publishGazette", () => {
     expect(await publishGazette(paths, NIGHT, { env: ENV, out: (l) => lines.push(l), connectors: fake.connectors })).toBe(1);
     expect(lines[0]).toMatch(/still open/);
     expect(fake.discord).toEqual([]);
+  });
+});
+
+describe("postPaperElsewhere", () => {
+  it("posts a copy of the published paper with the wake-up line and records it next to the home ids", async () => {
+    const fake = fakeConnectors();
+    await publishGazette(paths, NIGHT, { env: ENV, out: () => {}, connectors: fake.connectors });
+    const sent: DiscordMessage[] = [];
+    const ids = await postPaperElsewhere(paths, NIGHT, "C2", { send: async (m) => (sent.push(m), { id: `c${sent.length}` }) });
+    expect(sent).toHaveLength(fake.discord.length + 1);
+    expect(JSON.stringify(sent[0])).toContain(WAKEUP_INTRO);
+    const posted = readPosted(paths.runsDir, NIGHT);
+    expect(posted.elsewhere).toEqual({ C2: ids });
+    expect(posted.discord).toHaveLength(fake.discord.length);
+  });
+
+  it("refuses a night with no saved paper", async () => {
+    await expect(postPaperElsewhere(paths, "2026-01-01", "C2", { send: async () => ({ id: "x" }) })).rejects.toThrow(/no saved Gazette/);
   });
 });
 

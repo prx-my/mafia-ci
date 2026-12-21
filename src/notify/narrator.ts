@@ -17,7 +17,12 @@ import {
 export interface Posted {
   discord?: string[];
   slack?: string[];
+  /** Copies posted by /wakeup in other channels (other servers): message ids by channel id. */
+  elsewhere?: Record<string, string[]>;
 }
+
+export const NOT_OUT_YET = "Today's paper isn't out yet. Try /wakeup again after the morning edition.";
+export const CANNOT_POST_HERE = "I couldn't post in this channel. Give Mafia CI permission to view it and send messages, then try again.";
 
 /** One answer to a command or button. */
 export interface Reply {
@@ -77,6 +82,8 @@ const statusLine = (status: NightStatus & { state: "running" | "done" }) => `${s
 export class Narrator {
   private readonly now: () => number;
   private calledIn: number | undefined;
+  /** `<night>:<channel>` copies being posted now, so two quick /wakeups post once. */
+  private readonly copying = new Set<string>();
 
   constructor(private readonly deps: NarratorDeps) {
     this.now = deps.now ?? Date.now;
@@ -159,6 +166,38 @@ export class Narrator {
     return {
       reply: { text: "☀️ Printing the paper…", ephemeral: true },
       follow: () => this.print(status.night, this.calledIn !== undefined ? earlyIntro(this.calledIn) : WAKEUP_INTRO),
+    };
+  }
+
+  /**
+   * /wakeup in a channel other than the home one (another server): once the home paper is out,
+   * anyone gets a copy posted there, once per channel per night; until then, the usual status.
+   */
+  wakeupElsewhere(where: string, asker: Asker, post: (night: string) => Promise<string[]>): Answer {
+    const status = this.status();
+    if (status.state !== "done") return this.wakeup(asker);
+    const posted = this.deps.posted(status.night);
+    if (!isPosted(posted)) return { reply: { text: NOT_OUT_YET, ephemeral: true } };
+    if (posted.elsewhere?.[where]?.length) {
+      const link = asker.link?.(posted);
+      return { reply: { text: link ? `Today's paper is already out: ${link}` : "Today's paper is already out in this channel.", ephemeral: true } };
+    }
+    const key = `${status.night}:${where}`;
+    if (this.copying.has(key)) return { reply: { text: "The paper is being posted here now.", ephemeral: true } };
+    this.copying.add(key);
+    return {
+      reply: { text: "☀️ Printing the paper…", ephemeral: true },
+      follow: async () => {
+        try {
+          await post(status.night);
+          return { text: "The paper is out.", ephemeral: true };
+        } catch (error) {
+          this.deps.log?.(`paper copy for ${where} failed: ${(error as Error).message}`);
+          return { text: CANNOT_POST_HERE, ephemeral: true };
+        } finally {
+          this.copying.delete(key);
+        }
+      },
     };
   }
 

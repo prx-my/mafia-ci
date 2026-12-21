@@ -206,7 +206,7 @@ Mafia CI uses three Omega packages, pinned to `1.5.0` in [package.json](package.
 | Command | Who | What it does |
 |---|---|---|
 | `/goodnight [hours]` | operators | Starts the night shift for `hours` (default 6.5, at most 8) in the background, logging to `runs/<night>/night.log` with timestamps. It answers "🌙 Night falls on the build. Everyone close your eyes. The night shift is out with N cases in the queue and will be back by HH:MM." |
-| `/wakeup` | operators to post | Posts the paper with "☀️ Town, wake up. Here is what happened while you slept." If the night is still out, it says how far it got and offers **Print the early edition**. |
+| `/wakeup` | operators to post; anyone elsewhere | Posts the paper with "☀️ Town, wake up. Here is what happened while you slept." If the night is still out, it says how far it got and offers **Print the early edition**. In any other channel (another server), anyone gets a copy of today's paper once it is out, once per channel. |
 | `/nightshift` | everyone | The status line, privately: running or done, cases done, when it is back. |
 
 **Operators** ([`src/notify/operators.ts`](src/notify/operators.ts)) are listed in `MAFIA_OPERATORS_DISCORD` (user or role ids) and `MAFIA_OPERATORS_SLACK` (user ids). With the list empty, operator actions refuse and say which variable to set; they are never open to everyone.

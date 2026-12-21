@@ -42,7 +42,7 @@ function tonight(state: "running" | "done", done = 2, queued = 7): void {
 
 function fakeNarrator(posted: Posted = {}) {
   const calls = { started: [] as number[], published: [] as [string, string][], signalled: [] as number[] };
-  const out: Posted = { ...posted };
+  const out: Posted = posted;
   const narrator = new Narrator({
     paths,
     benchmarkDir: join(dir, "benchmark"),
@@ -69,7 +69,7 @@ function fakeNarrator(posted: Posted = {}) {
 const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 /** A fake discord.js chat-input or button interaction that records what the bot answered. */
-function discord(opts: { command?: string; hours?: number | null; customId?: string; user?: string; roles?: string[] }) {
+function discord(opts: { command?: string; hours?: number | null; customId?: string; user?: string; roles?: string[]; channel?: string }) {
   const said: { how: string; payload: Record<string, unknown> }[] = [];
   const record = (how: string) => async (payload: object) => void said.push({ how, payload: payload as Record<string, unknown> });
   const fake: DiscordInteraction = {
@@ -77,6 +77,7 @@ function discord(opts: { command?: string; hours?: number | null; customId?: str
     user: { id: opts.user ?? "1", username: "prakhar" },
     member: { roles: opts.roles ?? [] },
     guildId: "G1",
+    channelId: opts.channel ?? "C9",
     isButton: () => Boolean(opts.customId),
     isModalSubmit: () => false,
     isChatInputCommand: () => Boolean(opts.command),
@@ -216,6 +217,75 @@ describe("Discord /wakeup", () => {
     await handleInteraction(unset.fake, noReviewer, bot(narrator, {}));
     expect(unset.last().content).toMatch(/MAFIA_OPERATORS_DISCORD/);
     expect(calls.published).toEqual([]);
+  });
+});
+
+describe("Discord /wakeup in another server's channel", () => {
+  /** A bot whose home channel is C9; copies elsewhere are recorded in `posted.elsewhere` as a real post would. */
+  function elsewhere(posted: Posted, fail = false) {
+    const { narrator, calls } = fakeNarrator(posted);
+    const copies: [string, string, unknown][] = [];
+    const options: BotOptions = {
+      ...bot(narrator),
+      channelFor: async (id) => ({ send: async () => ({ id: `sent-in-${id}` }) }),
+      paperElsewhere: async (night, where, channel) => {
+        copies.push([night, where, channel]);
+        if (fail) throw new Error("Missing Permissions");
+        posted.elsewhere = { ...posted.elsewhere, [where]: ["c1", "c2"] };
+        return ["c1", "c2"];
+      },
+    };
+    return { options, copies, calls };
+  }
+
+  it("posts a copy of today's paper there for anyone, then links it instead of posting again", async () => {
+    tonight("done");
+    const posted: Posted = { discord: ["m1"] };
+    const { options, copies, calls } = elsewhere(posted);
+    const first = discord({ command: "wakeup", user: "2", channel: "C2" });
+    await handleInteraction(first.fake, noReviewer, options);
+    expect(copies.map(([night, where]) => [night, where])).toEqual([[NIGHT, "C2"]]);
+    expect(first.last().content).toBe("The paper is out.");
+    const again = discord({ command: "wakeup", user: "3", channel: "C2" });
+    await handleInteraction(again.fake, noReviewer, options);
+    expect(copies).toHaveLength(1);
+    expect(again.last()).toMatchObject({ content: "Today's paper is already out: https://discord.com/channels/G1/C2/c1", flags: EPHEMERAL });
+    expect(calls.published).toEqual([]);
+  });
+
+  it("posts once when two people ask at the same time", async () => {
+    tonight("done");
+    const { options, copies } = elsewhere({ discord: ["m1"] });
+    await Promise.all([1, 2].map((n) => handleInteraction(discord({ command: "wakeup", user: String(n + 1), channel: "C2" }).fake, noReviewer, options)));
+    expect(copies).toHaveLength(1);
+  });
+
+  it("says the paper isn't out yet until the home channel has it", async () => {
+    tonight("done");
+    const { options, copies } = elsewhere({});
+    const { fake, last } = discord({ command: "wakeup", user: "2", channel: "C2" });
+    await handleInteraction(fake, noReviewer, options);
+    expect(copies).toEqual([]);
+    expect(last()).toMatchObject({ content: "Today's paper isn't out yet. Try /wakeup again after the morning edition.", flags: EPHEMERAL });
+  });
+
+  it("gives the same status while the night is out", async () => {
+    tonight("running");
+    const { options, copies } = elsewhere({});
+    const { fake, last } = discord({ command: "wakeup", user: "2", channel: "C2" });
+    await handleInteraction(fake, noReviewer, options);
+    expect(copies).toEqual([]);
+    expect(last().content).toBe(`The night shift is still out: 2 of 7 cases done. The paper will be ready around ${clock(DEADLINE)}.`);
+  });
+
+  it("says how to fix a channel it can't post in, and records nothing", async () => {
+    tonight("done");
+    const posted: Posted = { discord: ["m1"] };
+    const { options } = elsewhere(posted, true);
+    const { fake, last } = discord({ command: "wakeup", user: "2", channel: "C2" });
+    await handleInteraction(fake, noReviewer, options);
+    expect(last().content).toBe("I couldn't post in this channel. Give Mafia CI permission to view it and send messages, then try again.");
+    expect(posted.elsewhere).toBeUndefined();
   });
 });
 
@@ -409,12 +479,14 @@ describe("Slack commands", () => {
 });
 
 describe("registering the Discord commands", () => {
-  it("sets the guild commands of the configured channel's server on start", async () => {
+  it("registers the commands globally and clears the home server's copies on start", async () => {
     const set: unknown[] = [];
+    const global: unknown[] = [];
     const channel = { guild: { commands: { set: async (data: unknown) => void set.push(data) } } };
     const made: unknown[] = [];
     class Client {
       private ready?: () => void;
+      application = { commands: { set: async (data: unknown) => void global.push(data) } };
       channels = { fetch: async () => channel };
       constructor(options: unknown) {
         made.push(options);
@@ -431,7 +503,8 @@ describe("registering the Discord commands", () => {
     const load = async () => ({ Client, GatewayIntentBits: { Guilds: 1 }, Events: { ClientReady: "ready", InteractionCreate: "interactionCreate" } });
     const { narrator } = fakeNarrator();
     const started = await startDiscordBot({ token: "fake", channelId: "C9" }, noReviewer, load, () => {}, { env: ENV, narrator });
-    expect(set).toEqual([DISCORD_COMMANDS]);
+    expect(global).toEqual([DISCORD_COMMANDS]);
+    expect(set).toEqual([[]]);
     expect(made).toEqual([{ intents: [1], rest: { makeRequest: globalThis.fetch } }]);
     expect(DISCORD_COMMANDS.map((c) => c.name)).toEqual(["goodnight", "wakeup", "nightshift"]);
     await started.stop();

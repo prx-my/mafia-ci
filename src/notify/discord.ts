@@ -43,6 +43,10 @@ export interface BotOptions {
   narrator?: Narrator;
   /** The configured channel (set by the bot). */
   channelId?: string;
+  /** A channel the bot can post in, by id (set by the Discord bot). */
+  channelFor?: (id: string) => Promise<DiscordChannel>;
+  /** Posts a copy of the night's paper to `channel` (id `where`) and records it; the message ids. */
+  paperElsewhere?: (night: string, where: string, channel: DiscordChannel) => Promise<string[]>;
 }
 
 export interface DiscordConfig {
@@ -335,6 +339,7 @@ export interface DiscordInteraction {
   /** The member's roles: ids from the API, or discord.js's role manager. */
   member?: { roles?: readonly string[] | { cache: { keys(): Iterable<string> } } } | null;
   guildId?: string | null;
+  channelId?: string | null;
   isButton(): boolean;
   isModalSubmit(): boolean;
   isChatInputCommand?(): boolean;
@@ -463,6 +468,19 @@ async function handleCommand(interaction: DiscordInteraction, bot: BotOptions): 
   if (interaction.commandName === "goodnight") {
     await interaction.reply(replyPayload(narrator.goodnight(interaction.options?.getNumber("hours"), asker)));
   } else if (interaction.commandName === "wakeup") {
+    const where = interaction.channelId;
+    const { channelFor, paperElsewhere } = bot;
+    if (where && bot.channelId && where !== bot.channelId && channelFor && paperElsewhere) {
+      const here: Asker = {
+        ...asker,
+        link: (posted) => {
+          const first = posted.elsewhere?.[where]?.[0];
+          return first && interaction.guildId ? `https://discord.com/channels/${interaction.guildId}/${where}/${first}` : undefined;
+        },
+      };
+      await answerWith(interaction, narrator.wakeupElsewhere(where, here, async (night) => paperElsewhere(night, where, await channelFor(where))));
+      return;
+    }
     await answerWith(interaction, narrator.wakeup(asker));
   } else if (interaction.commandName === "nightshift") {
     await interaction.reply(replyPayload(narrator.nightshift()));
@@ -527,14 +545,20 @@ export interface DiscordClient {
   login(token: string): Promise<unknown>;
   destroy(): Promise<void> | void;
   channels: { fetch(id: string): Promise<unknown> };
+  /** Set once the client is ready. */
+  application?: { commands: { set(data: readonly object[]): Promise<unknown> } } | null;
 }
 
-/** Registers the slash commands as guild commands of the configured channel's guild. */
+/**
+ * Registers the slash commands globally, so they work in every server the bot is added to, and
+ * clears the guild copies an older version registered on the configured channel's server.
+ */
 export async function registerDiscordCommands(client: DiscordClient, channelId: string): Promise<void> {
+  if (!client.application) throw new Error("the Discord client has no application, so /goodnight, /wakeup and /nightshift are not registered");
+  await client.application.commands.set(DISCORD_COMMANDS);
   const channel = (await client.channels.fetch(channelId)) as { guild?: { commands?: { set(data: readonly object[]): Promise<unknown> } } } | null;
-  const commands = channel?.guild?.commands;
-  if (!commands) throw new Error(`Discord channel ${channelId} is not in a server, so /goodnight, /wakeup and /nightshift are not registered`);
-  await commands.set(DISCORD_COMMANDS);
+  // Without this, the home server would list every command twice (guild and global).
+  await channel?.guild?.commands?.set([]);
 }
 
 export type ModuleLoader = (name: string) => Promise<unknown>;
@@ -570,13 +594,20 @@ export async function connectDiscord(
   const close = async () => {
     await client.destroy();
   };
-  const channel = (await client.channels.fetch(config.channelId)) as { send?: (message: DiscordMessage) => Promise<{ id: string }> } | null;
-  if (!channel || typeof channel.send !== "function") {
+  try {
+    return { channel: await sendableChannel(client, config.channelId), close };
+  } catch (error) {
     await close();
-    throw new Error(`Discord channel ${config.channelId} is not a text channel the bot can post in`);
+    throw error;
   }
+}
+
+/** The text channel `id`, for posting; throws when it isn't one the bot can post in. */
+async function sendableChannel(client: DiscordClient, id: string): Promise<DiscordChannel> {
+  const channel = (await client.channels.fetch(id)) as { send?: (message: DiscordMessage) => Promise<{ id: string }> } | null;
+  if (!channel || typeof channel.send !== "function") throw new Error(`Discord channel ${id} is not a text channel the bot can post in`);
   const send = channel.send.bind(channel);
-  return { channel: { send: (message) => send(message) }, close };
+  return { send: (message) => send(message) };
 }
 
 /**
@@ -591,7 +622,7 @@ export async function startDiscordBot(
   bot: BotOptions = {},
 ): Promise<{ stop: () => Promise<void> }> {
   const { client, mod } = await login(config, load);
-  const options: BotOptions = { ...bot, channelId: config.channelId };
+  const options: BotOptions = { ...bot, channelId: config.channelId, channelFor: (id) => sendableChannel(client, id) };
   if (bot.narrator) {
     try {
       await registerDiscordCommands(client, config.channelId);

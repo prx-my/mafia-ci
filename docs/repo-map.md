@@ -246,7 +246,7 @@ Vitest, one folder per `src/` folder. Tests run offline with fakes (`tests/workf
 | Where is a second Tirion call avoided after a crash? | `EffectJournal` in `src/store/effects.ts` and the reconcile step in `runTirion`, `src/tirion/worker.ts`. |
 | Which test proves the plug test? | `tests/workflow/resume.docker.test.ts` (real Docker: SIGKILL mid-investigation, no repeated experiment) and `tests/workflow/resume.test.ts` (the same with fakes). The recovery table is tested in `tests/workflow/cli.test.ts`. |
 | Where is the plug test itself? | `runPlugTest` in `src/cli.ts`, run by `npm run plug-test`. |
-| Where are Discord commands registered? | `registerDiscordCommands` and `DISCORD_COMMANDS` in `src/notify/discord.ts` (on the guild of `DISCORD_CHANNEL_ID`, when `npm run bots` starts). |
+| Where are Discord commands registered? | `registerDiscordCommands` and `DISCORD_COMMANDS` in `src/notify/discord.ts` (globally, when `npm run bots` starts; copies of the paper in other channels: `postPaperElsewhere` in `src/notify/publish.ts`). |
 | Where are Slack commands handled? | `registerSlackCommands` in `src/notify/slack.ts`; declared in `slack/manifest.yml`. |
 | Where is the Gazette's HTML made? | Page A1: `renderGazettePage` in `src/report/gazette-page.ts` with `src/report/newspaper.ts`. Pages A2+: `renderCasePage` in `src/report/case-page.ts`, written by `writeEvidencePages` in `src/report/evidence-page.ts`. |
 | Where is the Gazette's Markdown and data made? | `buildGazette`, `renderGazette` and `saveGazette` in `src/report/gazette.ts`. |

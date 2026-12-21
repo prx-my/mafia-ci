@@ -18,7 +18,7 @@ import { NightBudget } from "../workflow/budget.js";
 import { scheduleConfig, startSchedule } from "../workflow/schedule.js";
 import type { NightPaths } from "../workflow/night.js";
 import { connectDiscord, discordConfig, postGazetteToDiscord, startDiscordBot, type DiscordChannel, type DiscordConfig } from "./discord.js";
-import { Narrator, type Posted } from "./narrator.js";
+import { Narrator, WAKEUP_INTRO, type Posted } from "./narrator.js";
 import { createReviewer, nightIsOpen, type Reviewer } from "./review.js";
 import { connectSlack, postGazetteToSlack, slackConfig, startSlackBot, type SlackConfig, type SlackPoster } from "./slack.js";
 
@@ -73,6 +73,19 @@ function markPosted(runsDir: string, night: string, posted: Posted): void {
   renameSync(`${file}.tmp`, file);
 }
 
+/**
+ * Posts a copy of a night's published paper to another Discord channel (another server's
+ * /wakeup) from the saved Gazette, so no model is called, and records it in posted.json.
+ */
+export async function postPaperElsewhere(paths: NightPaths, night: string, where: string, channel: DiscordChannel): Promise<string[]> {
+  const saved = readSavedGazette(paths.runsDir, night);
+  if (!saved) throw new Error(`night ${night} has no saved Gazette to copy`);
+  const ids = await postGazetteToDiscord(saved.facts, channel, saved.prose, { intro: WAKEUP_INTRO });
+  const posted = readPosted(paths.runsDir, night);
+  markPosted(paths.runsDir, night, { ...posted, elsewhere: { ...posted.elsewhere, [where]: ids } });
+  return ids;
+}
+
 export interface PublishOptions {
   env: Env;
   out: (line: string) => void;
@@ -100,7 +113,7 @@ export async function publishGazette(paths: NightPaths, night: string, opts: Pub
   const posted = readPosted(paths.runsDir, night);
   let code = 0;
 
-  const post = async (where: keyof Posted, configure: () => unknown, send: () => Promise<string[]>) => {
+  const post = async (where: "discord" | "slack", configure: () => unknown, send: () => Promise<string[]>) => {
     try {
       configure();
     } catch (error) {
@@ -185,7 +198,11 @@ export async function startBots(
           log: opts.out,
         })
       : undefined);
-  const bot = { env: opts.env, ...(narrator ? { narrator } : {}) };
+  const bot = {
+    env: opts.env,
+    ...(narrator ? { narrator } : {}),
+    paperElsewhere: (night: string, where: string, channel: DiscordChannel) => postPaperElsewhere(paths, night, where, channel),
+  };
   const bots: Bots = { discord: startDiscordBot, slack: startSlackBot, ...opts.bots };
   const stops: (() => Promise<void>)[] = [];
   const problems: string[] = [];
