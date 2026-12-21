@@ -8,7 +8,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } f
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EvidenceRow } from "../detective/investigate.js";
-import { plainWords } from "../notify/cards.js";
+import { plainWords, proofRows } from "../notify/cards.js";
 import { offlineLead, shortReason, verdictCopy } from "./copy.js";
 import { AWAITING_REVIEW, awaitsReview, checkProse, type GazetteCase, type GazetteCounts, type GazetteFacts, type GazetteProse, type MissedTest } from "./gazette.js";
 import { clockTime } from "./night-log.js";
@@ -575,6 +575,7 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
       caption: `<strong>The office at night.</strong> ${esc(quiet ? "No test was caught breaking another." : "No project was checked.")}${esc(cost)}`,
     };
   }
+  const clipping = lead ? exhibit(lead.c) : "";
   html.push(
     `<section aria-labelledby="lead">`,
     `<div class="headline">`,
@@ -585,6 +586,7 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
     `<div>`,
     `<div class="byline">${esc(story.byline)}</div>`,
     `<div class="copy">${story.paragraphs.map((p) => `<p>${esc(p)}</p>`).join("")}</div>`,
+    ...(clipping ? [clipping] : []),
     `</div>`,
     `<figure><div class="photo"><img src="assets/${story.photo}" width="1672" height="941" style="height:auto" alt="${esc(story.alt)}"></div>`,
     `<figcaption>${story.caption}</figcaption></figure>`,
@@ -647,6 +649,21 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
     ``,
   );
   return html.join("\n");
+}
+
+/**
+ * The lead's evidence clipping, "Exhibit A · how we know": the case card's proof rows (alone, after
+ * the culprit, swapped), pasted under the story. "" when the case has no proof rows.
+ */
+function exhibit(c: GazetteCase): string {
+  const rows = proofRows(c);
+  if (!rows.length) return "";
+  return [
+    `<div class="exhibit" role="group" aria-label="Exhibit A, how we know">`,
+    `<p>Exhibit A · how we know</p>`,
+    `<ul>${rows.map((r) => `<li><span>${esc(r.label)}</span> <b>${r.pass ? "✔" : "✘"} ${esc(r.result)}</b></li>`).join("")}</ul>`,
+    `</div>`,
+  ].join("");
 }
 
 type ScoreLike = { victims: number; found: number; wrongCulprit: number; falsePositive: number; missed?: number };

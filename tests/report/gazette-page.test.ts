@@ -98,6 +98,21 @@ describe("page A1: the cookiecutter night", () => {
     expect(offline).toContain("<p class=\"bottom\">Filed by the night shift.");
   });
 
+  it("pastes the lead's proof under its story as an evidence clipping, in the text column", () => {
+    const clipping =
+      '<div class="exhibit" role="group" aria-label="Exhibit A, how we know"><p>Exhibit A · how we know</p><ul>' +
+      "<li><span>Run it alone</span> <b>✔ passes 5 of 5</b></li>" +
+      "<li><span>Run it after the culprit</span> <b>✘ fails 5 of 5</b></li>" +
+      "<li><span>Swap their order</span> <b>✔ passes</b></li></ul></div>";
+    for (const html of [offline, prose]) {
+      expect(html.match(/class="exhibit"/g)).toHaveLength(1);
+      // Inside the lead's text column: after the story copy, before the column closes and the art begins.
+      const column = html.slice(html.indexOf('<div class="lead">'), html.indexOf('<figure><div class="photo">'));
+      expect(column).toContain(`</div>\n${clipping}\n</div>\n`);
+      expect(column.indexOf('<div class="copy">')).toBeLessThan(column.indexOf(clipping));
+    }
+  });
+
   it("tells it in the model's words when its prose passed the checks", () => {
     expect(prose).toContain('<h2 id="lead">A stray folder trips up Cookiecutter</h2>');
     expect(prose).toContain('<p class="deck">Two tests tried to create the same directory. A cleanup fix passed all 8 local checks.</p>');
@@ -153,6 +168,8 @@ describe("page A1: night shapes", () => {
     expect(html).toContain('<p class="deck">One case in 12 test runs.</p>');
     expect(blotter(html)).toEqual(["Every test in Regex4ocr passed in every order."]);
     expect(html).toContain('<a href="cases/regex4ocr.html" class="jump">Continued on Page A2</a>');
+    expect(html).not.toContain('class="exhibit"');
+    expect(renderGazettePage({ night: "2026-12-21", counts, cases: [], needsAttention: [] })).not.toContain('class="exhibit"');
   });
 
   it("puts the cases that need a human first, saying what to do, then the night's order", () => {
@@ -220,6 +237,30 @@ describe("page A1: safety", () => {
     expect(page).toContain('href="cases/case-01.html"');
     // No attribute named onerror: quoted values (escaped text) set aside.
     for (const tag of page.match(/<[a-z][^>]*>/g) ?? []) expect(tag.replace(/"[^"]*"/g, '""')).not.toMatch(/\sonerror=/);
+  });
+
+  it("builds the lead's evidence clipping from counts only, escaping hostile evidence", () => {
+    const evil = `<img src=x onerror="alert(1)">`;
+    const facts = ccFacts(join(ROOT, "evil-exhibit"));
+    const first = facts.cases[0] as GazetteCase;
+    const id = (x: string) => `${x}${evil}`;
+    facts.cases[0] = {
+      ...first,
+      victim: id(first.victim ?? ""),
+      culprits: first.culprits.map(id),
+      evidence: first.evidence.map((row) => ({ ...row, order: row.order.map(id) })),
+    };
+    const page = renderGazettePage(facts);
+    const clipping = page.slice(page.indexOf('<div class="exhibit"'), page.indexOf("</ul></div>", page.indexOf('<div class="exhibit"')));
+    expect(clipping).toContain("<li>");
+    expect(clipping).not.toContain("<img");
+    expect(clipping).not.toContain("onerror");
+    // Every row's text is plain words, marks and numbers, with no markup of its own.
+    for (const [, label, result] of clipping.matchAll(/<li><span>([^<]*)<\/span> <b>([^<]*)<\/b><\/li>/g)) {
+      expect(label).toMatch(/^[A-Za-z ]+$/);
+      expect(result).toMatch(/^[✔✘] (passes|fails)( \d+ of \d+)?$/);
+    }
+    expect(page).not.toContain("<img src=x");
   });
 
   it("loads nothing from the network and links out only to validated pull requests", () => {
