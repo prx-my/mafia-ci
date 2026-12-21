@@ -108,7 +108,6 @@ h1 span:last-child{font-size:.885em;line-height:1.06}
 .about{margin:auto;grid-template-columns:30% 31% 29%;gap:5%;align-items:start}
 .about h2,.faq h2{font-size:clamp(37px,3.55vw,50px)}
 .about img{height:100%;object-fit:cover;object-position:87%}
-.about dl{grid-template-columns:max-content 1fr;gap:10px 15px}
 .about p,.about dl{font-size:17px}
 .questions img{margin:32px 0;width:140px;clip-path:circle(49%)}
 footer .wrap{padding-bottom:62px}
@@ -251,17 +250,20 @@ html:not(.motion) .btn:hover,html:not(.motion) .proof a:hover svg,html:not(.moti
 }
 
 /* Built with: official logos, unmodified (no crop, no recolour), sized to read */
-.about dl{grid-template-columns:200px 1fr;align-items:center;row-gap:22px}
+.about dl{display:block;margin-top:24px}
+.about dt.tool{padding-top:18px;border-top:1px solid var(--line)}
+.about dt.tool:first-child{border-top:0;padding-top:0}
+.about dd{margin:6px 0 18px;line-height:1.4}
+.about dd:last-child{margin-bottom:0}
 .about dt.tool{display:flex;align-items:center}
-.about dt.tool a{display:inline-flex;align-items:center;gap:12px;color:inherit;text-decoration:none}
+.about dt.tool a{display:inline-flex;height:44px;align-items:center;gap:12px;color:inherit;text-decoration:none}
 .about dt.tool img{display:block;width:auto;flex:none;object-fit:contain;object-position:left center;margin:0;max-width:none}
-.about dt.tool img[alt=SonarQube]{height:44px}
-.about dt.tool img[alt=Docker]{height:26px}
+.about dt.tool img[alt=SonarQube]{height:46px}
+.about dt.tool img[alt=Docker]{height:22px}
 .about dt.tool img[alt=Tirion]{height:30px}
 .about dt.tool img[alt="Future AGI"]{height:22px;padding:9px;background:#141411;border-radius:6px;box-sizing:content-box}
 .about dt.tool span{font:700 22px/1 News,Georgia,serif}
 .about dt.tool .wordmark{font:700 24px/1 News,Georgia,serif;letter-spacing:-.01em}
-@media (max-width:560px){.about dl{grid-template-columns:1fr;row-gap:6px}.about dd{margin-bottom:14px}}
 
 /* Discord and Slack examples */
 .reader-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:10px 12px;background:#141411;border-bottom:1px solid #ffffff1f}
