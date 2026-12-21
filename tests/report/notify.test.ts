@@ -562,6 +562,7 @@ describe("connecting with a fake library", () => {
     expect(started).toBe(0);
     expect(made[0]).toEqual({ token: "b", appToken: "a", socketMode: true });
     expect(posted).toHaveLength(1);
+    expect(posted[0]).toEqual({ channel: "C1", text: "x", blocks: [], unfurl_links: false, unfurl_media: false });
   });
 
   it("explains a library that is not installed", async () => {

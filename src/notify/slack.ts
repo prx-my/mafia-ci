@@ -432,7 +432,7 @@ export interface BoltModule {
 }
 export interface BoltApp extends SlackApp {
   client: {
-    chat: { postMessage(args: { channel: string } & SlackMessage): Promise<{ ts?: string }> };
+    chat: { postMessage(args: { channel: string; unfurl_links?: boolean; unfurl_media?: boolean } & SlackMessage): Promise<{ ts?: string }> };
     files?: { uploadV2(args: { file: string; filename: string; title?: string }): Promise<unknown> };
   };
   start(): Promise<unknown>;
@@ -444,12 +444,15 @@ async function boltApp(config: SlackConfig, load: ModuleLoader): Promise<BoltApp
   return new App({ token: config.botToken, appToken: config.appToken, socketMode: true });
 }
 
-/** A poster for the configured workspace (Web API through the app's client; no socket is opened). */
+/**
+ * A poster for the configured workspace (Web API through the app's client; no socket is opened).
+ * Every message goes out without link or media previews, so GitHub previews don't bury the cards.
+ */
 export async function connectSlack(config: SlackConfig, load: ModuleLoader = importModule): Promise<SlackPoster> {
   const app = await boltApp(config, load);
   const files = app.client.files;
   return {
-    postMessage: (args) => app.client.chat.postMessage(args),
+    postMessage: (args) => app.client.chat.postMessage({ ...args, unfurl_links: false, unfurl_media: false }),
     ...(files
       ? {
           uploadImage: async (file: string, filename: string) => {
