@@ -18,7 +18,12 @@ export const MODEL_PROVIDER_ID = `anthropic:${CLAUDE_MODEL}`;
  * The per-run spend cap for every agent run: $1.50, refused before dispatch (block mode).
  * The shared $15 night cap is the workflow's job: it sums each run's recorded `costUsd`.
  */
-export const RUN_SPEND_BUDGET: OmegaSpendBudgetPolicy = Object.freeze({ maxRunUsd: 1.5, mode: "block" });
+export const RUN_SPEND_BUDGET: OmegaSpendBudgetPolicy = Object.freeze({
+  maxRunUsd: 1.5,
+  mode: "block",
+  // Without it Omega caps every call at 1,024 output tokens, because its catalog has no limit for this model.
+  reserveOutputTokens: 8192,
+});
 
 /** Recorded in place of a model decision when there is no Anthropic key. */
 export const SKIPPED_NO_KEY = "skipped: no key";
@@ -32,6 +37,8 @@ export interface ModelDeps {
   provider?: ModelProvider;
   /** Environment for the `ANTHROPIC_API_KEY` lookup (default: `process.env`). */
   env?: Readonly<Record<string, string | undefined>>;
+  /** The `fetch` Claude's provider calls the API with (default: the global one); tests record requests with it. */
+  fetch?: typeof fetch;
 }
 
 /** Who made a decision: the agent's model, a deterministic stop rule, or the default because there is no key. */
@@ -69,6 +76,8 @@ export function resolveProvider(deps: ModelDeps = {}): ModelProvider | undefined
     model: CLAUDE_MODEL,
     authMode: "apiKey",
     token: () => key,
+    maxTokens: 8192,
+    ...(deps.fetch ? { fetch: deps.fetch } : {}),
   });
 }
 

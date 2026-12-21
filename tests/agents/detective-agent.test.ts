@@ -67,7 +67,7 @@ describe("classifyLeak", () => {
   });
 
   it("caps each run at $1.50 in block mode", () => {
-    expect(RUN_SPEND_BUDGET).toEqual({ maxRunUsd: 1.5, mode: "block" });
+    expect(RUN_SPEND_BUDGET).toEqual({ maxRunUsd: 1.5, mode: "block", reserveOutputTokens: 8192 });
   });
 
   it("refuses a call over the per-run cap before it reaches the model", async () => {
