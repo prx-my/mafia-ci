@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - "runs/**"
+      - "site/**"
+      - "scripts/pages-site.ts"
+      - "package.json"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -27,7 +30,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # Copies every runs/<night>/ with an index.html to _site/<night>/ (never raw/) and writes _site/index.html.
+      # Copies site/ and every runs/<night>/ with an index.html to _site/<night>/ (never raw/ or posted.json),
+      # and writes the landing page _site/index.html, robots.txt, sitemap.xml and llms.txt.
       - run: npm run pages -- --runs runs --out _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
