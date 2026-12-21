@@ -64,7 +64,7 @@ describe("buildGazette", () => {
       repeated: 0,
       costUsd: 3.25,
     });
-    expect(facts.cases.map((c) => c.caseId)).toEqual(["mdutils", "odrepo", "localonly", "flaky", "brit", "broken", "crashed"]);
+    expect(facts.cases.map((c) => c.caseId)).toEqual(["mdutils", "localonly", "odrepo", "flaky", "brit", "broken", "crashed"]);
     expect(facts.cases.find((c) => c.caseId === "crashed")).toMatchObject({ verdict: "failed", reasons: ["docker died"] });
     expect(facts.cases[0]).toMatchObject({ pr: { number: 42 }, gate: "OK", checks: { passed: 2, total: 2 }, attempts: 1 });
   });
@@ -96,6 +96,20 @@ describe("buildGazette", () => {
     expect(awaitsReview({ caseId: "a", verdict: "repaired" })).toBe(false);
     expect(awaitsReview({ caseId: "a", verdict: "verified-locally:no-gate", pr })).toBe(false);
     expect(reviewedCases([{ event: "review", action: "approve", ok: true }, { event: "case", caseId: "b" }])).toEqual(new Set());
+  });
+
+  it("lists the cases strongest first, keeping the night's order within a rank", () => {
+    const records = nightRecords();
+    const pick = (id: string, caseId: string) => ({ ...records.find((r) => r.caseId === id)!, caseId });
+    const ids = ["skipped", "proven", "novictims", "repaired"];
+    const cases = [
+      pick("broken", "skipped"),
+      pick("odrepo", "proven"),
+      { ...pick("flaky", "novictims"), verdict: "no victims" },
+      pick("mdutils", "repaired"),
+    ];
+    const log = ids.map((caseId, i) => ({ at: `${NIGHT}T01:0${i}:00.000Z`, event: "case", caseId, verdict: "x" }));
+    expect(buildGazette(night({ cases, log })).cases.map((c) => c.caseId)).toEqual(["repaired", "proven", "skipped", "novictims"]);
   });
 
   it("ignores a case record whose case did not finish this night", () => {

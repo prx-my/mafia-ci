@@ -318,6 +318,14 @@ function unfinishedCase(caseId: string, log: readonly Record<string, unknown>[])
   };
 }
 
+/** A case's rank in the paper, strongest first: repaired, fix ready, proven pair, then the rest. */
+function strength(c: GazetteCase): number {
+  if (c.verdict === "repaired") return 0;
+  if (c.verdict === "verified-locally:no-gate") return 1;
+  if (c.victim && c.culprits.length > 0) return 2;
+  return 3;
+}
+
 /**
  * The Gazette's facts for one night: pure counts and case summaries, taken only from the
  * recorded log, case records, experiment and spend ledgers. Nothing here is written by a model.
@@ -331,6 +339,7 @@ export function buildGazette(night: NightData): GazetteFacts {
     const log = nightLog(c, night.log, night.runs ?? [], night.repeats);
     return log.length ? { ...c, log } : c;
   });
+  cases.sort((a, b) => strength(a) - strength(b));
   const count = (test: (c: GazetteCase) => boolean) => cases.filter(test).length;
   const counts: GazetteCounts = {
     experiments: night.experiments,
