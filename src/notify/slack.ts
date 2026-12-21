@@ -95,6 +95,25 @@ const preformatted = (heading: string, rest: string, body: string): SlackBlock =
 });
 const urlButton = (text: string, url: string) => ({ type: "button", text: plain(text), url });
 
+const isDiffHeader = (line: string) => line === "---" || line === "+++" || line.startsWith("--- ") || line.startsWith("+++ ");
+
+/**
+ * Slack can't colour text, so each diff line is marked instead: 🟥 replaces a removed line's "-",
+ * 🟩 an added line's "+", and two spaces any other line's first character, which keeps the code
+ * lined up. `---`/`+++` file headers and empty lines stay as they are.
+ */
+export function markDiff(excerpt: string): string {
+  return excerpt
+    .split("\n")
+    .map((line) => {
+      if (!line || isDiffHeader(line)) return line;
+      if (line.startsWith("-")) return `🟥${line.slice(1)}`;
+      if (line.startsWith("+")) return `🟩${line.slice(1)}`;
+      return `  ${line.slice(1)}`;
+    })
+    .join("\n");
+}
+
 /** Image ids from `files.uploadV2`; a missing one means the block is posted without its image. */
 export interface SlackImages {
   title?: string;
@@ -152,7 +171,7 @@ export function caseBlocks(c: GazetteCase, night: string, opts: { n?: number; im
     blocks.push(divider(), { ...section(slackWhoText(who)), ...accessory });
     const rows = proofRows(c);
     if (rows.length) blocks.push(preformatted("🔬 How we know", "", proofTable(rows, false)));
-    if (c.fix) blocks.push(preformatted("🛠️ The fix", ` · ${FIX_SUMMARY}`, c.fix.excerpt));
+    if (c.fix) blocks.push(preformatted("🛠️ The fix", ` · ${FIX_SUMMARY}`, markDiff(c.fix.excerpt)));
     const checks = checksSummary(c);
     blocks.push(divider());
     if (checks) blocks.push(context(checksHeadline(checks, SLACK), ...(checks.names.length ? [SLACK.text(checks.names.join(" · "))] : [])));

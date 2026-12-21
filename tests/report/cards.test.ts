@@ -23,6 +23,7 @@ import {
   SLACK_LIMITS,
   caseBlocks,
   connectSlack,
+  markDiff,
   postGazetteToSlack,
   registerSlackHandlers,
   slackEvidenceReply,
@@ -459,12 +460,22 @@ describe("Slack cards", () => {
     const json = JSON.stringify(blocks);
     expect(json).toContain(`<${BLOB}/test_determine_repo_dir_finds_subdirectories.py|finds_subdirectories.py>`);
     expect(json).toContain("Run it alone              ✔ passes 5 of 5\\nRun it after the culprit  ✘ fails 5 of 5\\nSwap their order          ✔ passes");
-    expect(json).toContain("+    os.makedirs(cloned_cookiecutter_path, exist_ok=True)");
+    expect(json).toContain("🟩    os.makedirs(cloned_cookiecutter_path, exist_ok=True)");
+    expect(json).not.toContain("+    os.makedirs(cloned_cookiecutter_path, exist_ok=True)");
     expect(json).toContain("✅ *All checks have passed* · 8 successful checks");
     expect(json).not.toContain("\\u001b");
     const actions = blocks.find((b) => b.type === "actions") as unknown as { elements: { action_id?: string; url?: string }[] };
     expect(actions.elements.map((e) => e.action_id ?? e.url)).toEqual(["mafia_evidence", `${BLOB}/test_determine_repo_dir_finds_subdirectories.py`]);
     checkSlackLimits(blocks);
+  });
+
+  it("marks removed and added diff lines with red and green squares", () => {
+    expect(markDiff("-    return x")).toBe("🟥    return x");
+    expect(markDiff("+    yield x")).toBe("🟩    yield x");
+    expect(markDiff("     x = 1")).toBe("      x = 1");
+    expect(markDiff("+")).toBe("🟩");
+    expect(markDiff("--- a/test_x.py\n+++ b/test_x.py")).toBe("--- a/test_x.py\n+++ b/test_x.py");
+    expect(markDiff("@@ -1,2 +1,3 @@\n import os\n+import shutil\n")).toBe("  @ -1,2 +1,3 @@\n  import os\n🟩import shutil\n");
   });
 
   it("builds the front page with the uploaded title art", () => {
