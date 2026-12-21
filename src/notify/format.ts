@@ -42,12 +42,21 @@ const unmention = (value: string) => value.replace(/@/g, `@${ZWSP}`).replace(/</
 const LABEL_FORMATS = /[*~|]|(?<!\w)_|_(?!\w)/;
 
 /**
+ * Brackets Discord keeps inside a label: each `[` closed by a `]` before the next `[`, with no nesting
+ * and no backslash, as in a parametrized test id like test_parse[a-b].
+ */
+const BALANCED_BRACKETS = /^(?:\[[^[\]\\]*\]|[^[\]\\])*$/;
+
+/**
  * A masked link's label as Discord shows it. Discord keeps backslashes in a label, so only what can end
- * the link (`[`, `]`, a backslash before them) is escaped; a label that could format is shown as code,
- * which Discord renders inside a link (see nodeLink in discord.ts).
+ * the link (`[`, `]`, a backslash before them) is escaped. Discord's parser accepts brackets balanced one
+ * level deep inside a label, so those are left alone and test_parse[a-b] shows without backslashes; a `]`
+ * followed by `(` is still escaped, so a label can never hold a link of its own. A label that could
+ * format is shown as code, which Discord renders inside a link (see nodeLink in discord.ts).
  */
 function discordLabel(label: string): string {
-  const closed = (value: string) => value.replace(/[\\[\]]/g, "\\$&");
+  const balanced = BALANCED_BRACKETS.test(label) && !label.includes("](");
+  const closed = (value: string) => (balanced ? value : value.replace(/[\\[\]]/g, "\\$&"));
   if (LABEL_FORMATS.test(label)) return `\`${closed(unmention(label.replace(/`/g, "'")))}\``;
   return closed(unmention(label)).replace(/`/g, "\\`");
 }

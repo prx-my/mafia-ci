@@ -25,6 +25,16 @@ describe("DISCORD.link", () => {
     expect(inner.replace(/\\(.)/g, "$1")).toBe(label);
   });
 
+  it("leaves brackets balanced one level deep as they are", () => {
+    expect(DISCORD.link("test_parse[a-b]", URL)).toBe(`[test_parse[a-b]](${URL})`);
+    expect(DISCORD.link("_x[1]", URL)).toBe(`[\`_x[1]\`](${URL})`);
+  });
+
+  it.each(["a]b", "a[b[c]]", "a[b]\\c"])("escapes the brackets in unbalanced %j", (label) => {
+    const inner = discordLabel(DISCORD.link(label, URL));
+    expect(inner).toBe(label.replace(/[\\[\]]/g, "\\$&"));
+  });
+
   it("pings nobody", () => {
     const link = DISCORD.link("@everyone <@123> @here", URL);
     expect(link).not.toMatch(/@everyone|@here|<@/);
