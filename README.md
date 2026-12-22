@@ -4,6 +4,8 @@
 
 **Mafia CI finds the test that breaks your other tests, proves it, fixes it with Tirion, and has SonarQube check the fix, overnight.**
 
+**[Watch the demo on YouTube](https://youtu.be/xy6tGGhCGas)** (2:56): the real night, Tirion at work, the pull-the-plug test and the morning paper.
+
 [![CI](https://github.com/prx-my/mafia-ci/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/prx-my/mafia-ci/actions/workflows/ci.yml)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=prx-my_mafia-ci&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=prx-my_mafia-ci)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
