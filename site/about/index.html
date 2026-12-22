@@ -102,10 +102,27 @@
 </div>
 </section>
 
+<section class="section wrap spread" id="pyro5" aria-labelledby="pyro5-title">
+<div>
+<h2 id="pyro5-title">A new bug, now fixed</h2>
+<p>One Pyro5 test registered a class and left an id on it, so another test failed when it ran later. We found no earlier report of it. Pyro5’s owner merged the fix the same day it was sent.</p>
+<div class="actions"><a class="btn" href="https://github.com/irmen/Pyro5/pull/121">See the merged fix ↗</a>
+<a class="btn outline" href="../2026-12-22/cases/pyro5-main.html">Read the case</a></div>
+</div>
+<div>
+<dl class="figures">
+<div><dt>04:54</dt><dd>the night proves which test caused it</dd></div>
+<div><dt>15:49</dt><dd>a person sends the fix, written by Tirion</dd></div>
+<div><dt>23:25</dt><dd>Pyro5’s owner merges it</dd></div>
+</dl>
+<p>Times are IST, on 22 December 2026. An earlier run had already found the bug.</p>
+</div>
+</section>
+
 <section class="section wrap spread" id="after" aria-labelledby="after-title">
 <h2 id="after-title">After the night</h2>
 <div>
-<p>A person then chose what to send to the real projects: 11 reports and 10 pull requests. As of 22 December 2026, <a href="https://github.com/clapeyre/h5nav/pull/9">one is merged</a>, by the owner of h5nav, and the other 9 are open. Tirion wrote that code from new briefs. <a href="https://github.com/prx-my/mafia-ci/blob/main/docs/findings.md#reported-upstream">See every one ↗</a></p>
+<p>A person then chose what to send to the real projects: 11 reports and 10 pull requests. As of 22 December 2026, two are merged, by the owners of <a href="https://github.com/clapeyre/h5nav/pull/9">h5nav</a> and <a href="https://github.com/irmen/Pyro5/pull/121">Pyro5</a>, and the other 8 are open. Tirion wrote the code in our pull requests, from new briefs. The owner of sporco fixed that report with <a href="https://github.com/bwohlberg/sporco/commit/e9c31009b418750b0a0ad25540b51203973709cb">their own commit</a>. <a href="https://github.com/prx-my/mafia-ci/blob/main/docs/findings.md#reported-upstream">See every one ↗</a></p>
 <p>That evening, five of the repaired projects were connected to SonarQube and run again, with a person helping. SonarQube passed a fix in each, so six projects now have one. <a href="https://github.com/prx-my/mafia-ci/blob/main/runs/2026-12-22-gate/README.md">The record, and what went wrong ↗</a></p>
 </div>
 </section>

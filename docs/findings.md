@@ -37,7 +37,7 @@ These projects had no SonarQube gate repo during the night, so the night's repai
 - **Culprit:** `tests/test_daemon.py::TestDaemon::testRegisterInstanceAndClass`.
 - **Victim:** `tests/test_daemon.py::TestDaemon::testRegisterTwice`.
 - **The leak, in plain words:** a class attribute. `d.register(MyObj)` registers the class itself, which sets `_pyroId` on `MyObj`, and nothing removes it. Every later `MyObj` instance inherits it, so the victim's first `register` raises "object or class already has a Pyro id".
-- **Status:** reported in [issue #120](https://github.com/irmen/Pyro5/issues/120), with a fix in [PR #121](https://github.com/irmen/Pyro5/pull/121).
+- **Status:** reported in [issue #120](https://github.com/irmen/Pyro5/issues/120), with a fix in [PR #121](https://github.com/irmen/Pyro5/pull/121), merged by the project's owner on 2026-12-22.
 
 ### Pyro5: a second leak
 
@@ -52,19 +52,19 @@ Proven on the older IDoFT commit `55bec91` (the `pyro5` benchmark case):
 
 ## Reported upstream
 
-On 2026-12-22, after the night, 11 leaks were reported to their projects and 10 fixes were sent as pull requests. The owner of h5nav merged the fix the same day; the other 9 pull requests are open.
+On 2026-12-22, after the night, 11 leaks were reported to their projects and 10 fixes were sent as pull requests. The owners of h5nav and Pyro5 merged theirs the same day; the other 8 pull requests are open. The owner of sporco fixed the leak reported there the same day, with their own commit.
 
 | Project | Issue | Pull request | Failing test already in IDoFT |
 |---|---|---|---|
 | cookiecutter/cookiecutter | [#2323](https://github.com/cookiecutter/cookiecutter/issues/2323) | [#2324](https://github.com/cookiecutter/cookiecutter/pull/2324) | no |
 | pydantic/pydantic-settings | [#1245](https://github.com/pydantic/pydantic-settings/issues/1245) | [#1246](https://github.com/pydantic/pydantic-settings/pull/1246) | no |
-| irmen/Pyro5 | [#120](https://github.com/irmen/Pyro5/issues/120) | [#121](https://github.com/irmen/Pyro5/pull/121) | no |
+| irmen/Pyro5 | [#120](https://github.com/irmen/Pyro5/issues/120) | [#121](https://github.com/irmen/Pyro5/pull/121), merged | no |
 | agronholm/typeguard | [#674](https://github.com/agronholm/typeguard/issues/674) | [#675](https://github.com/agronholm/typeguard/pull/675) | no |
 | datacommonsorg/api-python | [#295](https://github.com/datacommonsorg/api-python/issues/295) | [#296](https://github.com/datacommonsorg/api-python/pull/296) | no |
 | ECSHackWeek/impedance.py | [#340](https://github.com/ECSHackWeek/impedance.py/issues/340) | [#341](https://github.com/ECSHackWeek/impedance.py/pull/341) | yes |
 | benjaminp/six | [#415](https://github.com/benjaminp/six/issues/415) | [#416](https://github.com/benjaminp/six/pull/416) | yes |
 | Avature/confight | [#36](https://github.com/Avature/confight/issues/36) | [#37](https://github.com/Avature/confight/pull/37) | yes |
-| bwohlberg/sporco | [#40](https://github.com/bwohlberg/sporco/issues/40) | fix ready; its guide asks for a discussion first | yes |
+| bwohlberg/sporco | [#40](https://github.com/bwohlberg/sporco/issues/40) | none sent; fixed by the owner in [e9c3100](https://github.com/bwohlberg/sporco/commit/e9c31009b418750b0a0ad25540b51203973709cb) | yes |
 | clapeyre/h5nav | [#8](https://github.com/clapeyre/h5nav/issues/8) | [#9](https://github.com/clapeyre/h5nav/pull/9), merged | yes |
 | dvc94ch/pykicad | [#45](https://github.com/dvc94ch/pykicad/issues/45) | [#46](https://github.com/dvc94ch/pykicad/pull/46) | yes |
 

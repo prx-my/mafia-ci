@@ -27,6 +27,7 @@ h1{font-size:clamp(46px,5.6vw,84px);text-wrap:balance;white-space:normal;min-hei
 .figures div{border-top:1px solid;padding:14px 0 20px}
 .figures dt{font:650 clamp(36px,3.6vw,52px)/1 News,Georgia,serif;letter-spacing:-.03em;color:var(--blue);overflow-wrap:normal;white-space:nowrap}
 .figures dd{margin-top:8px;line-height:1.3}
+#pyro5 .figures{grid-template-columns:repeat(3,minmax(0,1fr))}
 .ruled{list-style:none;padding:0;margin:12px 0 22px;border-bottom:1px solid var(--line)}
 .ruled li{border-top:1px solid var(--line);padding:14px 0}
 .checklist li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 20px}
@@ -39,6 +40,7 @@ h1{font-size:clamp(46px,5.6vw,84px);text-wrap:balance;white-space:normal;min-hei
 .opening .actions{display:flex}
 .print{width:96%;margin:12px auto 0}
 .spread h3{margin-top:26px}
+#pyro5 .figures{grid-template-columns:100%}
 }
 @media(max-width:620px){
 .links{gap:14px;font-size:14px}

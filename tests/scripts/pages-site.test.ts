@@ -264,7 +264,18 @@ describe("the About page", () => {
     expect(page).not.toMatch(/(?:src|srcset)="https:\/\/[^"]*(?:x\.com|twitter\.com|twimg\.com)/);
     for (const file of ["demo-night.webp", "launch-film.webp"]) expect(existsSync(join(site(), "assets", file))).toBe(true);
     const landing = readFileSync(join(site(), "index.html"), "utf8");
-    for (const html of [page, landing]) expect(html).not.toContain("none is merged");
+    expect(page).toContain('<a href="https://github.com/irmen/Pyro5/pull/121">');
+    for (const html of [page, landing]) {
+      expect(html).not.toContain("none is merged");
+      expect(html).not.toContain("the other 9 are open");
+    }
+  });
+
+  it("has a Pyro5 section that links the merged fix and the case page", () => {
+    const page = about();
+    const section = page.slice(page.indexOf('id="pyro5"'), page.indexOf('id="after"'));
+    expect(section).toContain('<a class="btn" href="https://github.com/irmen/Pyro5/pull/121">');
+    expect(section).toContain('href="../2026-12-22/cases/pyro5-main.html"');
   });
 
   it("links only to files and folders in the built site", () => {
