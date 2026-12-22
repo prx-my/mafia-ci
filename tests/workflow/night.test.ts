@@ -427,9 +427,7 @@ describe("Night: the default gate targets", () => {
 });
 
 describe("Night: the Doctor's second attempt", () => {
-  it("gets the Judge's rejection reasons from attempt 1", async () => {
-    const { sandbox } = fakeOdrepo();
-    const worktrees: WorktreeDeps = {
+  const gitWorktrees = (): WorktreeDeps => ({
       async repairWorktree(_workdir, caseId, attempt) {
         const wt = join(dir, "wt", `${caseId}-${attempt}`);
         if (existsSync(wt)) return wt;
@@ -445,7 +443,19 @@ describe("Night: the Doctor's second attempt", () => {
       async patchedWorkdir(_workdir, caseId, _patchPath, patchHash) {
         return `/fake/patched/${caseId}-${patchHash.slice(0, 12)}`;
       },
-    };
+    });
+  const modelProvider = () =>
+    mockModel((agent, request) => {
+      if (agent === "scout") return { content: JSON.stringify({ action: "shuffle", orders: 8, reason: "look" }) };
+      if (JSON.stringify(request.messages).includes("Classify the shared state")) {
+        return { content: JSON.stringify({ leak: "env", explanation: "sets MAFIA" }) };
+      }
+      return { content: JSON.stringify({ action: "continue", reason: "go on" }) };
+    }).provider;
+
+  it("gets the Judge's rejection reasons from attempt 1", async () => {
+    const { sandbox } = fakeOdrepo();
+    const worktrees = gitWorktrees();
     const briefs: string[] = [];
     const tirionExec: TirionExec = async (task, resultFile) => {
       briefs.push(task.brief);
@@ -458,13 +468,7 @@ describe("Night: the Doctor's second attempt", () => {
       writeFileSync(resultFile, JSON.stringify({ session_id: `sess_${task.attempt}`, usage: { session: { estimated_usd_micros: 10000 } } }));
       return 0;
     };
-    const { provider } = mockModel((agent, request) => {
-      if (agent === "scout") return { content: JSON.stringify({ action: "shuffle", orders: 8, reason: "look" }) };
-      if (JSON.stringify(request.messages).includes("Classify the shared state")) {
-        return { content: JSON.stringify({ leak: "env", explanation: "sets MAFIA" }) };
-      }
-      return { content: JSON.stringify({ action: "continue", reason: "go on" }) };
-    });
+    const provider = modelProvider();
 
     const result = await new Night(paths, { sandbox, model: { provider }, worktrees, tirionExec, tirionSignedIn: async () => "claude-plan" }).start(
       odrepo("full"),
@@ -475,6 +479,51 @@ describe("Night: the Doctor's second attempt", () => {
     expect(briefs[0]).not.toContain("The Judge rejected the previous attempt");
     expect(briefs[1]).toContain("The Judge rejected the previous attempt:");
     expect(briefs[1]).toContain(`- ${result.state.judgement?.attempts[0]?.reasons[0]}`);
+  });
+
+  it("uses attempt 2 when Tirion exits 0 with no change, and never git-applies an empty patch", async () => {
+    const { sandbox } = fakeOdrepo();
+    const base = gitWorktrees();
+    const applied: string[] = [];
+    const worktrees: WorktreeDeps = {
+      ...base,
+      async patchedWorkdir(workdir, caseId, patchPath, patchHash) {
+        applied.push(readFileSync(patchPath, "utf8"));
+        return base.patchedWorkdir(workdir, caseId, patchPath, patchHash);
+      },
+    };
+    const briefs: string[] = [];
+    const tirionExec: TirionExec = async (task, resultFile) => {
+      briefs.push(task.brief);
+      // Attempt 1 answers "nothing to change" and exits 0; attempt 2 cleans up.
+      if (task.attempt === 2) {
+        writeFileSync(join(task.worktree, "test_a.py"), 'import os\n\n\ndef test_leak(monkeypatch):\n    monkeypatch.setenv("MAFIA", "1")\n');
+      }
+      writeFileSync(resultFile, JSON.stringify({ session_id: `sess_${task.attempt}` }));
+      return 0;
+    };
+
+    const result = await new Night(paths, {
+      sandbox,
+      model: { provider: modelProvider() },
+      worktrees,
+      tirionExec,
+      tirionSignedIn: async () => "claude-plan",
+    }).start(odrepo("full"));
+
+    const repair = result.state.repair;
+    expect(repair?.status === "attempted" && repair.attempts[0]).toEqual({
+      outcome: "failed",
+      sessionId: "sess_1",
+      note: "Tirion made no change",
+      reused: false,
+    });
+    expect(existsSync(join(dir, "patches", "tirion:odrepo:1.diff"))).toBe(false);
+    expect(result.state.judgement?.attempts.map((a) => a.verdict)).toEqual(["repair-rejected:tirion-failed", "verified-locally:no-gate"]);
+    expect(result.state.judgement?.attempts[0]?.reasons).toEqual(["Tirion made no change"]);
+    expect(briefs[1]).toContain("- Tirion made no change");
+    expect(applied.length).toBeGreaterThan(0);
+    expect(applied.every((patch) => patch.length > 0)).toBe(true);
   });
 });
 

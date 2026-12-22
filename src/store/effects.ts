@@ -10,6 +10,7 @@ type EffectRecord =
 interface EffectEntry {
   kind: EffectKind;
   state: Exclude<EffectState, "none">;
+  data: object;
   result?: object;
 }
 
@@ -45,6 +46,11 @@ export class EffectJournal {
     return this.entries.get(id)?.state ?? "none";
   }
 
+  /** The data recorded by the latest `begin`, or undefined if never begun. */
+  data(id: string): object | undefined {
+    return this.entries.get(id)?.data;
+  }
+
   /** The result recorded by `complete`, or undefined if not complete. */
   result(id: string): object | undefined {
     return this.entries.get(id)?.result;
@@ -57,7 +63,7 @@ export class EffectJournal {
 
   private apply(record: EffectRecord): void {
     if (record.event === "begin") {
-      this.entries.set(record.id, { kind: record.kind, state: "begun" });
+      this.entries.set(record.id, { kind: record.kind, state: "begun", data: record.data });
       return;
     }
     const entry = this.entries.get(record.id);

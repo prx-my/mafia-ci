@@ -7,7 +7,7 @@ import {
   type ExperimentSpec,
   type ExperimentStore,
 } from "../store/experiments.js";
-import type { TirionResult } from "../tirion/worker.js";
+import { isEmptyPatch, NO_CHANGE_NOTE, type TirionResult } from "../tirion/worker.js";
 import {
   branchName,
   missingRepoReason,
@@ -360,8 +360,11 @@ export async function judgeAttempt(
   });
 
   if (repair.outcome !== "succeeded" || !repair.patchPath || !repair.patchHash) {
-    return rejected(`tirion-${repair.outcome}`, [`tirion: the repair attempt ended ${repair.outcome}`], true);
+    const reason = repair.note === NO_CHANGE_NOTE ? NO_CHANGE_NOTE : `tirion: the repair attempt ended ${repair.outcome}`;
+    return rejected(`tirion-${repair.outcome}`, [reason], true);
   }
+  // A stored empty patch (an old journal or case record) is no fix and must not reach `git apply`.
+  if (isEmptyPatch(repair.patchPath)) return rejected("tirion-failed", [NO_CHANGE_NOTE], true);
   const { patchPath, patchHash } = repair;
 
   const { pass, checks } = await verifyRepair({ ...c, patchPath }, patchHash, deps);

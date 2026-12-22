@@ -132,7 +132,7 @@ All paths are relative to the repository root. "Exports" names the main exported
 
 | File | What it does | Exports |
 |---|---|---|
-| `src/tirion/worker.ts` | Runs Tirion headless in a worktree with a cost cap and a scrubbed environment; reconciles a saved patch or session before retrying; retries exit code 75. | `runTirion`, `execTirion`, `tirionEnv`, `tirionPaths`, `tirionResultFile`, `effectId`, `TIRION_SCRUBBED_ENV` |
+| `src/tirion/worker.ts` | Runs Tirion headless in a worktree with a cost cap and a scrubbed environment; reconciles a saved patch or session before retrying; retries exit code 75. | `runTirion`, `execTirion`, `tirionEnv`, `tirionPaths`, `tirionResultFile`, `effectId`, `isEmptyPatch`, `NO_CHANGE_NOTE`, `TIRION_SCRUBBED_ENV` |
 | `src/tirion/auth.ts` | Checks `tirion auth status --json`; `MAFIA_REPAIR=on` skips the check. | `repairReady`, `tirionSignedIn`, `SKIPPED_TIRION_NOT_SIGNED_IN` |
 
 **`src/judge/`: checking a repair**

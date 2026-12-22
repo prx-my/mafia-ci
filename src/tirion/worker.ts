@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { constants } from "node:os";
 import { dirname, join } from "node:path";
 import { bin } from "../bin.js";
@@ -27,8 +27,11 @@ export interface TirionResult {
   reused: boolean;
 }
 
-/** Runs Tirion for the task, writing its result-json to `resultFile`; resolves to the exit code. */
-export type TirionExec = (task: TirionTask, resultFile: string) => Promise<number>;
+/**
+ * Runs Tirion for the task in session `sessionId`, writing its result-json to `resultFile`;
+ * resolves to the exit code.
+ */
+export type TirionExec = (task: TirionTask, resultFile: string, sessionId: string) => Promise<number>;
 
 /** Tirion's documented "connection lost; the same command is safe to run again" exit code. */
 const EXIT_RETRYABLE = 75;
@@ -38,13 +41,39 @@ const PATCH_PATHSPEC = ["--", ".", `:(exclude)${SETTINGS_FILE}`];
 /** Grace on top of Tirion's own --timeout before we kill the process ourselves. */
 const KILL_GRACE_SEC = 30;
 const SESSION_SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** Longest session id we choose or accept back from the journal. */
+const MAX_SESSION_ID = 128;
+/** Why an exit 0 (or a stored patch) with no edits is not a fix. */
+export const NO_CHANGE_NOTE = "Tirion made no change";
 
 export function effectId(task: TirionTask): string {
   return `tirion:${task.caseId}:${task.attempt}`;
 }
 
-export function sessionIdFor(task: TirionTask): string {
-  return `tirion-${task.caseId}-${task.attempt}`;
+/** A fresh session id for a new effect: `tirion-<caseId>-<attempt>-<8 hex>`, so no run reopens another's session. */
+function newSessionId(task: TirionTask): string {
+  return `tirion-${task.caseId}-${task.attempt}-${randomBytes(4).toString("hex")}`;
+}
+
+function validSessionId(value: unknown): value is string {
+  return typeof value === "string" && value.length <= MAX_SESSION_ID && SESSION_SLUG.test(value);
+}
+
+/**
+ * The session of a begun effect (the id its `begin` stored, so a restart, an exit 75 or an
+ * old journal resumes the session it started), or a fresh one for a new effect.
+ */
+function sessionFor(task: TirionTask, journal: EffectJournal, id: string): string {
+  if (journal.state(id) === "begun") {
+    const stored = (journal.data(id) as { sessionId?: unknown } | undefined)?.sessionId;
+    if (validSessionId(stored)) return stored;
+  }
+  return newSessionId(task);
+}
+
+/** A patch file that exists but holds no diff (`git apply`: "No valid patches in input"). */
+export function isEmptyPatch(patchPath: string): boolean {
+  return existsSync(patchPath) && statSync(patchPath).size === 0;
 }
 
 /** Tirion's result-json for one attempt: `state/cases/<caseId>/tirion-<attempt>.json` under the state root. */
@@ -63,12 +92,15 @@ export function tirionPaths(task: TirionTask, root = process.cwd()): { patchPath
 /**
  * Runs one Tirion repair attempt at most once per (case, attempt), keyed by the
  * effect `tirion:<caseId>:<attempt>`:
- * - complete → the stored result, `reused: true`, no call;
+ * - complete → the stored result, `reused: true`, no call (a stored `succeeded`
+ *   whose patch is empty is served as `failed`, so it never reaches `git apply`);
  * - begun with `patches/<id>.diff` on disk (crash after the patch, before
  *   `complete`) → reconciled as complete, `reused: true`, no call;
  * - otherwise begin, run, write the patch with `git diff`, complete.
- * A retryable exit (75) leaves the effect begun with no patch, so the next call
- * runs again and `--resume-existing` reopens the same session. Any other non-zero
+ * A new effect gets a fresh session id; a begun one reuses the id its `begin`
+ * stored. A retryable exit (75) leaves the effect begun with no patch, so the next
+ * call runs again and `--resume-existing` reopens that same session. An exit 0 with
+ * no edits is `failed` with `note: "Tirion made no change"` and no patch. Any other non-zero
  * exit (e.g. `permission_fail` under fail-on-ask) that left edits keeps them:
  * `succeeded` with `note: "stopped early: <reason>"`, so the Judge verifies the
  * patch; with no edits it is `failed`.
@@ -86,23 +118,28 @@ export async function runTirion(
   const { patchPath, resultFile } = tirionPaths(task, root);
 
   const state = journal.state(id);
-  if (state === "complete") return { ...(journal.result(id) as Omit<TirionResult, "reused">), reused: true };
+  if (state === "complete") return { ...withoutEmptyPatch(journal.result(id) as Omit<TirionResult, "reused">), reused: true };
+  const sessionId = sessionFor(task, journal, id);
   if (state === "begun" && existsSync(patchPath)) {
-    const { note, ...session } = readSession(task, resultFile);
-    const stored = { outcome: "succeeded" as const, ...session, ...patchFacts(patchPath), ...(note ? { note: `stopped early: ${note}` } : {}) };
+    const { note, ...session } = readSession(sessionId, resultFile);
+    // An old run wrote the patch even when it was empty.
+    const stored: Omit<TirionResult, "reused"> = isEmptyPatch(patchPath)
+      ? { outcome: "failed", ...session, note: NO_CHANGE_NOTE }
+      : { outcome: "succeeded", ...session, ...patchFacts(patchPath), ...(note ? { note: `stopped early: ${note}` } : {}) };
     journal.complete(id, stored);
     return { ...stored, reused: true };
   }
 
-  journal.begin(id, "tirion", { worktree: task.worktree, sessionId: sessionIdFor(task), resultFile });
+  journal.begin(id, "tirion", { worktree: task.worktree, sessionId, resultFile });
   mkdirSync(dirname(resultFile), { recursive: true });
-  const exitCode = await exec(task, resultFile);
-  const { note, ...session } = readSession(task, resultFile);
+  const exitCode = await exec(task, resultFile, sessionId);
+  const { note, ...session } = readSession(sessionId, resultFile);
   if (exitCode === EXIT_RETRYABLE) return { outcome: "retryable", ...session, reused: false };
 
   let stored: Omit<TirionResult, "reused">;
   if (exitCode === 0) {
-    stored = { outcome: "succeeded", ...session, ...writePatch(task.worktree, patchPath) };
+    const patch = writePatch(task.worktree, patchPath, { skipEmpty: true });
+    stored = patch ? { outcome: "succeeded", ...session, ...patch } : { outcome: "failed", ...session, note: NO_CHANGE_NOTE };
   } else {
     const patch = writePatch(task.worktree, patchPath, { skipEmpty: true });
     stored = patch
@@ -119,14 +156,14 @@ export async function runTirion(
  * `note` is why the session stopped (`exit_classification`, with `incomplete.reason`)
  * when that is not `success`.
  */
-function readSession(task: TirionTask, resultFile: string): { sessionId: string; costUsd?: number; note?: string } {
+function readSession(chosen: string, resultFile: string): { sessionId: string; costUsd?: number; note?: string } {
   let parsed: Record<string, unknown> = {};
   try {
     parsed = JSON.parse(readFileSync(resultFile, "utf8")) as Record<string, unknown>;
   } catch {
     // no result: the run died before writing it
   }
-  const sessionId = typeof parsed.session_id === "string" ? parsed.session_id : sessionIdFor(task);
+  const sessionId = typeof parsed.session_id === "string" ? parsed.session_id : chosen;
   const value = field(field(field(parsed, "usage"), "session"), "estimated_usd_micros");
   const classification = parsed.exit_classification;
   const incomplete = field(field(parsed, "incomplete"), "reason");
@@ -143,6 +180,17 @@ function readSession(task: TirionTask, resultFile: string): { sessionId: string;
 
 function field(obj: unknown, key: string): unknown {
   return typeof obj === "object" && obj !== null ? (obj as Record<string, unknown>)[key] : undefined;
+}
+
+/** A stored `succeeded` result whose patch file is empty (an old journal) is a `failed` one with no patch. */
+function withoutEmptyPatch(stored: Omit<TirionResult, "reused">): Omit<TirionResult, "reused"> {
+  if (stored.outcome !== "succeeded" || !stored.patchPath || !isEmptyPatch(stored.patchPath)) return stored;
+  return {
+    outcome: "failed",
+    ...(stored.sessionId === undefined ? {} : { sessionId: stored.sessionId }),
+    ...(stored.costUsd === undefined ? {} : { costUsd: stored.costUsd }),
+    note: NO_CHANGE_NOTE,
+  };
 }
 
 function patchFacts(patchPath: string): { patchPath: string; patchHash: string } {
@@ -221,7 +269,7 @@ export function tirionEnv(env: Readonly<NodeJS.ProcessEnv> = process.env): NodeJ
 }
 
 /** Runs headless Tirion with the flags verified in `tirion --help` (0.5.0.983). */
-export function execTirion(task: TirionTask, resultFile: string, tirionBin = bin("tirion")): Promise<number> {
+export function execTirion(task: TirionTask, resultFile: string, sessionId: string, tirionBin = bin("tirion")): Promise<number> {
   writeCostCap(task.worktree, task.costCapUsd);
   mkdirSync(dirname(resultFile), { recursive: true });
   const prompt =
@@ -235,7 +283,7 @@ export function execTirion(task: TirionTask, resultFile: string, tirionBin = bin
     "--prompt-permission-mode", "fail-on-ask",
     "--access", "workspace",
     "--max-model-requests", "60",
-    "--session-id", sessionIdFor(task),
+    "--session-id", sessionId,
     "--resume-existing",
   ];
   const log = openSync(resultFile.replace(/\.json$/, "") + ".log", "a");

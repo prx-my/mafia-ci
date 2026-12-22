@@ -526,4 +526,33 @@ describe("judgeCase", () => {
     expect(verdict.attempts[0]?.verdict).toBe("repair-rejected:tirion-failed");
     expect(verdict.verdict).toBe("verified-locally:no-gate");
   });
+  it("retries an attempt where Tirion made no change, with that plain reason", async () => {
+    const patch = writePatch("p1.diff", CLEAN_DIFF);
+    const briefs: string[][] = [];
+    const verdict = await judgeCase(
+      theCase(),
+      async (attempt, reasons) => {
+        briefs.push(reasons);
+        return attempt === 1 ? { outcome: "failed", note: "Tirion made no change", reused: false } : tirion(patch);
+      },
+      deps(fakeRun().run),
+    );
+    expect(verdict.attempts[0]).toMatchObject({ verdict: "repair-rejected:tirion-failed", reasons: ["Tirion made no change"], retry: true });
+    expect(briefs).toEqual([[], ["Tirion made no change"]]);
+    expect(verdict.verdict).toBe("verified-locally:no-gate");
+  });
+  it("rejects a stored empty patch without running it, and stops at 2 attempts", async () => {
+    const empty = writePatch("empty.diff", "");
+    const f = fakeRun();
+    const attempts: number[] = [];
+    const verdict = await judgeCase(
+      theCase(),
+      async (attempt) => (attempts.push(attempt), tirion(empty)),
+      deps(f.run),
+    );
+    expect(attempts).toEqual([1, 2]);
+    expect(f.specs).toHaveLength(0);
+    expect(verdict.verdict).toBe("repair-rejected:tirion-failed");
+    expect(verdict.attempts.map((a) => a.reasons)).toEqual([["Tirion made no change"], ["Tirion made no change"]]);
+  });
 });
