@@ -335,6 +335,7 @@ Three places hold a run's data. The CLI's `--state` and `--runs` flags move the 
 | `runs/<night>/night.log` | The night's output with timestamps, when `/goodnight` or the schedule started it. |
 | `runs/<night>/posted.json` | The message ids where the paper was posted, so it is posted once per night. |
 | `runs/<night>/raw/` | Raw logs; git-ignored and never published. |
+| `runs/2026-12-22-gate/` | A separate run later on 2026-12-22, not a night: five cases run again through new SonarQube gates. Its `README.md` is the record, with the run's logs. Not published, since it has no `index.html` and its name is not a date. |
 
 Nights committed under `runs/` are published to GitHub Pages. The 2026-12-21 test night is the first one; 2026-12-22 is the 6-hour unattended night.
 

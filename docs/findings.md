@@ -12,7 +12,7 @@ Each was found by `npm run investigate` (8 shuffled orders of the whole suite, t
 - the victim run **after the culprit** fails (5 failures in 5 runs);
 - the pair in **reverse order** passes.
 
-These projects have no SonarQube gate repo, so when the night repairs them, the verdict is `verified-locally:no-gate` and nothing is posted to the project.
+These projects had no SonarQube gate repo during the night, so the night's repairs ended as `verified-locally:no-gate` and nothing was posted to the project. All three have one now: see [Five more repairs through SonarQube](#five-more-repairs-through-sonarqube).
 
 ## 1. cookiecutter: a folder left behind
 
@@ -69,6 +69,24 @@ On 2026-12-22, after the night, 11 leaks were reported to their projects and 10 
 | dvc94ch/pykicad | [#45](https://github.com/dvc94ch/pykicad/issues/45) | [#46](https://github.com/dvc94ch/pykicad/pull/46) | yes |
 
 The night sends nothing to these projects by itself: a person decided to report these. Each failing pair was run again first, on the project's latest commit. Tirion wrote the code in the pull requests from new briefs, so most of it is simpler than the night's own patch. Each fix was tested in Docker on Python 3.12: the pair passes in both orders, none of six shuffled runs shows the failure, and the default order has no new failures.
+
+## Five more repairs through SonarQube
+
+Later on 2026-12-22, in a separate run, five projects the night had repaired without a gate got a public copy and a SonarQube Cloud project. Mafia CI ran their cases again, and SonarQube passed a fix in each, on the pull request's exact commit. None of these numbers are part of the night's.
+
+| Project | Pull request | Exact commit |
+|---|---|---|
+| six | [prx-my/six-mafia#1](https://github.com/prx-my/six-mafia/pull/1) | `b1b12ea` |
+| h5nav | [prx-my/h5nav-mafia#1](https://github.com/prx-my/h5nav-mafia/pull/1) | `2004c63` |
+| Pyro5 | [prx-my/pyro5-mafia#1](https://github.com/prx-my/pyro5-mafia/pull/1) | `b54e34b` |
+| cookiecutter | [prx-my/cookiecutter-mafia#1](https://github.com/prx-my/cookiecutter-mafia/pull/1) | `237efc2` |
+| pydantic-settings | [prx-my/pydantic-settings-mafia#1](https://github.com/prx-my/pydantic-settings-mafia/pull/1) | `f7313d8` |
+
+What went wrong ([the record](../runs/2026-12-22-gate/README.md)):
+
+- It was not unattended: a person gave SonarQube's GitHub app access to the new copies, and closed and reopened the six and h5nav pull requests so SonarQube would scan them.
+- cookiecutter and pydantic-settings failed the first time, because a second run reopened the earlier Tirion session and got an empty patch; after Tirion's fix in `81d50b2`, both ran again in new sessions.
+- six, h5nav and Pyro5 continued Tirion sessions from earlier runs, so their fixes were not made from scratch.
 
 ## The benchmark case with a live PR: mdutils
 

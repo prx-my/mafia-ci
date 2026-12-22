@@ -313,4 +313,9 @@ describe("the night list", () => {
     write(join(runs(), "notes", "index.html"), "x");
     expect(publishedNights(runs())).toEqual([]);
   });
+
+  it("does not publish a separate run's folder, such as runs/2026-12-22-gate/, as a night", () => {
+    write(join(runs(), "2026-12-22-gate", "index.html"), "x");
+    expect(publishedNights(runs())).toEqual([]);
+  });
 });
