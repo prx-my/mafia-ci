@@ -1,4 +1,4 @@
-// Child process for resume.test.ts (run from dist/ after `tsc`): investigates the odrepo
+// Child process for resume.test.ts (run from dist/, built once by tests/build-once.ts): investigates the odrepo
 // fixture with the fake, slow sandbox, so the test can SIGKILL it mid-investigation.
 import { Night } from "../../src/workflow/night.js";
 import { fakeOdrepo } from "./fake-sandbox.js";

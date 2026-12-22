@@ -1,7 +1,7 @@
 // The pull-the-plug test without Docker: a child process investigates the odrepo fixture
 // (fake sandbox), is SIGKILLed mid-investigation, and the run is resumed from its checkpoint.
 // tests/workflow/resume.docker.test.ts runs the same against real containers.
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,14 +15,11 @@ const WORKER = join(ROOT, "dist", "tests", "workflow", "fake-worker.js");
 let dir: string;
 const savedHome = process.env.OMEGA_HOME;
 
+// dist/ is built once by tests/build-once.ts (Vitest globalSetup).
 beforeAll(() => {
-  execFileSync(process.execPath, [join(ROOT, "node_modules", "typescript", "bin", "tsc"), "-p", join(ROOT, "tsconfig.json")], {
-    cwd: ROOT,
-    stdio: "inherit",
-  });
   dir = mkdtempSync(join(tmpdir(), "mafia-resume-"));
   process.env.OMEGA_HOME = join(dir, "omega-home");
-}, 180_000);
+});
 
 afterAll(() => {
   if (savedHome === undefined) delete process.env.OMEGA_HOME;

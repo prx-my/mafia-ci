@@ -1,4 +1,4 @@
-// Child process for early-edition.test.ts (run from dist/ after `tsc`): works a one-case night of the
+// Child process for early-edition.test.ts (run from dist/, built once by tests/build-once.ts): works a one-case night of the
 // odrepo fixture with the fake, slow sandbox and the night command's SIGTERM stop, so the test can
 // call it in mid-investigation.
 import { Night } from "../../src/workflow/night.js";

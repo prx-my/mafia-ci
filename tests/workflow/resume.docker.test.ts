@@ -21,11 +21,8 @@ let commit: string;
 let workdir: string;
 const saved = { work: process.env.MAFIA_WORK_ROOT, home: process.env.OMEGA_HOME };
 
+// dist/ is built once by tests/build-once.ts (Vitest globalSetup).
 beforeAll(async () => {
-  execFileSync(process.execPath, [join(ROOT, "node_modules", "typescript", "bin", "tsc"), "-p", join(ROOT, "tsconfig.json")], {
-    cwd: ROOT,
-    stdio: "inherit",
-  });
   mkdirSync(join(homedir(), ".mafia-ci"), { recursive: true });
   root = mkdtempSync(join(homedir(), ".mafia-ci", "test-"));
   process.env.MAFIA_WORK_ROOT = join(root, "work");

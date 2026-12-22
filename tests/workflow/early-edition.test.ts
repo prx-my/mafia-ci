@@ -1,7 +1,7 @@
 // The early edition's clean stop: a night called in (SIGTERM) stops after the experiments in
 // progress, checkpoints, and a later resume repeats none of them. In-process first, then a child
 // process like resume.test.ts, which gets a real SIGTERM.
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,14 +17,11 @@ const NIGHT = "2026-12-20";
 let dir: string;
 const savedHome = process.env.OMEGA_HOME;
 
+// dist/ is built once by tests/build-once.ts (Vitest globalSetup).
 beforeAll(() => {
-  execFileSync(process.execPath, [join(ROOT, "node_modules", "typescript", "bin", "tsc"), "-p", join(ROOT, "tsconfig.json")], {
-    cwd: ROOT,
-    stdio: "inherit",
-  });
   dir = mkdtempSync(join(tmpdir(), "mafia-early-"));
   process.env.OMEGA_HOME = join(dir, "omega-home");
-}, 180_000);
+});
 
 afterAll(() => {
   if (savedHome === undefined) delete process.env.OMEGA_HOME;
