@@ -1,0 +1,7 @@
+{"at":"2026-12-22T14:40:29.294Z","event":"night-started","deadline":"2026-12-22T17:40:29.285Z","openRuns":[],"queued":1}
+{"at":"2026-12-22T14:40:29.304Z","event":"case-started","caseId":"cookiecutter","source":"benchmark"}
+{"at":"2026-12-22T14:40:29.312Z","event":"started","runId":"workflow_run_6d2487ad-88b3-4e9a-914e-1d54cb7632e3","caseId":"cookiecutter","mode":"full","workflowId":"mafia-case","pid":14487}
+{"at":"2026-12-22T14:56:35.320Z","event":"case","runId":"workflow_run_6d2487ad-88b3-4e9a-914e-1d54cb7632e3","caseId":"cookiecutter","verdict":"repaired","victim":"tests/repository/test_determine_repo_dir_finds_existing_cookiecutter.py::test_should_find_existing_cookiecutter","culprits":["tests/repository/test_determine_repo_dir_finds_subdirectories.py::test_should_find_existing_cookiecutter"],"accomplices":["tests/repository/test_determine_repo_dir_finds_subdirectories.py::test_local_repo_typo"],"leak":"file","repair":"attempted"}
+{"at":"2026-12-22T14:56:35.545Z","event":"finished","runId":"workflow_run_6d2487ad-88b3-4e9a-914e-1d54cb7632e3","caseId":"cookiecutter","status":"succeeded","verdict":"repaired","experiments":508,"repeated":0}
+{"at":"2026-12-22T14:56:36.106Z","event":"cleaned","caseId":"cookiecutter","runId":"workflow_run_6d2487ad-88b3-4e9a-914e-1d54cb7632e3"}
+{"at":"2026-12-22T14:56:36.109Z","event":"night-finished","stopReason":"queue empty","started":1,"resumed":0,"finished":1}

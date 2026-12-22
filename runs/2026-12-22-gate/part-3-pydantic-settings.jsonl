@@ -1,0 +1,7 @@
+{"at":"2026-12-22T14:57:18.868Z","event":"night-started","deadline":"2026-12-22T17:57:18.840Z","openRuns":[],"queued":1}
+{"at":"2026-12-22T14:57:18.881Z","event":"case-started","caseId":"pydantic-settings","source":"benchmark"}
+{"at":"2026-12-22T14:57:18.889Z","event":"started","runId":"workflow_run_54fec527-e541-4b37-b49a-e994c79a048f","caseId":"pydantic-settings","mode":"full","workflowId":"mafia-case","pid":17694}
+{"at":"2026-12-22T15:33:12.932Z","event":"case","runId":"workflow_run_54fec527-e541-4b37-b49a-e994c79a048f","caseId":"pydantic-settings","verdict":"repaired","victim":"tests/test_source_cli.py::test_cli_app_run_alias_path_positive_and_negative_indexes","culprits":["tests/test_docs.py::test_docs_examples[docs/index.md:847-869]"],"accomplices":["tests/test_docs.py::test_docs_examples[docs/index.md:762-778]","tests/test_docs.py::test_docs_examples[docs/index.md:783-804]","tests/test_docs.py::test_docs_examples[docs/index.md:714-755]"],"leak":"env","repair":"attempted"}
+{"at":"2026-12-22T15:33:13.406Z","event":"finished","runId":"workflow_run_54fec527-e541-4b37-b49a-e994c79a048f","caseId":"pydantic-settings","status":"succeeded","verdict":"repaired","experiments":1543,"repeated":0}
+{"at":"2026-12-22T15:33:14.315Z","event":"cleaned","caseId":"pydantic-settings","runId":"workflow_run_54fec527-e541-4b37-b49a-e994c79a048f"}
+{"at":"2026-12-22T15:33:14.319Z","event":"night-finished","stopReason":"queue empty","started":1,"resumed":0,"finished":1}
