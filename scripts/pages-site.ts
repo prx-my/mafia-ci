@@ -3,8 +3,8 @@
 // copies the landing page's static files from site/, every runs/<night>/ that has an index.html to
 // <out>/<night>/ (never raw/ or posted.json), Lenis to <out>/vendor/ and the Slack front page's title art
 // (assets/report/title.png) to <out>/assets/title.png, then writes <out>/index.html
-// from site/index.html: the latest night's pages in "The morning paper" (the sample edition before the
-// first night) and every night in the archive, newest first. Also robots.txt, sitemap.xml and llms.txt.
+// from site/index.html: the latest night's front page and first case pages in "The morning paper" (the
+// sample edition before the first night) and every night in the archive, newest first. Also robots.txt, sitemap.xml and llms.txt.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -119,8 +119,15 @@ export interface PaperPage {
 }
 
 /**
- * The pages of the edition in `editionDir`, published at `base/`: A1, then each case page that exists
- * under `cases/`, in `facts.cases` order. Each keeps the folio the front page prints for it (A2 is the
+ * The book turns one page per scroll step, so a big night would make it hundreds of screens tall. It shows
+ * A1 and this many case pages; A1 links every case, so the rest stay one click away.
+ */
+const PAPER_CASE_PAGES = 6;
+
+/**
+ * The pages of the edition in `editionDir`, published at `base/`: A1, then the first
+ * {@link PAPER_CASE_PAGES} case pages that exist under `cases/`, in `facts.cases` order (strongest first).
+ * Each keeps the folio the front page prints for it (A2 is the
  * first case), even when a page before it is missing. Just A1 when gazette.json is missing or unreadable.
  */
 export function paperPages(editionDir: string, base: string): PaperPage[] {
@@ -136,9 +143,10 @@ export function paperPages(editionDir: string, base: string): PaperPage[] {
     const id = (c as { caseId?: unknown } | null)?.caseId;
     return typeof id === "string" ? id : undefined;
   });
-  caseFileNames(ids).forEach((file, i) => {
+  for (const [i, file] of caseFileNames(ids).entries()) {
+    if (pages.length > PAPER_CASE_PAGES) break;
     if (existsSync(join(editionDir, "cases", file))) pages.push({ label: `A${i + 2}`, url: `${base}/cases/${encodeURIComponent(file)}` });
-  });
+  }
   return pages;
 }
 

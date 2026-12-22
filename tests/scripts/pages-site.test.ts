@@ -115,6 +115,29 @@ describe("buildSite", () => {
     expect(existsSync(join(site(), "2026-12-20", "cases", "beta.html"))).toBe(true);
   });
 
+  it("shows A1 and only the first six case pages that exist on a big night, and still copies every case", () => {
+    const ids = ["c01", "c02", "c03", "c04", "c05", "c06", "c07", "c08", "c09", "c10"];
+    const facts = factsWith(...ids);
+    facts.cases = facts.cases.slice(0, ids.length);
+    write(join(runs(), "2026-12-22", "index.html"), "new");
+    write(join(runs(), "2026-12-22", "gazette.json"), JSON.stringify({ facts }));
+    for (const id of ids) if (id !== "c02") write(join(runs(), "2026-12-22", "cases", `${id}.html`), "case");
+
+    build();
+    expect(paperPages(readFileSync(join(site(), "index.html"), "utf8"))).toEqual([
+      { label: "A1", url: "2026-12-22/index.html" },
+      { label: "A2", url: "2026-12-22/cases/c01.html" },
+      { label: "A4", url: "2026-12-22/cases/c03.html" },
+      { label: "A5", url: "2026-12-22/cases/c04.html" },
+      { label: "A6", url: "2026-12-22/cases/c05.html" },
+      { label: "A7", url: "2026-12-22/cases/c06.html" },
+      { label: "A8", url: "2026-12-22/cases/c07.html" },
+    ]);
+    for (const id of ids) {
+      if (id !== "c02") expect(existsSync(join(site(), "2026-12-22", "cases", `${id}.html`)), id).toBe(true);
+    }
+  });
+
   it("shows only the front page when the newest night has no case page or no gazette.json", () => {
     write(join(runs(), "2026-12-20", "index.html"), "new");
     write(join(runs(), "2026-12-20", "gazette.json"), JSON.stringify({ facts: smokeFacts() }));
