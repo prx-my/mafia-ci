@@ -240,6 +240,7 @@ describe("the About page", () => {
       "AboutPage",
       "BreadcrumbList",
       "Person",
+      "SocialMediaPosting",
       "SoftwareApplication",
       "VideoObject",
       "WebSite",
@@ -247,14 +248,19 @@ describe("the About page", () => {
     for (const key of ["aggregateRating", "review", "award"]) expect(blocks[0]).not.toContain(`"${key}"`);
   });
 
-  it("links the demo video without loading anything from YouTube, and no page says none is merged", () => {
+  it("links the demo video and the launch film without loading anything from YouTube or X, and no page says none is merged", () => {
     const page = about();
     expect(page).toContain('<a class="btn" href="https://youtu.be/xy6tGGhCGas">');
     expect(page).toContain('aria-label="Play the Mafia CI demo on YouTube"');
     expect(page).toContain('src="../assets/demo-night.webp"');
+    expect(page).toContain('<a class="btn" href="https://x.com/_prxmy/status/2135264581379629562">');
+    expect(page).toContain('<a class="btn outline" href="https://x.com/_prxmy/status/2135409320573681912">');
+    expect(page).toContain('aria-label="Play the Mafia CI launch film on X"');
+    expect(page).toContain('src="../assets/launch-film.webp"');
     expect(page).not.toContain("<iframe");
     expect(page).not.toMatch(/<script[^>]*\ssrc=/);
-    expect(existsSync(join(site(), "assets", "demo-night.webp"))).toBe(true);
+    expect(page).not.toMatch(/(?:src|srcset)="https:\/\/[^"]*(?:x\.com|twitter\.com|twimg\.com)/);
+    for (const file of ["demo-night.webp", "launch-film.webp"]) expect(existsSync(join(site(), "assets", file))).toBe(true);
     const landing = readFileSync(join(site(), "index.html"), "utf8");
     for (const html of [page, landing]) expect(html).not.toContain("none is merged");
   });
