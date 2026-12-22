@@ -423,31 +423,42 @@ const clause = (text: string) => {
   return t && /^[A-Z][a-z]/.test(t) ? `${t.charAt(0).toLowerCase()}${t.slice(1)}` : t;
 };
 
+/** The setbacks by kind, each an escaped HTML paragraph in the night's case order. */
+interface Setbacks {
+  /** Projects that wouldn't install or whose tests wouldn't start. */
+  untestable: string[];
+  cold: string[];
+  stopped: string[];
+  rejected: string[];
+  /** About the whole night: the scored night's misses, then the knock-outs. */
+  night: string[];
+}
+
 /**
  * "What went wrong": failed installs, cases that went cold, runs that stopped, rejected fixes, the
  * known failing tests a scored night missed and the knock-outs, each only when the night's data has
- * it; a clean night says so. Escaped HTML paragraphs.
+ * it. Escaped HTML paragraphs by kind; `cleanNight` says when there are none.
  */
-function setbacks(cases: readonly GazetteCase[], counts: Partial<GazetteCounts>, score: ScoreLike | undefined, missed: readonly MissedTest[] | undefined): string[] {
-  const out: string[] = [];
+function setbacks(cases: readonly GazetteCase[], counts: Partial<GazetteCounts>, score: ScoreLike | undefined, missed: readonly MissedTest[] | undefined): Setbacks {
+  const out: Setbacks = { untestable: [], cold: [], stopped: [], rejected: [], night: [] };
   const who = (c: GazetteCase) => `<strong>${esc(repoTitle(c))}</strong>`;
   for (const c of cases) {
     if (c.verdict.startsWith("skipped: won't install")) {
-      out.push(`<p>${who(c)} wouldn’t install${c.why ? `: ${esc(clause(c.why))}` : ", so its tests never ran"}.</p>`);
+      out.untestable.push(`<p>${who(c)} wouldn’t install${c.why ? `: ${esc(clause(c.why))}` : ", so its tests never ran"}.</p>`);
     } else if (c.verdict.startsWith("skipped: won't collect")) {
-      out.push(`<p>${who(c)}’s tests wouldn’t start${c.why ? `: ${esc(clause(c.why))}` : ""}.</p>`);
+      out.untestable.push(`<p>${who(c)}’s tests wouldn’t start${c.why ? `: ${esc(clause(c.why))}` : ""}.</p>`);
     }
   }
-  for (const c of cases) if (c.verdict.startsWith("inconclusive")) out.push(`<p>${who(c)} went cold. ${esc(verdictCopy(c.verdict).explanation)}</p>`);
+  for (const c of cases) if (c.verdict.startsWith("inconclusive")) out.cold.push(`<p>${who(c)} went cold. ${esc(verdictCopy(c.verdict).explanation)}</p>`);
   for (const c of cases) {
     if (!isStopped(c)) continue;
     const reason = shortReason(c.reasons[0], "");
-    out.push(`<p>${who(c)}’s run stopped early.${reason ? ` ${esc(asSentence(reason))}` : ""}</p>`);
+    out.stopped.push(`<p>${who(c)}’s run stopped early.${reason ? ` ${esc(asSentence(reason))}` : ""}</p>`);
   }
   for (const c of cases) {
     if (!isRejected(c)) continue;
     const reason = shortReason(c.reasons[0], verdictCopy(c.verdict).explanation);
-    out.push(`<p>${who(c)} had its fix rejected.${reason ? ` ${esc(asSentence(reason))}` : ""}</p>`);
+    out.rejected.push(`<p>${who(c)} had its fix rejected.${reason ? ` ${esc(asSentence(reason))}` : ""}</p>`);
   }
   if (score && score.victims > 0 && typeof score.missed === "number" && score.missed > 0) {
     const parts = [`found ${score.found}`, `missed ${score.missed}`, ...(score.wrongCulprit > 0 ? [`blamed the wrong test for ${score.wrongCulprit}`] : [])];
@@ -463,7 +474,7 @@ function setbacks(cases: readonly GazetteCase[], counts: Partial<GazetteCounts>,
       const list = named.map((m, i) => `the ${names[i] as string} test in ${title(m.caseId)}`);
       text += ` Missed: ${joinAnd([...list, ...(more > 0 ? [`${more} more`] : [])])}.`;
     }
-    out.push(`<p>${esc(text)}</p>`);
+    out.night.push(`<p>${esc(text)}</p>`);
   }
   const knocks = counts.crashRecoveries ?? 0;
   if (knocks > 0) {
@@ -474,18 +485,77 @@ function setbacks(cases: readonly GazetteCase[], counts: Partial<GazetteCounts>,
       .map((line) => clockTime(line.at))
       .filter((t): t is string => Boolean(t));
     const when = at.length === knocks ? `, at ${joinAnd(at)},` : "";
-    out.push(`<p><strong>The night shift</strong> was knocked out ${times(knocks)}${esc(when)} and picked up where it left off.</p>`);
+    out.night.push(`<p><strong>The night shift</strong> was knocked out ${times(knocks)}${esc(when)} and picked up where it left off.</p>`);
   }
-  if (out.length) return out;
+  return out;
+}
 
-  // A clean night.
+/** The one paragraph of a night without setbacks. */
+function cleanNight(cases: readonly GazetteCase[], counts: Partial<GazetteCounts>): string {
   const parts: string[] = [];
   if (cases.length === 1) parts.push(`${repoTitle(cases[0] as GazetteCase)} installed`);
   else if (cases.length > 1) parts.push("every project installed");
   if (cases.length && cases.every(isProven)) parts.push(cases.length === 1 ? "the case was solved" : "every case was solved");
   if (counts.crashRecoveries === 0) parts.push("the shift ran without interruption");
   const sentence = parts.length ? ` ${capitalise(joinAnd(parts))}.` : cases.length ? "" : " No project was checked.";
-  return [`<p>No setbacks to report.${esc(sentence)}</p>`];
+  return `<p>No setbacks to report.${esc(sentence)}</p>`;
+}
+
+/** A big night: more cases than the front page prints in full. */
+const BIG_NIGHT = 15;
+/** Full blotter entries on a big night. */
+const BIG_BLOTTER = 3;
+/** Setback paragraphs shown before the rest fold away on a big night. */
+const BIG_SETBACKS = 4;
+
+/**
+ * The paragraphs of "What went wrong" in page order. On a normal night: projects that couldn't be
+ * tested, cold cases, stopped runs, rejected fixes, then the night's lines. On a big night: the night's
+ * lines first, then one of each kind in turn (stopped, rejected, couldn't be tested, cold).
+ */
+function setbackOrder(s: Setbacks, big: boolean): string[] {
+  if (!big) return [...s.untestable, ...s.cold, ...s.stopped, ...s.rejected, ...s.night];
+  const kinds = [s.stopped, s.rejected, s.untestable, s.cold];
+  const out = [...s.night];
+  const longest = Math.max(...kinds.map((k) => k.length));
+  for (let i = 0; i < longest; i++) for (const kind of kinds) if (i < kind.length) out.push(kind[i] as string);
+  return out;
+}
+
+/** The outcome groups of a big night's tally, in order; every case lands in the first that takes it. */
+function tallyGroups(waitingForYes: ReadonlySet<Entry>): readonly { label: string; takes: (e: Entry) => boolean }[] {
+  return [
+    { label: "needs your yes or no", takes: (e) => waitingForYes.has(e) },
+    { label: "fixed, ready for review", takes: (e) => e.c.verdict === "verified-locally:no-gate" },
+    { label: "rejected by the local checks", takes: (e) => isRejected(e.c) },
+    { label: "guilty test proven, no fix yet", takes: (e) => e.c.verdict === "proven" || (isProven(e.c) && !isStopped(e.c) && e.c.verdict !== "repaired" && !e.c.verdict.startsWith("skipped")) },
+    { label: "passed in every order", takes: (e) => e.c.verdict === "no victims" },
+    { label: "fail on their own, so order isn’t the cause", takes: (e) => e.c.verdict === "brittle" },
+    { label: "not proven", takes: (e) => e.c.verdict.startsWith("inconclusive") },
+    { label: "stopped early", takes: (e) => isStopped(e.c) },
+    { label: "couldn’t be tested", takes: (e) => e.c.verdict.startsWith("skipped") },
+    { label: "other outcomes", takes: () => true },
+  ];
+}
+
+/** "All N cases": one closed disclosure per outcome, holding a link to each case's page. */
+function tally(entries: readonly Entry[], waitingForYes: ReadonlySet<Entry>): string {
+  const titles = new Map<string, number>();
+  for (const e of entries) titles.set(repoTitle(e.c), (titles.get(repoTitle(e.c)) ?? 0) + 1);
+  const name = (e: Entry) => {
+    const title = repoTitle(e.c);
+    return (titles.get(title) ?? 0) > 1 && e.c.caseId && e.c.caseId !== title ? `${title} (${e.c.caseId})` : title;
+  };
+  const groups = tallyGroups(waitingForYes).map((g) => ({ ...g, entries: [] as Entry[] }));
+  for (const e of entries) groups.find((g) => g.takes(e))?.entries.push(e);
+  const html = [`<div class="tally"><h4>${esc(`All ${entries.length} cases`)}</h4>`];
+  for (const g of groups) {
+    if (!g.entries.length) continue;
+    const links = g.entries.map((e) => (e.href ? `<a href="${esc(e.href)}">${esc(name(e))}</a>` : esc(name(e))));
+    html.push(`<details><summary><b>${g.entries.length}</b> ${esc(g.label)}</summary><p>${links.join(" · ")}</p></details>`);
+  }
+  html.push(`</div>`);
+  return html.join("\n");
 }
 
 /** Page A1: the nameplate, the lead story, the police blotter and the box score; a complete static HTML document. */
@@ -597,6 +667,16 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
   // The police blotter: cases that need a human first, then the night's order.
   const waiting = new Map(attention.filter((item) => item.entry).map((item) => [item.entry as Entry, item]));
   const ordered = [...waiting.keys(), ...entries.filter((entry) => !waiting.has(entry))];
+  // A big night prints a few cases in full and tallies the rest by outcome.
+  const big = entries.length > BIG_NIGHT;
+  const asksYes = (item: Need) => item.reason === AWAITING_REVIEW || Boolean(item.pr);
+  const waitingForYes = new Set([...waiting].filter(([, item]) => asksYes(item)).map(([entry]) => entry));
+  const picks = [
+    ordered.find((e) => waitingForYes.has(e)),
+    ordered.find((e) => e.c.verdict === "verified-locally:no-gate"),
+    ordered.find((e) => isRejected(e.c)),
+  ].filter((e): e is Entry => Boolean(e));
+  const full = !big ? ordered : picks.length ? picks : ordered.slice(0, BIG_BLOTTER);
   html.push(
     `<div class="front-notes">`,
     `<section class="blotter" aria-labelledby="blotter">`,
@@ -609,7 +689,7 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
   if (disagree.length) html.push(`<p class="entry"><em>${esc(`The totals and the case list disagree on ${joinKeys(disagree)}. Read this edition with care.`)}</em></p>`);
   if (!cases) html.push(`<p class="entry">The case list is missing from this edition.</p>`);
   else if (!cases.length) html.push(`<p class="entry">No cases tonight.</p>`);
-  for (const entry of ordered) {
+  for (const entry of full) {
     const repo = repoTitle(entry.c);
     const item = waiting.get(entry);
     const status = item ? humanSentence(entry.c, repo, item.reason === AWAITING_REVIEW || Boolean(item.pr)) : statusSentence(entry.c, repo);
@@ -620,17 +700,21 @@ export function renderGazettePage(facts: LooseFacts | GazetteFacts, prose?: Gaze
       }</div>`,
     );
   }
-  html.push(`</div>`, `</section>`);
+  html.push(`</div>`);
+  if (big) html.push(tally(entries, waitingForYes));
+  html.push(`</section>`);
 
   // What went wrong, from the night's data only.
   const score = loose.score as ScoreLike | undefined;
   if (cases) {
-    html.push(
-      `<section class="corrections" aria-labelledby="wrong">`,
-      `<h3 id="wrong">What went wrong</h3>`,
-      ...setbacks(cases, counts, score && typeof score.victims === "number" ? score : undefined, Array.isArray(loose.missed) ? loose.missed : undefined),
-      `</section>`,
-    );
+    const found = setbacks(cases, counts, score && typeof score.victims === "number" ? score : undefined, Array.isArray(loose.missed) ? loose.missed : undefined);
+    const paragraphs = setbackOrder(found, big);
+    if (!paragraphs.length) paragraphs.push(cleanNight(cases, counts));
+    const folded =
+      big && paragraphs.length > BIG_SETBACKS
+        ? [...paragraphs.slice(0, BIG_SETBACKS), `<details><summary>${paragraphs.length - BIG_SETBACKS} more</summary>`, ...paragraphs.slice(BIG_SETBACKS), `</details>`]
+        : paragraphs;
+    html.push(`<section class="corrections" aria-labelledby="wrong">`, `<h3 id="wrong">What went wrong</h3>`, ...folded, `</section>`);
   }
   html.push(`</div>`);
 

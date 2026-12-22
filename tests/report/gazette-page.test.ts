@@ -222,6 +222,122 @@ describe("page A1: night shapes", () => {
   });
 });
 
+describe("page A1: a big night", () => {
+  const kase = (caseId: string, verdict: string, extra: Partial<GazetteCase> = {}): GazetteCase => ({
+    caseId,
+    repo: `https://github.com/example/${caseId}`,
+    commit: "abc1234",
+    verdict,
+    culprits: [],
+    accomplices: [],
+    evidence: [],
+    attempts: 0,
+    reasons: [],
+    ...extra,
+  });
+  const proven = { victim: "tests/test_b.py::test_b", culprits: ["tests/test_a.py::test_a"], attempts: 1 };
+  const many = (n: number, prefix: string, verdict: string, extra: Partial<GazetteCase> = {}) => Array.from({ length: n }, (_, i) => kase(`${prefix}-${i + 1}`, verdict, extra));
+  const cases: GazetteCase[] = [
+    ...many(40, "quiet", "no victims"),
+    ...many(2, "asks", "repaired", { ...proven, pr: { number: 7, url: "https://github.com/example/asks/pull/7" } }),
+    ...many(3, "local", "verified-locally:no-gate", { ...proven, checks: { passed: 8, total: 8 } }),
+    ...many(3, "rejected", "repair-rejected:full-suite", { ...proven, reasons: ["full-suite: the whole suite failed"] }),
+    ...many(5, "proven", "proven", proven),
+    ...many(10, "brittle", "brittle"),
+    ...many(6, "cold", "inconclusive:no-repro"),
+    ...many(2, "failed", "failed", { reasons: ["The machine ran out of memory"] }),
+    kase("open-1", "open"),
+    ...many(20, "install", "skipped: won't install"),
+    ...many(5, "collect", "skipped: won't collect"),
+    ...many(20, "single", "skipped: fewer than two tests: no order to shuffle"),
+    kase("mystery", "a verdict nobody has heard of"),
+    kase("twin-a", "no victims", { repo: "https://github.com/a/twin" }),
+    kase("twin-b", "skipped: fewer than two tests: no order to shuffle", {
+      repo: "https://github.com/b/twin",
+      log: [{ at: "2026-12-22T03:12:00.000Z", kind: "knocked-out", text: "The night shift was knocked out" }],
+    }),
+  ];
+  const score = { cases: 120, notRun: 0, victims: 10, found: 5, wrongCulprit: 0, missed: 5, falsePositive: 0, outOfScope: 0, unlabelled: 0 };
+  const facts: LooseFacts = { night: "2026-12-22", counts: { crashRecoveries: 1 }, cases, score };
+  const files = caseFileNames(cases.map((c) => c.caseId));
+  const html = renderGazettePage(facts, undefined, { casePages: new Set(files.filter((f) => f !== "quiet-7.html")) });
+  const tallyBox = html.slice(html.indexOf('<div class="tally">'), html.indexOf("</section>", html.indexOf('<div class="tally">')));
+  const wrongBox = html.slice(html.indexOf('<section class="corrections"'), html.indexOf("</section>", html.indexOf('<section class="corrections"')));
+
+  it("has 120 cases", () => expect(cases).toHaveLength(120));
+
+  it("starts at 16 cases: 15 print in full, 16 get the tally", () => {
+    const fifteen = renderGazettePage({ ...facts, cases: cases.slice(0, 15) });
+    expect(fifteen).not.toContain('class="tally"');
+    expect(fifteen).not.toContain("<details");
+    expect(blotter(fifteen)).toHaveLength(15);
+    const sixteen = renderGazettePage({ ...facts, cases: cases.slice(0, 16) });
+    expect(sixteen).toContain('<div class="tally"><h4>All 16 cases</h4>');
+  });
+
+  it("prints three cases in full: one to approve, one to review, one rejected", () => {
+    expect(blotter(html)).toEqual([
+      "Asks-1’s fix needs a person to approve or reject it.",
+      "Local-1’s fix is ready for local review.",
+      "Rejected-1’s fix was rejected; someone should read why.",
+    ]);
+  });
+
+  it("tallies every case exactly once, by outcome, in order", () => {
+    expect(tallyBox.startsWith('<div class="tally"><h4>All 120 cases</h4>')).toBe(true);
+    const groups = [...tallyBox.matchAll(/<summary><b>(\d+)<\/b> ([^<]*)<\/summary>/g)].map((m) => [m[2], Number(m[1])]);
+    expect(groups).toEqual([
+      ["needs your yes or no", 2],
+      ["fixed, ready for review", 3],
+      ["rejected by the local checks", 3],
+      ["guilty test proven, no fix yet", 5],
+      ["passed in every order", 41],
+      ["fail on their own, so order isn’t the cause", 10],
+      ["not proven", 6],
+      ["stopped early", 3],
+      ["couldn’t be tested", 46],
+      ["other outcomes", 1],
+    ]);
+    expect(groups.reduce((sum, [, n]) => sum + (n as number), 0)).toBe(120);
+    const items = [...tallyBox.matchAll(/<details><summary>[^]*?<\/summary><p>([^]*?)<\/p><\/details>/g)].flatMap((m) => (m[1] as string).split(" · "));
+    expect(items).toHaveLength(120);
+    for (const file of files.filter((f) => f !== "quiet-7.html")) expect(items.filter((item) => item.startsWith(`<a href="cases/${file}">`))).toHaveLength(1);
+    // No page: plain text. The same title twice: the case ids tell them apart.
+    expect(items.filter((item) => item === "Quiet-7")).toHaveLength(1);
+    expect(items).toContain('<a href="cases/twin-a.html">Twin (twin-a)</a>');
+    expect(items).toContain('<a href="cases/twin-b.html">Twin (twin-b)</a>');
+    expect(tallyBox).toContain('<summary><b>1</b> other outcomes</summary><p><a href="cases/mystery.html">Mystery</a></p>');
+  });
+
+  it("shows four setbacks, night first then one of each kind, and folds the rest away", () => {
+    const fold = wrongBox.indexOf("<details><summary>");
+    const shown = [...wrongBox.slice(0, fold).matchAll(/<p>([^]*?)<\/p>/g)].map((m) => m[1] as string);
+    const all = [...wrongBox.matchAll(/<p>([^]*?)<\/p>/g)].map((m) => m[1] as string);
+    // 2 night lines, 3 stopped runs, 3 rejected fixes, 25 projects that couldn't be tested, 6 cold cases.
+    expect(all).toHaveLength(39);
+    expect(new Set(all).size).toBe(39);
+    for (const line of all) expect(html.split(line)).toHaveLength(2);
+    expect(wrongBox).toContain("<details><summary>35 more</summary>");
+    expect(shown).toHaveLength(4);
+    expect(shown[0]).toMatch(/^Of 10 known failing tests, the night found 5 and missed 5\.$/);
+    expect(shown[1]).toMatch(/^<strong>The night shift<\/strong> was knocked out once, at \d\d:\d\d, and picked up where it left off\.$/);
+    expect(shown[2]).toMatch(/^<strong>Failed-1<\/strong>’s run stopped early\./);
+    expect(shown[3]).toMatch(/^<strong>Rejected-1<\/strong> had its fix rejected\./);
+    const rest = all.slice(4);
+    expect(rest[0]).toMatch(/^<strong>Install-1<\/strong> wouldn’t install/);
+    expect(rest[1]).toMatch(/^<strong>Cold-1<\/strong> went cold\./);
+    expect(rest[2]).toMatch(/^<strong>Failed-2<\/strong>’s run stopped early\./);
+  });
+
+  it("keeps the closed summaries on a printed front page, and hides closed details on the case pages", () => {
+    const print = /@media print\{([^]*?)\n\}/.exec(html)?.[1] ?? "";
+    expect(print).toContain("details:not([open]){display:none}");
+    expect(print).toContain(".front-notes details:not([open]){display:block}");
+    expect(print.indexOf(".front-notes details")).toBeGreaterThan(print.indexOf("details:not([open]){display:none}"));
+    expect(html).not.toMatch(/<script/i);
+  });
+});
+
 describe("page A1: safety", () => {
   it("escapes hostile ids, reasons, prose and URLs", () => {
     const evil = `<img src=x onerror="alert(1)">'"`;

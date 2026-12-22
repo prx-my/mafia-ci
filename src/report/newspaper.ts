@@ -212,6 +212,7 @@ pre{font-size:clamp(15px,1.65cqw,18px);padding:15px 20px;overflow:auto;backgroun
  html,body{background:white;padding:0}
  .sheet{width:100%;margin:0;box-shadow:none;print-color-adjust:exact;-webkit-print-color-adjust:exact;padding:6mm}
  details:not([open]){display:none}
+ .front-notes details:not([open]){display:block}
 }
 @media(forced-colors:active){h2{color:CanvasText;background:none}.sheet:after,.sheet:before{display:none}}
 :focus:not(:focus-visible){outline:none}
@@ -230,6 +231,12 @@ summary{width:fit-content;max-width:100%}
 .corrections h3{margin:0 0 12px}
 .corrections p+p{margin-top:.6em}
 .corrections p{break-inside:avoid;text-wrap:pretty}
+.tally{margin-top:16px;padding-top:12px;border-top:var(--line);font-size:clamp(16px,1.6cqw,17.5px)}
+.tally h4{font:700 italic 1.3em/1.1 var(--display);margin:0 0 6px}
+.tally summary,.corrections summary{cursor:pointer;padding:4px 0}
+.tally summary b{display:inline-block;min-width:1.7em;font-variant-numeric:tabular-nums}
+.tally details p{margin:2px 0 10px;text-align:left}
+.corrections details{margin-top:10px}
 .record{display:flow-root}
 .record>div{padding:0;border:none}
 .record>aside{float:right;width:37%;margin:0 0 16px var(--gap);padding-left:var(--gap);border-left:var(--line)}
