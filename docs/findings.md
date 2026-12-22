@@ -2,7 +2,7 @@
 
 These are order-dependent tests Mafia CI found and proved in real open-source Python projects. In each one, a test (the culprit) leaves something behind, and a different test (the victim) fails because of it, but only when it runs after the culprit.
 
-The first three are new: none is in [IDoFT](https://github.com/TestingResearchIllinois/idoft) (the public dataset of known order-dependent tests), and a search of each project's GitHub issues found no report of them. That search is not exhaustive. **None of them has been reported upstream yet.**
+The first three are new: none is in [IDoFT](https://github.com/TestingResearchIllinois/idoft) (the public dataset of known order-dependent tests), and a search of each project's GitHub issues found no report of them. That search is not exhaustive. All three were reported to their projects on 2026-12-22: see [Reported upstream](#reported-upstream).
 
 ## How each one was proven
 
@@ -21,7 +21,7 @@ These projects have no SonarQube gate repo, so when the night repairs them, the 
 - **Victim:** `tests/repository/test_determine_repo_dir_finds_existing_cookiecutter.py::test_should_find_existing_cookiecutter`.
 - **The leak, in plain words:** a folder on disk. The `user_config_data` fixture is session-scoped, so every test shares one `cookiecutters_dir`. The culprit's fixture creates `cookiecutter-pytest-plugin/` in it and never removes it (its comment says it "might exist from other tests"). The victim's fixture then calls a plain `os.mkdir` on the same path and fails with `FileExistsError`.
 - **Repair:** the full pipeline ran on this case. Tirion's fix makes the fixture `yield` and then `shutil.rmtree` only the folders it created. One Tirion attempt, and all 8 Judge checks passed. Verdict: `verified-locally:no-gate`.
-- **Status:** not yet reported upstream.
+- **Status:** reported in [issue #2323](https://github.com/cookiecutter/cookiecutter/issues/2323), with a fix in [PR #2324](https://github.com/cookiecutter/cookiecutter/pull/2324).
 
 ## 2. pydantic-settings: an environment variable left set
 
@@ -29,7 +29,7 @@ These projects have no SonarQube gate repo, so when the night repairs them, the 
 - **Culprit:** `tests/test_docs.py::test_docs_examples[docs/index.md:847-869]`. Its accomplices are the docs examples at `docs/index.md` lines 714-755, 762-778 and 783-804.
 - **Victim:** `tests/test_source_cli.py::test_cli_app_run_alias_path_positive_and_negative_indexes`.
 - **The leak, in plain words:** an environment variable. The docs examples run `os.environ['numbers'] = '1,2,3'` and never unset it. The victim's CLI app then reads `numbers` from the environment and gets the wrong value.
-- **Status:** not yet reported upstream.
+- **Status:** reported in [issue #1245](https://github.com/pydantic/pydantic-settings/issues/1245), with a fix in [PR #1246](https://github.com/pydantic/pydantic-settings/pull/1246).
 
 ## 3. Pyro5: a class attribute left on a class
 
@@ -37,7 +37,7 @@ These projects have no SonarQube gate repo, so when the night repairs them, the 
 - **Culprit:** `tests/test_daemon.py::TestDaemon::testRegisterInstanceAndClass`.
 - **Victim:** `tests/test_daemon.py::TestDaemon::testRegisterTwice`.
 - **The leak, in plain words:** a class attribute. `d.register(MyObj)` registers the class itself, which sets `_pyroId` on `MyObj`, and nothing removes it. Every later `MyObj` instance inherits it, so the victim's first `register` raises "object or class already has a Pyro id".
-- **Status:** not yet reported upstream.
+- **Status:** reported in [issue #120](https://github.com/irmen/Pyro5/issues/120), with a fix in [PR #121](https://github.com/irmen/Pyro5/pull/121).
 
 ### Pyro5: a second leak
 
@@ -48,7 +48,27 @@ Proven on the older IDoFT commit `55bec91` (the `pyro5` benchmark case):
 - **The leak:** `testProxyAnnotations` sets `current_context.annotations` and never resets it.
 - The same code is still on main, but the shuffled orders on main did not bring this pair up.
 - On that run, Mafia CI missed the victim IDoFT lists for this commit, `test_compat_config` (see the benchmark results in the [README](../README.md#proof-it-works)).
-- **Status:** not yet reported upstream.
+- **Status:** not reported, because it has not been proven on main.
+
+## Reported upstream
+
+On 2026-12-22, after the night, 11 leaks were reported to their projects and 10 fixes were sent as pull requests. All are open and none is merged yet.
+
+| Project | Issue | Pull request | Failing test already in IDoFT |
+|---|---|---|---|
+| cookiecutter/cookiecutter | [#2323](https://github.com/cookiecutter/cookiecutter/issues/2323) | [#2324](https://github.com/cookiecutter/cookiecutter/pull/2324) | no |
+| pydantic/pydantic-settings | [#1245](https://github.com/pydantic/pydantic-settings/issues/1245) | [#1246](https://github.com/pydantic/pydantic-settings/pull/1246) | no |
+| irmen/Pyro5 | [#120](https://github.com/irmen/Pyro5/issues/120) | [#121](https://github.com/irmen/Pyro5/pull/121) | no |
+| agronholm/typeguard | [#674](https://github.com/agronholm/typeguard/issues/674) | [#675](https://github.com/agronholm/typeguard/pull/675) | no |
+| datacommonsorg/api-python | [#295](https://github.com/datacommonsorg/api-python/issues/295) | [#296](https://github.com/datacommonsorg/api-python/pull/296) | no |
+| ECSHackWeek/impedance.py | [#340](https://github.com/ECSHackWeek/impedance.py/issues/340) | [#341](https://github.com/ECSHackWeek/impedance.py/pull/341) | yes |
+| benjaminp/six | [#415](https://github.com/benjaminp/six/issues/415) | [#416](https://github.com/benjaminp/six/pull/416) | yes |
+| Avature/confight | [#36](https://github.com/Avature/confight/issues/36) | [#37](https://github.com/Avature/confight/pull/37) | yes |
+| bwohlberg/sporco | [#40](https://github.com/bwohlberg/sporco/issues/40) | fix ready; its guide asks for a discussion first | yes |
+| clapeyre/h5nav | [#8](https://github.com/clapeyre/h5nav/issues/8) | [#9](https://github.com/clapeyre/h5nav/pull/9) | yes |
+| dvc94ch/pykicad | [#45](https://github.com/dvc94ch/pykicad/issues/45) | [#46](https://github.com/dvc94ch/pykicad/pull/46) | yes |
+
+The night sends nothing to these projects by itself: a person decided to report these. Each failing pair was run again first, on the project's latest commit. Tirion wrote the code in the pull requests from new briefs, so most of it is simpler than the night's own patch. Each fix was tested in Docker on Python 3.12: the pair passes in both orders, none of six shuffled runs shows the failure, and the default order has no new failures.
 
 ## The benchmark case with a live PR: mdutils
 
