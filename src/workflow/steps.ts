@@ -87,8 +87,14 @@ export interface PreparedCase {
 export interface Discovery {
   seeds: number[];
   suspects: string[];
-  /** Per suspect, the discovery order it failed in, cut after the suspect. */
-  failingOrders: Record<string, string[]>;
+  /**
+   * Per suspect, the seed of the discovery order it failed in with the most tests before it. The
+   * order is rebuilt from the seed when needed ({@link failingOrderOf}), so a big suite does not
+   * copy its test names into every checkpoint.
+   */
+  failingSeeds: Record<string, number>;
+  /** Per suspect, the discovery order it failed in, cut after the suspect: only in checkpoints saved before `failingSeeds`. */
+  failingOrders?: Record<string, string[]>;
   handoffChain: string[];
   /** Tests that failed in every discovery order, and what running each alone once showed (absent in old checkpoints). */
   aloneChecks?: AloneChecks;
@@ -237,51 +243,70 @@ export function envHashOf(image: string, python: string, subdir?: string): strin
 
 const failedOutcome = (outcome: Outcome | undefined) => outcome === "failed" || outcome === "error";
 
+/** One discovery run: the seed of its order, the order and each test's outcome. */
+export interface DiscoveryRun {
+  seed: number;
+  order: string[];
+  outcomes: Record<string, Outcome>;
+}
+
 /**
- * Suspected victims: tests that passed in one order and failed in another. For each, the
- * failing order with the most tests before it is kept (cut after the suspect), so the
+ * The order a suspect failed in during discovery, cut after it: the checkpoint's own copy in a
+ * checkpoint saved before seeds were kept, else the discovery order of its seed, rebuilt.
+ */
+export function failingOrderOf(discovery: Pick<Discovery, "failingSeeds" | "failingOrders">, suite: readonly string[], victim: string): string[] {
+  const saved = discovery.failingOrders?.[victim];
+  if (saved) return saved;
+  const seed = discovery.failingSeeds[victim];
+  if (seed === undefined) throw new Error(`no failing discovery order recorded for ${victim}`);
+  const order = discoveryOrder(suite, seed);
+  const at = order.indexOf(victim);
+  if (at < 0) throw new Error(`${victim} is not in the discovery order of seed ${seed}`);
+  return order.slice(0, at + 1);
+}
+
+/**
+ * Suspected victims: tests that passed in one order and failed in another. For each, the seed
+ * of the failing order with the most tests before it is kept (the first on a tie), so the
  * Detective can also find accomplices among them.
  */
-export function findSuspects(runs: readonly { order: string[]; outcomes: Record<string, Outcome> }[]): {
+export function findSuspects(runs: readonly DiscoveryRun[]): {
   suspects: string[];
-  failingOrders: Record<string, string[]>;
+  failingSeeds: Record<string, number>;
 } {
   const passed = new Set<string>();
-  const failingOrders: Record<string, string[]> = {};
-  for (const { order, outcomes } of runs) {
+  const longest = new Map<string, { seed: number; length: number }>();
+  for (const { seed, order, outcomes } of runs) {
     order.forEach((test, i) => {
       const outcome = outcomes[test];
       if (outcome === "passed") passed.add(test);
-      else if (failedOutcome(outcome) && (failingOrders[test]?.length ?? 0) < i + 1) failingOrders[test] = order.slice(0, i + 1);
+      else if (failedOutcome(outcome) && (longest.get(test)?.length ?? 0) < i + 1) longest.set(test, { seed, length: i + 1 });
     });
   }
-  const suspects = Object.keys(failingOrders).filter((test) => passed.has(test)).sort(byCodeUnits);
-  return { suspects, failingOrders: Object.fromEntries(suspects.map((test) => [test, failingOrders[test] as string[]])) };
+  const suspects = [...longest.keys()].filter((test) => passed.has(test)).sort(byCodeUnits);
+  return { suspects, failingSeeds: Object.fromEntries(suspects.map((test) => [test, (longest.get(test) as { seed: number }).seed])) };
 }
 
 /**
  * Tests with a failed or error outcome in every discovery order they ran in, and no pass, in default
- * suite order; each with its failing order with the most tests before it (cut after the test).
+ * suite order; each with the seed of its failing order with the most tests before it (the first on a tie).
  * findSuspects misses them: a victim whose polluter runs early fails in every shuffled order.
  */
-export function alwaysFailing(
-  runs: readonly { order: string[]; outcomes: Record<string, Outcome> }[],
-  suite: readonly string[],
-): { test: string; failingOrder: string[] }[] {
-  const out: { test: string; failingOrder: string[] }[] = [];
+export function alwaysFailing(runs: readonly DiscoveryRun[], suite: readonly string[]): { test: string; failingSeed: number }[] {
+  const out: { test: string; failingSeed: number }[] = [];
   for (const test of suite) {
-    let longest: string[] | undefined;
+    let longest: { seed: number; length: number } | undefined;
     let always = true;
-    for (const { order, outcomes } of runs) {
+    for (const { seed, order, outcomes } of runs) {
       const at = order.indexOf(test);
       if (at < 0) continue;
       if (!failedOutcome(outcomes[test])) {
         always = false;
         break;
       }
-      if ((longest?.length ?? 0) < at + 1) longest = order.slice(0, at + 1);
+      if ((longest?.length ?? 0) < at + 1) longest = { seed, length: at + 1 };
     }
-    if (always && longest) out.push({ test, failingOrder: longest });
+    if (always && longest) out.push({ test, failingSeed: longest.seed });
   }
   return out;
 }
@@ -291,23 +316,23 @@ export function alwaysFailing(
  * Detective's first alibi replicate, so the Detective is served that run from the record.
  */
 export async function checkAlone(
-  candidates: readonly { test: string; failingOrder: string[] }[],
+  candidates: readonly { test: string; failingSeed: number }[],
   exec: (order: string[], replicate: number) => Promise<ExperimentResult>,
   max = ALONE_CHECKS_MAX,
-): Promise<{ checks: AloneChecks; failingOrders: Record<string, string[]> }> {
+): Promise<{ checks: AloneChecks; failingSeeds: Record<string, number> }> {
   const checked = candidates.slice(0, Math.max(0, max));
   const promoted: string[] = [];
   const failedAlone: string[] = [];
-  const failingOrders: Record<string, string[]> = {};
-  for (const { test, failingOrder } of checked) {
+  const failingSeeds: Record<string, number> = {};
+  for (const { test, failingSeed } of checked) {
     if ((await exec([test], 0)).outcomes[test] === "passed") {
       promoted.push(test);
-      failingOrders[test] = failingOrder;
+      failingSeeds[test] = failingSeed;
     } else failedAlone.push(test);
   }
   return {
     checks: { alwaysFailing: candidates.length, checked: checked.length, promoted, failedAlone, unchecked: candidates.length - checked.length },
-    failingOrders,
+    failingSeeds,
   };
 }
 
@@ -527,7 +552,7 @@ export async function discoverStep(state: CaseState, ctx: StepContext): Promise<
     ...(pr ? { pr } : {}),
   }));
   const decisions = [...state.decisions];
-  const runs: { order: string[]; outcomes: Record<string, Outcome> }[] = [];
+  const runs: DiscoveryRun[] = [];
   const seeds: number[] = [];
   let found = findSuspects(runs);
   let last: ScoutResult | undefined;
@@ -551,7 +576,7 @@ export async function discoverStep(state: CaseState, ctx: StepContext): Promise<
     if (next.length === 0) break;
     for (const seed of next) {
       const order = discoveryOrder(prepared.suite, seed);
-      runs.push({ order, outcomes: (await exp(order, 0)).outcomes });
+      runs.push({ seed, order, outcomes: (await exp(order, 0)).outcomes });
       seeds.push(seed);
     }
     found = findSuspects(runs);
@@ -566,7 +591,7 @@ export async function discoverStep(state: CaseState, ctx: StepContext): Promise<
     aloneChecks = alone.checks;
     found = {
       suspects: [...found.suspects, ...alone.checks.promoted].sort(byCodeUnits),
-      failingOrders: { ...found.failingOrders, ...alone.failingOrders },
+      failingSeeds: { ...found.failingSeeds, ...alone.failingSeeds },
     };
   }
   // New victims first: a known victim whose fix passed the gate (or whose PR is open) comes last.
@@ -597,6 +622,7 @@ export async function discoverStep(state: CaseState, ctx: StepContext): Promise<
 export async function investigateStep(state: CaseState, ctx: StepContext): Promise<CaseState> {
   if (finished(state) || !state.discovery) return state;
   const discovery = state.discovery;
+  const suite = state.prepared?.suite ?? [];
   const exp = experiments(ctx, state);
   const decisions = [...state.decisions];
   const investigations: SuspectInvestigation[] = [];
@@ -615,7 +641,7 @@ export async function investigateStep(state: CaseState, ctx: StepContext): Promi
     }
     const known = [...new Set(investigations.filter((p) => p.verdict === "proven").flatMap((p) => [...p.culprits, ...p.accomplices]))];
     // Recalled culprits are only ddmin's first candidate set: tonight's experiments decide.
-    const inv = await investigate(victim, discovery.failingOrders[victim] as string[], exp, { known, prior });
+    const inv = await investigate(victim, failingOrderOf(discovery, suite, victim), exp, { known, prior });
     total += inv.experiments;
     investigations.push({ victim, ...inv });
   }

@@ -19,11 +19,13 @@ import {
   discoverStep,
   discoveryOrder,
   envHashOf,
+  failingOrderOf,
   findSuspects,
   gitWorktrees,
   investigateStep,
   writeCaseRecord,
   type CaseState,
+  type Discovery,
   type SandboxDeps,
   type StepContext,
 } from "../../src/workflow/steps.js";
@@ -67,39 +69,64 @@ describe("findSuspects", () => {
 
   it("flags a test that passes in one order and fails in another, with its failing order up to the victim", () => {
     const runs = [
-      { order: [VICTIM, LEAK, OK], outcomes: { [VICTIM]: passed, [LEAK]: passed, [OK]: passed } },
-      { order: [LEAK, VICTIM, OK], outcomes: { [LEAK]: passed, [VICTIM]: failed, [OK]: passed } },
+      { seed: 1, order: [VICTIM, LEAK, OK], outcomes: { [VICTIM]: passed, [LEAK]: passed, [OK]: passed } },
+      { seed: 2, order: [LEAK, VICTIM, OK], outcomes: { [LEAK]: passed, [VICTIM]: failed, [OK]: passed } },
     ];
-    expect(findSuspects(runs)).toEqual({ suspects: [VICTIM], failingOrders: { [VICTIM]: [LEAK, VICTIM] } });
+    expect(findSuspects(runs)).toEqual({ suspects: [VICTIM], failingSeeds: { [VICTIM]: 2 } });
   });
 
   it("ignores tests that fail in every order or pass in every order", () => {
     const runs = [
-      { order: [OK, PARAM], outcomes: { [OK]: passed, [PARAM]: failed } },
-      { order: [PARAM, OK], outcomes: { [OK]: passed, [PARAM]: "error" as const } },
+      { seed: 1, order: [OK, PARAM], outcomes: { [OK]: passed, [PARAM]: failed } },
+      { seed: 2, order: [PARAM, OK], outcomes: { [OK]: passed, [PARAM]: "error" as const } },
     ];
-    expect(findSuspects(runs)).toEqual({ suspects: [], failingOrders: {} });
+    expect(findSuspects(runs)).toEqual({ suspects: [], failingSeeds: {} });
   });
 
   it("keeps the failing order with the longest prefix, so accomplices can be found", () => {
     const runs = [
-      { order: [LEAK, VICTIM, OK, PARAM], outcomes: { [LEAK]: passed, [VICTIM]: failed, [OK]: passed, [PARAM]: passed } },
-      { order: [OK, PARAM, LEAK, VICTIM], outcomes: { [LEAK]: passed, [VICTIM]: failed, [OK]: passed, [PARAM]: passed } },
-      { order: [VICTIM, OK, PARAM, LEAK], outcomes: { [LEAK]: passed, [VICTIM]: passed, [OK]: passed, [PARAM]: passed } },
+      { seed: 1, order: [LEAK, VICTIM, OK, PARAM], outcomes: { [LEAK]: passed, [VICTIM]: failed, [OK]: passed, [PARAM]: passed } },
+      { seed: 2, order: [OK, PARAM, LEAK, VICTIM], outcomes: { [LEAK]: passed, [VICTIM]: failed, [OK]: passed, [PARAM]: passed } },
+      { seed: 3, order: [VICTIM, OK, PARAM, LEAK], outcomes: { [LEAK]: passed, [VICTIM]: passed, [OK]: passed, [PARAM]: passed } },
     ];
-    expect(findSuspects(runs).failingOrders[VICTIM]).toEqual([OK, PARAM, LEAK, VICTIM]);
+    expect(findSuspects(runs).failingSeeds[VICTIM]).toBe(2);
+  });
+
+  it("keeps the first seed when two failing orders put the same number of tests before the suspect", () => {
+    const runs = [
+      { seed: 4, order: [OK, VICTIM, LEAK], outcomes: { [LEAK]: passed, [VICTIM]: failed, [OK]: passed } },
+      { seed: 5, order: [LEAK, VICTIM, OK], outcomes: { [LEAK]: passed, [VICTIM]: failed, [OK]: passed } },
+      { seed: 6, order: [VICTIM, OK, LEAK], outcomes: { [LEAK]: passed, [VICTIM]: passed, [OK]: passed } },
+    ];
+    expect(findSuspects(runs).failingSeeds[VICTIM]).toBe(4);
+  });
+});
+
+describe("failingOrderOf", () => {
+  it("rebuilds the discovery order of the suspect's seed, cut after the suspect", () => {
+    const order = discoveryOrder(ODREPO_SUITE, 3);
+    const at = order.indexOf(VICTIM);
+    expect(failingOrderOf({ failingSeeds: { [VICTIM]: 3 } }, ODREPO_SUITE, VICTIM)).toEqual(order.slice(0, at + 1));
+  });
+
+  it("uses the order an old checkpoint saved, so an open run resumes", () => {
+    expect(failingOrderOf({ failingSeeds: {}, failingOrders: { [VICTIM]: [LEAK, VICTIM] } }, ODREPO_SUITE, VICTIM)).toEqual([LEAK, VICTIM]);
+  });
+
+  it("fails loudly when no order is recorded for the suspect", () => {
+    expect(() => failingOrderOf({ failingSeeds: {} }, ODREPO_SUITE, VICTIM)).toThrow(/no failing discovery order/);
   });
 });
 
 describe("alwaysFailing", () => {
   it("lists tests that failed in every order they ran in, in default suite order, with their longest failing order", () => {
     const runs = [
-      { order: [PARAM, OK, VICTIM, LEAK], outcomes: { [PARAM]: "failed" as const, [OK]: "error" as const, [VICTIM]: "failed" as const, [LEAK]: "passed" as const } },
-      { order: [VICTIM, OK, PARAM, LEAK], outcomes: { [PARAM]: "error" as const, [OK]: "failed" as const, [VICTIM]: "passed" as const, [LEAK]: "skipped" as const } },
+      { seed: 1, order: [PARAM, OK, VICTIM, LEAK], outcomes: { [PARAM]: "failed" as const, [OK]: "error" as const, [VICTIM]: "failed" as const, [LEAK]: "passed" as const } },
+      { seed: 2, order: [VICTIM, OK, PARAM, LEAK], outcomes: { [PARAM]: "error" as const, [OK]: "failed" as const, [VICTIM]: "passed" as const, [LEAK]: "skipped" as const } },
     ];
     expect(alwaysFailing(runs, ODREPO_SUITE)).toEqual([
-      { test: OK, failingOrder: [PARAM, OK] },
-      { test: PARAM, failingOrder: [VICTIM, OK, PARAM] },
+      { test: OK, failingSeed: 1 },
+      { test: PARAM, failingSeed: 2 },
     ]);
   });
 });
@@ -160,12 +187,14 @@ describe("discoverStep: tests that fail in every order", () => {
     };
     return { fake, ctx, state };
   };
-  const longestFailingOrder = (suite: string[], test: string) => {
+  /** The longest prefix ending in `test` over the given seeds' orders, among those where `fails` holds (the first on a tie). */
+  const longestFailingOrder = (suite: string[], test: string, seeds: readonly number[] = DISCOVERY_SEEDS, fails = (order: string[]) => order.length > 0) => {
     let longest: string[] = [];
-    for (const seed of DISCOVERY_SEEDS) {
+    for (const seed of seeds) {
       const order = discoveryOrder(suite, seed);
       const at = order.indexOf(test);
-      if (at + 1 > longest.length) longest = order.slice(0, at + 1);
+      const cut = order.slice(0, at + 1);
+      if (fails(cut) && at + 1 > longest.length) longest = cut;
     }
     return longest;
   };
@@ -178,7 +207,10 @@ describe("discoverStep: tests that fail in every order", () => {
 
     expect(next.verdict).toBeUndefined();
     expect(next.discovery?.suspects).toEqual([VICTIM, STUCK]);
-    expect(next.discovery?.failingOrders[STUCK]).toEqual(longestFailingOrder(suite, STUCK));
+    expect(next.discovery?.failingOrders).toBeUndefined();
+    const discovery = next.discovery as Discovery;
+    expect(failingOrderOf(discovery, suite, STUCK)).toEqual(longestFailingOrder(suite, STUCK, discovery.seeds));
+    expect(failingOrderOf(discovery, suite, VICTIM)).toEqual(longestFailingOrder(suite, VICTIM, discovery.seeds, (cut) => cut.includes(LEAK)));
     expect(next.discovery?.aloneChecks).toEqual({ alwaysFailing: 2, checked: 2, promoted: [STUCK], failedAlone: [BROKEN], unchecked: 0 });
     expect(fake.runs.filter((order) => order.length === 1)).toEqual([[STUCK], [BROKEN]]);
   });
@@ -242,6 +274,60 @@ describe("discoverStep: tests that fail in every order", () => {
     expect(fake.runs.slice(before).filter((order) => order.length === 1 && order[0] === STUCK)).toHaveLength(4);
     expect(c.store.counters().repeated).toBe(0);
     expect(writeCaseRecord(c, investigated).aloneChecks).toEqual(discovered.discovery?.aloneChecks);
+  });
+
+  it("investigates a checkpoint saved with failingOrders the same way, with the same experiment keys", async () => {
+    const suite = [...ODREPO_SUITE, STUCK, BROKEN];
+    const { fake, ctx, state } = setup(suite);
+    const c = ctx();
+    const discovered = await discoverStep(state, c);
+    const discovery = discovered.discovery as Discovery;
+    const investigated = await investigateStep(discovered, c);
+    const before = fake.runs.length;
+    const failingOrders = Object.fromEntries(discovery.suspects.map((s) => [s, failingOrderOf(discovery, suite, s)]));
+    const rest: Partial<Discovery> = { ...discovery };
+    delete rest.failingSeeds;
+    const old = { ...discovered, discovery: { ...rest, failingOrders } as Discovery };
+
+    const resumed = await investigateStep(old, c);
+
+    expect(resumed.investigations).toEqual(investigated.investigations);
+    expect(resumed.verdict).toBe(investigated.verdict);
+    // Every experiment was served from the record: the Detective got the same orders.
+    expect(fake.runs).toHaveLength(before);
+  });
+
+  it("keeps a big case's discovery under 1 MB of JSON (2,000 tests, 500 suspects)", async () => {
+    const victims = Array.from({ length: 500 }, (_, i) => `test_v.py::test_v_${String(i).padStart(3, "0")}`);
+    const others = Array.from({ length: 1500 }, (_, i) => `tests/test_${String(i).padStart(4, "0")}_with_a_long_module_name.py::TestSomething::test_case_${i}`);
+    const suite = [...others, ...victims];
+    const isVictim = new Set(victims);
+    const firstOfSeedOne = discoveryOrder(suite, 1)[0];
+    // Every victim fails in the order of seed 1 and passes in every other order and alone.
+    const sandbox: SandboxDeps = {
+      async prepareRepo() {
+        throw new Error("not used");
+      },
+      async listTests() {
+        return { tests: suite };
+      },
+      async runOrder(_workdir, _image, order): Promise<ExperimentResult> {
+        const seedOne = order.length > 1 && order[0] === firstOfSeedOne;
+        const outcomes: Record<string, Outcome> = {};
+        for (const test of order) outcomes[test] = seedOne && isVictim.has(test) ? "failed" : "passed";
+        return { outcomes, durationMs: 1, logPath: "/fake/log.txt" };
+      },
+    };
+    const { ctx, state } = setup(suite);
+
+    const next = await discoverStep(state, ctx(sandbox));
+
+    const discovery = next.discovery as Discovery;
+    expect(suite).toHaveLength(2000);
+    expect(discovery.suspects).toHaveLength(500);
+    expect(Buffer.byteLength(JSON.stringify(discovery))).toBeLessThan(1024 * 1024);
+    const seedOne = discoveryOrder(suite, 1);
+    for (const victim of victims) expect(failingOrderOf(discovery, suite, victim)).toEqual(seedOne.slice(0, seedOne.indexOf(victim) + 1));
   });
 });
 
