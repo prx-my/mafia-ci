@@ -141,7 +141,7 @@ All paths are relative to the repository root. "Exports" names the main exported
 |---|---|---|
 | `src/judge/integrity.ts` | The patch rules: no deleted tests or changed assertions, no skip, xfail, sleep or ordering tricks, no CI or test-config edits, only allowed paths. | `checkIntegrity`, `diffStats`, `isTestPath` |
 | `src/judge/verify.ts` | The 8 checks (integrity, repro-before, baseline, repro-after, alone, reverse, full-suite, fresh-orders) and the case judgement over up to 2 attempts, including the gate. | `verifyRepair`, `judgeCase`, `judgeAttempt`, `N_REPRO`, `K_FRESH_ORDERS`, `CheckName` |
-| `src/judge/github.ts` | The PR on the target fork via `gh`/`git`: branch, labels, open or reuse, head sha, verdict comment; the mdutils target and the Pages URL. | `openPr`, `postVerdict`, `prHeadSha`, `ensureLabels`, `checkTarget`, `PR_LABELS`, `MDUTILS_TARGET`, `GAZETTE_PAGES_URL` |
+| `src/judge/github.ts` | The PR on the target fork via `gh`/`git`: branch, labels, open or reuse, head sha, verdict comment; the gate targets by case id and the Pages URL. | `openPr`, `postVerdict`, `prHeadSha`, `ensureLabels`, `checkTarget`, `PR_LABELS`, `GATE_TARGETS`, `targetFor`, `GAZETTE_PAGES_URL` |
 | `src/judge/pr-body.ts` | The PR description in plain words. | `prBody`, `isTestsOnly`, `MAX_BODY_CHARS` |
 | `src/judge/sonar.ts` | Polls SonarQube Cloud for the PR's gate and accepts it only for the exact commit sha. | `waitForGate`, `sameSha`, `GateStatus`, `GATE_POLL_MS` |
 

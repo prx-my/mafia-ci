@@ -382,6 +382,50 @@ describe("Night: a missing target repo", () => {
   });
 });
 
+describe("Night: the default gate targets", () => {
+  const repairingTirion: TirionExec = async (task, resultFile) => {
+    writeFileSync(join(task.worktree, "test_a.py"), 'import os\n\n\ndef test_leak(monkeypatch):\n    monkeypatch.setenv("MAFIA", "1")\n');
+    writeFileSync(resultFile, JSON.stringify({ session_id: "sess_1" }));
+    return 0;
+  };
+  const run = async (caseId: string) => {
+    const { sandbox } = fakeOdrepo();
+    const ghCalls: string[][] = [];
+    const gh: GhRun = async (args) => {
+      ghCalls.push(args);
+      throw new Error(`gh repo failed: GraphQL: Could not resolve to a Repository with the name '${args[2]}'. (repository)`);
+    };
+    const night = new Night(paths, {
+      sandbox,
+      model: { env: {} },
+      worktrees: repoWorktrees(),
+      tirionExec: repairingTirion,
+      tirionSignedIn: async () => "claude-plan",
+      gh,
+    });
+    const result = await night.start({ ...odrepo("full"), caseId });
+    return { result, ghCalls };
+  };
+
+  it("judges a listed case against its target", async () => {
+    const { result, ghCalls } = await run("six-c8e3940");
+
+    expect(result.steps).toContain("judge");
+    expect(ghCalls).toEqual([["repo", "view", "prx-my/six-mafia", "--json", "name"]]);
+    expect(result.state.verdict).toBe("verified-locally:no-gate");
+    expect(result.state.reason).toMatch(/^target repo prx-my\/six-mafia does not exist/);
+  });
+
+  it("judges an unlisted case with no target, even one named like a prototype member", async () => {
+    const { result, ghCalls } = await run("constructor");
+
+    expect(result.steps).toContain("judge");
+    expect(ghCalls).toEqual([]);
+    expect(result.state.verdict).toBe("verified-locally:no-gate");
+    expect(result.state.reason ?? "").not.toMatch(/target repo/);
+  });
+});
+
 describe("Night: the Doctor's second attempt", () => {
   it("gets the Judge's rejection reasons from attempt 1", async () => {
     const { sandbox } = fakeOdrepo();

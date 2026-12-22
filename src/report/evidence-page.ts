@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { MDUTILS_TARGET, type PrTarget } from "../judge/github.js";
+import { GATE_TARGETS, targetFor, type PrTarget } from "../judge/github.js";
 import type { ExperimentResult, ExperimentSpec } from "../store/experiments.js";
 import { readRecords } from "../store/records.js";
 import type { CaseRecord, NightPaths } from "../workflow/night.js";
@@ -138,9 +138,6 @@ function judgedDiff(record: CaseRecord): string | undefined {
   return attempt?.patchPath && existsSync(attempt.patchPath) ? readFileSync(attempt.patchPath, "utf8") : undefined;
 }
 
-/** The PR targets an evidence page links to when the caller names none. */
-const DEFAULT_TARGETS: Readonly<Record<string, PrTarget>> = Object.freeze({ mdutils: MDUTILS_TARGET });
-
 /** The record of this run for a case: same id, repo, commit and verdict, else none (never an older run). */
 function matchingRecord(c: GazetteCase, records: readonly CaseRecord[]): CaseRecord | undefined {
   return records.find((r) => r.caseId === c.caseId && r.repo === c.repo && r.commit === c.commit && r.verdict === c.verdict);
@@ -157,7 +154,7 @@ export function writeEvidencePages(
   night: string,
   facts: Pick<GazetteFacts, "cases"> & { counts?: Partial<GazetteCounts> },
   records: readonly CaseRecord[] = [],
-  targets: Readonly<Record<string, PrTarget>> = DEFAULT_TARGETS,
+  targets: Readonly<Record<string, PrTarget>> = GATE_TARGETS,
   prose: GazetteProse | undefined = savedProse(paths.runsDir, night),
 ): string[] {
   const experiments = readRecords(join(paths.stateDir, "experiments.jsonl")) as ExperimentFact[];
@@ -168,6 +165,7 @@ export function writeEvidencePages(
     const file = join(paths.runsDir, night, "cases", names[i] as string);
     const record = matchingRecord(c, records);
     const diff = record ? judgedDiff(record) : undefined;
+    const target = targetFor(targets, c.caseId);
     const input: EvidencePageInput = {
       case: c,
       night,
@@ -175,7 +173,7 @@ export function writeEvidencePages(
       ...(record ? { record } : {}),
       shrink: record ? suspectShrink(record, experiments) : [],
       ...(diff === undefined ? {} : { diff }),
-      ...(targets[c.caseId] ? { target: targets[c.caseId] } : {}),
+      ...(target ? { target } : {}),
       page: i + 2,
       ...(prose ? { prose } : {}),
       runData: true,

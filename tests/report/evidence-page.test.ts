@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MDUTILS_TARGET } from "../../src/judge/github.js";
+import { GATE_TARGETS, type PrTarget } from "../../src/judge/github.js";
 import {
   evidencePagePath,
   renderEvidencePage,
@@ -16,6 +16,7 @@ import { appendRecord } from "../../src/store/records.js";
 import type { CaseRecord } from "../../src/workflow/night.js";
 import { CULPRIT, NIGHT, VICTIM, nightRecords } from "./fixtures.js";
 
+const MDUTILS_TARGET = GATE_TARGETS.mdutils as PrTarget;
 const repaired = () => nightRecords()[0] as CaseRecord;
 const PREFIX = ["tests/a.py::t1", CULPRIT, "tests/a.py::t2"];
 
@@ -138,12 +139,12 @@ describe("writeEvidencePages", () => {
     expect(html).toContain("<strong>A2</strong>");
   });
 
-  it("links to the mdutils PR target when the caller names none", () => {
+  it("links to the case's gate target when the caller names none", () => {
     const stateDir = join(dir, "state");
     const record = repaired();
     const facts = { cases: [caseFromRecord(record)] };
     const [byDefault] = writeEvidencePages({ stateDir, runsDir: join(dir, "default") }, NIGHT, facts, [record]);
-    const [explicit] = writeEvidencePages({ stateDir, runsDir: join(dir, "explicit") }, NIGHT, facts, [record], { mdutils: MDUTILS_TARGET });
+    const [explicit] = writeEvidencePages({ stateDir, runsDir: join(dir, "explicit") }, NIGHT, facts, [record], GATE_TARGETS);
     expect(readFileSync(byDefault as string, "utf8")).toBe(readFileSync(explicit as string, "utf8"));
     expect(readFileSync(byDefault as string, "utf8")).toContain("SonarQube review");
   });

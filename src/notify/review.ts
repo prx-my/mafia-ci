@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { bin } from "../bin.js";
-import { execGh, GAZETTE_PAGES_URL, MDUTILS_TARGET, prHeadSha, type GhRun, type PrTarget } from "../judge/github.js";
+import { execGh, GAZETTE_PAGES_URL, GATE_TARGETS, prHeadSha, targetFor, type GhRun, type PrTarget } from "../judge/github.js";
 import { sameSha, waitForGate, type GateStatus, type SonarDeps } from "../judge/sonar.js";
 import { evidencePagePath } from "../report/evidence-page.js";
 import { caseFromRecord, readSavedGazette } from "../report/gazette.js";
@@ -99,7 +99,7 @@ const statusOf = (record: CaseRecord) => cardStatus(caseFromRecord(record)).labe
 export function createReviewer(deps: ReviewerDeps): Reviewer {
   const isOpen = deps.isRunOpen ?? ((night: string) => nightIsOpen(deps.paths, night));
   const gh = deps.gh ?? execGh;
-  const targets = deps.targets ?? { mdutils: MDUTILS_TARGET };
+  const targets = deps.targets ?? GATE_TARGETS;
   const liveGate =
     deps.liveGate ?? ((projectKey: string, pr: number, sha: string) => waitForGate(projectKey, pr, sha, 0, deps.sonar));
 
@@ -113,7 +113,7 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
       return { ok: false, message: `Case ${record.caseId} is not repaired (${statusOf(record)}): PR #${judged.pr.number} is not merged.` };
     }
     if (judged.gate !== "OK") return { ok: false, message: `PR #${judged.pr.number}: the recorded gate is ${judged.gate ?? "NONE"}, not OK.` };
-    const target = targets[record.caseId];
+    const target = targetFor(targets, record.caseId);
     if (!target) return { ok: false, message: `Case ${record.caseId} has no gate repo configured; nothing is merged.` };
     // The PR must still be at the commit the recorded gate passed, and the live gate is read for that commit.
     if (!judged.gateSha) return { ok: false, message: `PR #${judged.pr.number}: no commit is recorded for its gate; not merged.` };
@@ -132,7 +132,7 @@ export function createReviewer(deps: ReviewerDeps): Reviewer {
 
   async function reject(record: CaseRecord, reason: string, by: string): Promise<ReviewOutcome> {
     const judged = prAttempt(record);
-    const target = targets[record.caseId];
+    const target = targetFor(targets, record.caseId);
     if (!judged?.pr || !target) return { ok: false, message: `Case ${record.caseId} has no pull request to close (${statusOf(record)}).` };
     const state = await prState(target, judged.pr.number);
     if (state === "CLOSED") return { ok: true, message: `PR #${judged.pr.number} is already closed.` };

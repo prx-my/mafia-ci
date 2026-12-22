@@ -8,7 +8,7 @@ import { LEAK_CLASSES, classifyLeak, decideCase, type LeakClassification } from 
 import { doctor } from "../agents/doctor.js";
 import { MAX_DISCOVERY_ORDERS, rankSuspects, scout, type KnownVictim, type ScoutResult } from "../agents/scout-agent.js";
 import { investigate, type EvidenceRow, type Investigation, type Verdict } from "../detective/investigate.js";
-import type { GhRun, GitRun, PrTarget } from "../judge/github.js";
+import { targetFor, type GhRun, type GitRun, type PrTarget } from "../judge/github.js";
 import type { SonarDeps } from "../judge/sonar.js";
 import { byCodeUnits } from "../strings.js";
 import { judgeCase, shuffledOrder, type CaseJudgement, type JudgeCase } from "../judge/verify.js";
@@ -756,7 +756,7 @@ export async function judgeStep(state: CaseState, ctx: StepContext): Promise<Cas
     allowedPaths: allowedPathsFor(inv.victim, inv.culprits, inv.accomplices),
     night: state.input.night,
   };
-  const listed = ctx.targets[state.input.caseId];
+  const listed = targetFor(ctx.targets, state.input.caseId);
   const noGateReason = listed && ctx.checkTarget ? await ctx.checkTarget(listed) : undefined;
   const target = noGateReason ? undefined : listed;
   const judgement = await judgeCase(

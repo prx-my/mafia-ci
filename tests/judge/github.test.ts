@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  MDUTILS_TARGET,
+  GATE_TARGETS,
   branchName,
   checkTarget,
   missingRepoReason,
@@ -11,10 +11,12 @@ import {
   postVerdict,
   sonarDashboardUrl,
   verdictCommentBody,
+  targetFor,
   verdictMarker,
   type GhRun,
   type GitRun,
   type PrContext,
+  type PrTarget,
 } from "../../src/judge/github.js";
 import { EffectJournal } from "../../src/store/effects.js";
 
@@ -76,6 +78,32 @@ function ctx(gh: GhRun, git: GitRun): PrContext {
     git,
   };
 }
+
+const MDUTILS_TARGET = GATE_TARGETS.mdutils as PrTarget;
+
+describe("GATE_TARGETS", () => {
+  it("lists the six cases with a SonarQube gate", () => {
+    expect(Object.keys(GATE_TARGETS)).toEqual(["mdutils", "cookiecutter", "pydantic-settings", "pyro5-main", "six-c8e3940", "h5nav-3bbcecf"]);
+    expect(GATE_TARGETS["pyro5-main"]?.repo).toBe("prx-my/pyro5-mafia");
+    expect(GATE_TARGETS["six-c8e3940"]?.repo).toBe("prx-my/six-mafia");
+    expect(GATE_TARGETS["h5nav-3bbcecf"]?.repo).toBe("prx-my/h5nav-mafia");
+  });
+
+  it("targets prx-my/<name>-mafia on main, with the repo's / as _ in the SonarQube key", () => {
+    for (const target of Object.values(GATE_TARGETS)) {
+      expect(target.repo).toMatch(/^prx-my\/[a-z0-9-]+-mafia$/);
+      expect(target.sonarProjectKey).toBe(target.repo.replace("/", "_"));
+      expect(target.base).toBe("main");
+    }
+  });
+
+  it("finds a listed case's target and none for an unlisted id, prototype names included", () => {
+    expect(targetFor(GATE_TARGETS, "cookiecutter")).toBe(GATE_TARGETS.cookiecutter);
+    for (const id of ["constructor", "toString", "__proto__", "hasOwnProperty", "odrepo"]) {
+      expect(targetFor(GATE_TARGETS, id)).toBeUndefined();
+    }
+  });
+});
 
 const PATCH_HASH = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
 const BRANCH = branchName("mdutils", 1, PATCH_HASH);

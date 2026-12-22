@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MDUTILS_TARGET, type GhRun, type PrTarget } from "../../src/judge/github.js";
+import { GATE_TARGETS, type GhRun, type PrTarget } from "../../src/judge/github.js";
 import type { GateStatus } from "../../src/judge/sonar.js";
 import { createReviewer, nightIsOpen, type ReviewerDeps } from "../../src/notify/review.js";
 import { appendRecord } from "../../src/store/records.js";
@@ -11,6 +11,7 @@ import { caseRecordPath } from "../../src/workflow/steps.js";
 import { fakeOdrepo } from "../workflow/fake-sandbox.js";
 import { NIGHT, nightLog, nightRecords, PASSED_SHA } from "./fixtures.js";
 
+const MDUTILS_TARGET = GATE_TARGETS.mdutils as PrTarget;
 const ODREPO: PrTarget = { repo: "prx-my/odrepo-mafia", sonarProjectKey: "prx-my_odrepo-mafia", base: "main" };
 
 let dir: string;

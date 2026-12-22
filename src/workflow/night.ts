@@ -20,7 +20,7 @@ import {
 } from "@future-agi/omega-core";
 import { withTraceSink } from "@future-agi/omega-sdk";
 import type { ModelDeps } from "../agents/crew.js";
-import { MDUTILS_TARGET, checkTarget, type GhRun, type GitRun, type PrTarget } from "../judge/github.js";
+import { GATE_TARGETS, checkTarget, type GhRun, type GitRun, type PrTarget } from "../judge/github.js";
 import type { SonarDeps } from "../judge/sonar.js";
 import { listTests, prepareRepo, runOrder, workRoot, workdirName } from "../sandbox/runner.js";
 import { CaseMemory } from "../store/case-memory.js";
@@ -363,7 +363,7 @@ export class Night {
       gh: this.deps.gh,
       git: this.deps.git,
       sonar: this.deps.sonar,
-      targets: this.deps.targets ?? { mdutils: MDUTILS_TARGET },
+      targets: this.deps.targets ?? GATE_TARGETS,
       checkTarget: (target) => this.checkTarget(target),
       ...(this.deps.stop ? { stop: this.deps.stop } : {}),
     };

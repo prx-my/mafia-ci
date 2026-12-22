@@ -12,12 +12,27 @@ export interface PrTarget {
   base: "main";
 }
 
-/** The mdutils demo target, created by Prakhar with `2ef859e` as its main. */
-export const MDUTILS_TARGET: PrTarget = {
-  repo: "prx-my/mdutils-mafia",
-  sonarProjectKey: "prx-my_mdutils-mafia",
-  base: "main",
-};
+function mafiaTarget(name: string): PrTarget {
+  return Object.freeze({ repo: `prx-my/${name}-mafia`, sonarProjectKey: `prx-my_${name}-mafia`, base: "main" });
+}
+
+/**
+ * The gate targets by case id: public copies created by Prakhar, each with `main` at the commit the
+ * night investigated plus one setup commit, and a SonarQube Cloud project that scans their PRs.
+ */
+export const GATE_TARGETS: Readonly<Record<string, PrTarget>> = Object.freeze({
+  mdutils: mafiaTarget("mdutils"),
+  cookiecutter: mafiaTarget("cookiecutter"),
+  "pydantic-settings": mafiaTarget("pydantic-settings"),
+  "pyro5-main": mafiaTarget("pyro5"),
+  "six-c8e3940": mafiaTarget("six"),
+  "h5nav-3bbcecf": mafiaTarget("h5nav"),
+});
+
+/** The case's own target, never one inherited from the prototype (`constructor`, `toString`, …). */
+export function targetFor(targets: Readonly<Record<string, PrTarget>>, caseId: string): PrTarget | undefined {
+  return Object.hasOwn(targets, caseId) ? targets[caseId] : undefined;
+}
 
 /** Where GitHub Pages publishes every night's Gazette (`<night>/`, `<night>/cases/<caseId>.html`). */
 export const GAZETTE_PAGES_URL = "https://prx-my.github.io/mafia-ci";
