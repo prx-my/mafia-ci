@@ -147,7 +147,7 @@ export async function scout(facts: RepoFacts, deps: ModelDeps = {}): Promise<Sco
           .map((k) => `- ${k.victim} | ${k.verdict} | ${k.gate} | ${k.pr ?? "none"}${settled(k) ? " (low priority)" : ""}`)
           .join("\n")}`
       : "No known cases from earlier nights.",
-    `If you hand off, the Detective answers with action "continue" or "inconclusive" for the case, orders 0.`,
+    `If you hand off, no controlled experiment has run yet: running them (the victim alone, the failing order, the minimised set, the reverse order) is the Detective's next step. The Detective answers with action "continue", orders 0, and a reason that says what it will test first.`,
   ].join("\n");
   const meter = costMeter();
   let answer: CrewAnswer;
@@ -176,10 +176,9 @@ export async function scout(facts: RepoFacts, deps: ModelDeps = {}): Promise<Sco
   if (agentId === DETECTIVE_ID) {
     // A handoff with nothing to investigate is refused; the deterministic default stands.
     if (!facts.suspects.length) return paid(defaultDecision(facts));
+    // No experiment has run yet, so any answer but "continue" rests on no evidence.
     const detective: DetectiveDecision =
-      answer.action === "continue" || answer.action === "inconclusive"
-        ? { action: answer.action, reason: answer.reason }
-        : DEFAULT_DETECTIVE;
+      answer.action === "continue" ? { action: answer.action, reason: answer.reason } : DEFAULT_DETECTIVE;
     return paid(handoffOf(facts, "the Scout handed the suspects to the Detective"), detective);
   }
   if (answer.action === "skip") return paid({ action: "skip", reason: answer.reason });

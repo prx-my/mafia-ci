@@ -22,7 +22,7 @@ export interface CaseRunner {
   openRuns(): Promise<OpenRun[]>;
 }
 
-export type StopReason = "queue empty" | "window ended" | "budget spent" | "paused: low disk" | "called in";
+export type StopReason = "queue empty" | "window ended" | "paused: low disk" | "called in";
 
 export interface FinishedCase {
   caseId: string;
@@ -120,8 +120,10 @@ const targetOf = (spec: Pick<CaseSpec, "repo" | "commit" | "python">) => JSON.st
 /**
  * The night loop. First it resumes the case runs a crash left open, then it pulls work from the
  * queue, at most `concurrency` (2) cases at once; each case is its own durable run. It stops
- * starting cases when the window ends, the budget is spent, the queue is empty, or free disk is
- * under 5 GB with nothing running to free it ("paused: low disk"); open cases always finish.
+ * starting cases when the window ends, the queue is empty, or free disk is under 5 GB with
+ * nothing running to free it ("paused: low disk"); open cases always finish. A spent budget does
+ * not end the night: it is logged once (`budget-spent`), the cases stop calling models and
+ * repairing, and the experiments go on.
  * A case that reaches a verdict is cleaned up; a failed run keeps its workdir for a resume.
  */
 export async function runNightly(opts: NightlyOptions): Promise<NightlyResult> {
@@ -178,6 +180,7 @@ export async function runNightly(opts: NightlyOptions): Promise<NightlyResult> {
 
   let stopReason: StopReason | undefined;
   let lowDisk = false;
+  let budgetLogged = false;
   while (!stopReason) {
     if (opts.stop?.requested) {
       stopReason = "called in";
@@ -193,9 +196,14 @@ export async function runNightly(opts: NightlyOptions): Promise<NightlyResult> {
       launch(open.caseId, () => opts.runner.resume(open.id));
       continue;
     }
-    if (now() >= opts.deadline) stopReason = "window ended";
-    else if (budgetExhausted()) stopReason = "budget spent";
-    if (stopReason) break;
+    if (now() >= opts.deadline) {
+      stopReason = "window ended";
+      break;
+    }
+    if (!budgetLogged && budgetExhausted()) {
+      budgetLogged = true;
+      log({ event: "budget-spent" });
+    }
 
     const free = freeDisk();
     if (free < MIN_FREE_DISK_BYTES) {

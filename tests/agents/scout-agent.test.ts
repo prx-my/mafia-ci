@@ -87,7 +87,7 @@ describe("scout with a mocked model", () => {
     expect(requests.map((r) => r.agent)).toEqual(["scout", "detective"]);
     expect(result.decision).toMatchObject({ action: "handoff", suspects: [VICTIM] });
     expect(result.handoffChain).toEqual(["scout", "detective"]);
-    expect(result.detective).toEqual({ action: "inconclusive", reason: "fails alone" });
+    expect(result.detective).toEqual({ action: "continue", reason: "default: investigate the suspects" });
     expect(result.costUsd).toBeCloseTo(2 * ONE_CALL_USD, 10);
   });
 
@@ -114,6 +114,7 @@ describe("scout with a mocked model", () => {
     );
 
     expect(result.decision).toMatchObject({ action: "handoff", suspects: [NEW_A, NEW_B, OPEN, VICTIM] });
+    expect(result.detective).toEqual({ action: "continue", reason: "new victims first" });
     const scoutPrompt = requests.find((r) => r.agent === "scout")?.text ?? "";
     expect(scoutPrompt).toContain(`${VICTIM} | repaired | OK`);
     expect(scoutPrompt).toContain("(low priority)");

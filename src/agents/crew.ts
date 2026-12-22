@@ -66,6 +66,24 @@ export class AgentModelError extends Error {
   }
 }
 
+/** The Anthropic beta that lets a request say what happens to thinking from a different conversation. */
+export const THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
+
+/** The `thinking` setting added to every Claude request: adaptive, dropping thinking bound to another prompt. */
+export const THINKING_SETTING = Object.freeze({
+  type: "adaptive",
+  block_binding: Object.freeze({ prefix_mismatch_behavior: "drop_block" }),
+});
+
+/** Wraps `inner` so each JSON request body also carries `THINKING_SETTING`; everything else is sent as it is. */
+function withThinkingSetting(inner: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    if (typeof init?.body !== "string") return inner(input, init);
+    const body = JSON.parse(init.body) as Record<string, unknown>;
+    return inner(input, { ...init, body: JSON.stringify({ ...body, thinking: THINKING_SETTING }) });
+  };
+}
+
 /** The injected provider, else Claude when `ANTHROPIC_API_KEY` is set, else undefined. */
 export function resolveProvider(deps: ModelDeps = {}): ModelProvider | undefined {
   if (deps.provider) return deps.provider;
@@ -77,7 +95,10 @@ export function resolveProvider(deps: ModelDeps = {}): ModelProvider | undefined
     authMode: "apiKey",
     token: () => key,
     maxTokens: 8192,
-    ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    // A handoff changes the instructions and tools, so the Scout's thinking is dropped on purpose
+    // instead of failing the Detective's call with "bound to a different conversation".
+    betas: [THINKING_BINDING_BETA],
+    fetch: withThinkingSetting((input, init) => (deps.fetch ?? fetch)(input, init)),
   });
 }
 

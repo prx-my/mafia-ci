@@ -77,12 +77,19 @@ function ctx(gh: GhRun, git: GitRun): PrContext {
   };
 }
 
-const BRANCH = branchName("mdutils", 1);
+const PATCH_HASH = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+const BRANCH = branchName("mdutils", 1, PATCH_HASH);
 
 describe("openPr", () => {
-  it("names the branch after the case and attempt", () => {
-    expect(BRANCH).toBe("mafia-ci/mdutils-1");
+  it("names the branch after the case, the attempt and the patch", () => {
+    expect(BRANCH).toBe("mafia-ci/mdutils-1-9f86d081");
     expect(MDUTILS_TARGET).toEqual({ repo: "prx-my/mdutils-mafia", sonarProjectKey: "prx-my_mdutils-mafia", base: "main" });
+  });
+
+  it("gives each patch its own branch, and the same patch the same branch", () => {
+    const other = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    expect(branchName("mdutils", 1, other)).not.toBe(BRANCH);
+    expect(branchName("mdutils", 1, PATCH_HASH)).toBe(BRANCH);
   });
 
   it("reuses an existing PR for the branch: reused true, body refreshed, nothing pushed or created", async () => {

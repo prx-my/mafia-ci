@@ -78,8 +78,9 @@ const COMMITTER = {
   GIT_COMMITTER_EMAIL: "mafia-ci@users.noreply.github.com",
 };
 
-export function branchName(caseId: string, attempt: number): string {
-  return `mafia-ci/${caseId}-${attempt}`;
+/** One branch per patch: a new patch for the same case and attempt never reuses another patch's PR. */
+export function branchName(caseId: string, attempt: number, patchHash: string): string {
+  return `mafia-ci/${caseId}-${attempt}-${patchHash.slice(0, 8)}`;
 }
 
 function run(bin: string, args: string[], cwd?: string, env?: Record<string, string>): Promise<string> {

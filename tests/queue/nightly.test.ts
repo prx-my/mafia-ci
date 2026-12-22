@@ -170,17 +170,18 @@ describe("runNightly", () => {
     expect(log.at(-1)).toMatchObject({ event: "night-finished", stopReason: "window ended", started: 2, finished: 2 });
   });
 
-  it("starts no new case once the night budget is spent", async () => {
+  it("keeps running queued cases once the night budget is spent, and logs it once", async () => {
     let spent = false;
     const c = controlledRunner();
-    const night = runNightly(base({ queue: listQueue(["a", "b", "c"]), runner: c.runner, budgetExhausted: () => spent }));
+    const night = runNightly(base({ queue: listQueue(["a", "b", "c", "d"]), runner: c.runner, budgetExhausted: () => spent }));
     await tick();
     spent = true;
-    await c.finish("a");
-    await c.finish("b");
+    for (const id of ["a", "b", "c", "d"]) await c.finish(id);
     const result = await night;
-    expect(c.started).toEqual(["a", "b"]);
-    expect(result.stopReason).toBe("budget spent");
+    expect(c.started).toEqual(["a", "b", "c", "d"]);
+    expect(result.stopReason).toBe("queue empty");
+    const spentLines = readRunsLog(paths.runsDir, NIGHT).filter((line) => line.event === "budget-spent");
+    expect(spentLines).toHaveLength(1);
   });
 
   it("pauses on low disk: records it, does not take the item, and starts nothing", async () => {

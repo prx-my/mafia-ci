@@ -387,7 +387,7 @@ export async function judgeAttempt(
   });
   if (!deps.target) return noGate(deps.noGateReason);
 
-  const branch = branchName(c.caseId, attempt);
+  const branch = branchName(c.caseId, attempt, patchHash);
   const patch = readFileSync(patchPath, "utf8");
   const testsOnly = isTestsOnly(patch);
   const body = prBody({
