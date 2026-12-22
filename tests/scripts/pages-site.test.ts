@@ -257,6 +257,8 @@ describe("the About page", () => {
     expect(page).toContain('<a class="btn outline" href="https://x.com/_prxmy/status/2135409320573681912">');
     expect(page).toContain('aria-label="Play the Mafia CI launch film on X"');
     expect(page).toContain('src="../assets/launch-film.webp"');
+    expect(page).toContain('<a href="https://www.linkedin.com/posts/prxmy_nightshift-ugcPost-7541178790937341952-jvk8/">LinkedIn ↗</a>');
+    expect(page).not.toContain("67-second");
     expect(page).not.toContain("<iframe");
     expect(page).not.toMatch(/<script[^>]*\ssrc=/);
     expect(page).not.toMatch(/(?:src|srcset)="https:\/\/[^"]*(?:x\.com|twitter\.com|twimg\.com)/);
