@@ -52,7 +52,7 @@ Proven on the older IDoFT commit `55bec91` (the `pyro5` benchmark case):
 
 ## Reported upstream
 
-On 2026-12-22, after the night, 11 leaks were reported to their projects and 10 fixes were sent as pull requests. All are open and none is merged yet.
+On 2026-12-22, after the night, 11 leaks were reported to their projects and 10 fixes were sent as pull requests. The owner of h5nav merged the fix the same day; the other 9 pull requests are open.
 
 | Project | Issue | Pull request | Failing test already in IDoFT |
 |---|---|---|---|
@@ -65,7 +65,7 @@ On 2026-12-22, after the night, 11 leaks were reported to their projects and 10 
 | benjaminp/six | [#415](https://github.com/benjaminp/six/issues/415) | [#416](https://github.com/benjaminp/six/pull/416) | yes |
 | Avature/confight | [#36](https://github.com/Avature/confight/issues/36) | [#37](https://github.com/Avature/confight/pull/37) | yes |
 | bwohlberg/sporco | [#40](https://github.com/bwohlberg/sporco/issues/40) | fix ready; its guide asks for a discussion first | yes |
-| clapeyre/h5nav | [#8](https://github.com/clapeyre/h5nav/issues/8) | [#9](https://github.com/clapeyre/h5nav/pull/9) | yes |
+| clapeyre/h5nav | [#8](https://github.com/clapeyre/h5nav/issues/8) | [#9](https://github.com/clapeyre/h5nav/pull/9), merged | yes |
 | dvc94ch/pykicad | [#45](https://github.com/dvc94ch/pykicad/issues/45) | [#46](https://github.com/dvc94ch/pykicad/pull/46) | yes |
 
 The night sends nothing to these projects by itself: a person decided to report these. Each failing pair was run again first, on the project's latest commit. Tirion wrote the code in the pull requests from new briefs, so most of it is simpler than the night's own patch. Each fix was tested in Docker on Python 3.12: the pair passes in both orders, none of six shuffled runs shows the failure, and the default order has no new failures.

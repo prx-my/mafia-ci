@@ -15,6 +15,13 @@ h1{font-size:clamp(46px,5.6vw,84px);text-wrap:balance;white-space:normal;min-hei
 .print{position:relative;background:#faf7eb;padding:2% 2% 3.6%;box-shadow:0 20px 25px -9px #170f0780,0 3px 5px #170f0738}
 .print img{width:100%;height:auto;background:#050a24}
 .print:before{content:"";position:absolute;z-index:1;width:30%;height:9%;top:-4%;left:35%;background:#e6d7b8c9;box-shadow:inset 0 0 7px #967b4930;clip-path:polygon(1% 0,99% 0,97% 15%,100% 29%,98% 43%,100% 57%,97% 72%,100% 100%,0 100%,2% 80%,0 61%,2% 55%,0 22%)}
+.demo{align-items:center}
+.demo .actions{margin-top:8px}
+.play{position:relative;display:block}
+.play svg{position:absolute;left:50%;top:50%;width:clamp(52px,7vw,84px);height:auto;transform:translate(-50%,-50%)}
+.play rect{transition:fill .15s}
+.play:hover rect,.play:focus-visible rect{fill:var(--blue)}
+.print figcaption{margin-top:12px}
 .figures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px;margin:28px 0 0}
 .figures div{border-top:1px solid;padding:14px 0 20px}
 .figures dt{font:650 clamp(36px,3.6vw,52px)/1 News,Georgia,serif;letter-spacing:-.03em;color:var(--blue);overflow-wrap:normal;white-space:nowrap}

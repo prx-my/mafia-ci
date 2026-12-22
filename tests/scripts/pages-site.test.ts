@@ -241,9 +241,22 @@ describe("the About page", () => {
       "BreadcrumbList",
       "Person",
       "SoftwareApplication",
+      "VideoObject",
       "WebSite",
     ]);
     for (const key of ["aggregateRating", "review", "award"]) expect(blocks[0]).not.toContain(`"${key}"`);
+  });
+
+  it("links the demo video without loading anything from YouTube, and no page says none is merged", () => {
+    const page = about();
+    expect(page).toContain('<a class="btn" href="https://youtu.be/xy6tGGhCGas">');
+    expect(page).toContain('aria-label="Play the Mafia CI demo on YouTube"');
+    expect(page).toContain('src="../assets/demo-night.webp"');
+    expect(page).not.toContain("<iframe");
+    expect(page).not.toMatch(/<script[^>]*\ssrc=/);
+    expect(existsSync(join(site(), "assets", "demo-night.webp"))).toBe(true);
+    const landing = readFileSync(join(site(), "index.html"), "utf8");
+    for (const html of [page, landing]) expect(html).not.toContain("none is merged");
   });
 
   it("links only to files and folders in the built site", () => {
