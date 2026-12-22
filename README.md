@@ -38,7 +38,7 @@ The site is [prx-my.github.io/mafia-ci](https://prx-my.github.io/mafia-ci/), bui
 | It is measured against known answers, misses included | Scratch runs on 2026-12-20 against [hand-labelled ground truth](benchmark/ground-truth/README.md): see [the benchmark](#the-benchmark-honestly) below. **No false accusations; 3 of 6 runnable known bugs caught.** |
 | A killed night loses no work | The plug test: mdutils killed with SIGKILL after 20 experiments, then resumed. 20 completed, 0 repeated, 1 interrupted, 0 Tirion calls redone, 0 duplicate patches or PRs, verdict proven. Run it with `npm run plug-test`; the same check is the Docker test [`tests/workflow/resume.docker.test.ts`](tests/workflow/resume.docker.test.ts). |
 | This repo passes its own gate | SonarQube project `prx-my_mafia-ci`: the gate passes on `main`. When it failed, Tirion fixed it without suppressions ([build journal](docs/build-journal.md#tirion-acting-on-sonarqube)). CI is green on `main`: [ci.yml](.github/workflows/ci.yml) runs the tests and the scan, and builds the Docker image. |
-| Tests | 55 test files, 862 tests, all passing with Docker. |
+| Tests | 55 test files, 882 tests, all passing with Docker. |
 
 ### The night of 2026-12-22
 

@@ -6,15 +6,15 @@ Tirion built this project, one session at a time. For each task, Claude Code wro
 tirion -C <repo> --prompt @<brief> --format jsonl --result-file <file> --access workspace --shell-sandbox required
 ```
 
-Claude Code made those commits after review, each with a `Built-with: Tirion` trailer. Fifteen commits carry `Built-with: Claude Code` instead: the empty repo, the hand-labelled benchmark ground truth, a benchmark pin, two design mockups, publishing the logs and papers of the nights, and notes in the README, repo map, findings and site text (see [How to check](#how-to-check)). Two `Built-with: Tirion` commits, `4e1dd74` and `34dd1e9`, have no matching session in the export (see below the table).
+Claude Code made those commits after review, each with a `Built-with: Tirion` trailer. Seventeen commits carry `Built-with: Claude Code` instead: the empty repo, the hand-labelled benchmark ground truth, a benchmark pin, two design mockups, publishing the logs and papers of the nights, the record of the five repairs through SonarQube, and notes in the README, repo map, findings and site text (see [How to check](#how-to-check)). Two `Built-with: Tirion` commits, `4e1dd74` and `34dd1e9`, have no matching session in the export (see below the table).
 
 ## Totals
 
-The data comes from `tirion sessions list --repo mafia-ci --json`, with one row for each Tirion session that worked in this repo. The totals cover every session up to 2026-12-22 16:29 IST. The session that wrote this update is not counted.
+The data comes from `tirion sessions list --repo mafia-ci --json`, with one row for each Tirion session that worked in this repo. The evening's sessions on 2026-12-22 ran in two extra git worktrees of this repo, so they were listed from there. The totals cover every session up to 2026-12-22 21:06 IST. The sessions that wrote this update are not counted.
 
-- Sessions: 75 (73 completed, 2 failed). 11 completed sessions ended their last turn as incomplete (their last check did not pass inside the session). In the four newest of them (2026-12-21, 13:00 to 13:36), the cause was Docker tests that the sandbox blocked.
-- Tool calls: 2245.
-- Cost estimate: $178.08 in total. This is Tirion's own local estimate (`usd_origin: local_estimate`). A Claude plan subscription covered the work, so this is not billed spend.
+- Sessions: 84 (82 completed, 2 failed). 11 completed sessions ended their last turn as incomplete (their last check did not pass inside the session). In the four newest of them (2026-12-21, 13:00 to 13:36), the cause was Docker tests that the sandbox blocked.
+- Tool calls: 2330.
+- Cost estimate: $181.73 in total. This is Tirion's own local estimate (`usd_origin: local_estimate`). A Claude plan subscription covered the work, so this is not billed spend.
 
 ## Sessions
 
@@ -97,6 +97,15 @@ Each commit is listed under the latest session that started before the commit ti
 | 2026-12-22 14:33 | `sess_f4587432e56f1794` | completed | 1 | 6 | $0.35 | `b4d9eab` test: build dist once before the tests start |
 | 2026-12-22 16:15 | `sess_fe60fa4fe31b0d9a` | completed | 1 | 31 | $1.55 | `25254b1` feat(pages): add an About page at /about/ |
 | 2026-12-22 16:29 | `sess_edb9073a0af8b5a7` | completed | 1 | 3 | $0.09 | `25254b1` feat(pages): add an About page at /about/ |
+| 2026-12-22 16:33 | `sess_359d5008c07d9062` | completed | 1 | 4 | $0.33 | `56f6214` docs: bring the build journal up to 2026-12-22 |
+| 2026-12-22 16:34 | `sess_7c6467aecb8e30b3` | completed | 1 | 3 | $0.09 | `56f6214` docs: bring the build journal up to 2026-12-22 |
+| 2026-12-22 18:00 | `sess_1cf369c1ef39e061` | completed | 1 | 9 | $0.55 | `cc6db61` feat(pages): add the demo video and the first merged fix |
+| 2026-12-22 18:02 | `sess_5fb69b7a40b9eeea` | completed | 1 | 3 | $0.11 | `cc6db61` feat(pages): add the demo video and the first merged fix |
+| 2026-12-22 19:05 | `sess_787dc0bd7009805f` | completed | 1 | 18 | $0.66 | `4de5072` feat(judge): gate five more projects through SonarQube |
+| 2026-12-22 20:05 | `sess_bdb35ae2085d404f` | completed | 1 | 31 | $1.19 | `81d50b2` fix(tirion): start a new session for each new run |
+| 2026-12-22 21:04 | `sess_cd218ba91c15f277` | completed | 1 | 9 | $0.52 | `540164f` docs: say six projects have a fix SonarQube passed |
+| 2026-12-22 21:05 | `sess_a370895d424763fc` | completed | 1 | 5 | $0.12 | `540164f` docs: say six projects have a fix SonarQube passed |
+| 2026-12-22 21:06 | `sess_660c3de48cceea03` | completed | 1 | 3 | $0.09 | `1916e99` fix(pages): keep the About page's two paragraphs in one column |
 
 Two commits have no session in the export: `4e1dd74` fix(discovery): run always-failing tests alone before ruling them out, and `34dd1e9` feat(report): say which tests were run alone and why, both at 2026-12-20 19:53 IST and both `Built-with: Tirion`. The only session started before them, `sess_cadea2b10b7040ca`, was the README task and ended at 19:45, so they are not listed under it.
 
@@ -128,9 +137,9 @@ The first two exports are Tirion's own `tirion sessions export --html` output, w
 - Count the trailers and compare with the total:
 
   ```sh
-  git log --format='%(trailers:key=Built-with,valueonly)' | sort | uniq -c   # 136 Tirion, 15 Claude Code
-  git log --oneline | wc -l                                                  # 151
+  git log --format='%(trailers:key=Built-with,valueonly)' | sort | uniq -c   # 142 Tirion, 17 Claude Code
+  git log --oneline | wc -l                                                  # 159
   ```
 
-  These counts are for `main` at `25254b1`, before the commit that added this update; each later commit adds one. The 15 commits with `Built-with: Claude Code` are `1da8baf` (the empty repo), `6ba7330` (the hand-labelled benchmark ground truth), `84de0ca` (a benchmark pin), `c33f4f8` and `a42b9ee` (the newspaper mockups), `773be19` and `3d12f99` (notes in the repo map), `ec5c0a8` and `a2056e2` (publishing and re-rendering the 2026-12-21 test night), `d36c1ce` and `18b6a30` (the 2026-12-22 night's log and paper), and `4e9d1a6`, `4a3b397`, `efd96b0` and `974e21b` (README, findings and site text about that night and the upstream reports). List them with `git log --format='%h %(trailers:key=Built-with,valueonly)' | grep -v Tirion`.
+  These counts are for `main` at `1916e99`, before the commit that added this update; each later commit adds one. The 17 commits with `Built-with: Claude Code` are `1da8baf` (the empty repo), `6ba7330` (the hand-labelled benchmark ground truth), `84de0ca` (a benchmark pin), `c33f4f8` and `a42b9ee` (the newspaper mockups), `773be19` and `3d12f99` (notes in the repo map), `ec5c0a8` and `a2056e2` (publishing and re-rendering the 2026-12-21 test night), `d36c1ce` and `18b6a30` (the 2026-12-22 night's log and paper), `4e9d1a6`, `4a3b397`, `efd96b0` and `974e21b` (README, findings and site text about that night and the upstream reports), `9e3b882` (the demo video link in the README) and `217e72f` (the record of the five repairs through SonarQube). List them with `git log --format='%h %(trailers:key=Built-with,valueonly)' | grep -v Tirion`.
 - Open the two session exports in [docs/build-sessions/](build-sessions/).
