@@ -328,7 +328,7 @@ For the WeMakeDevs "Night Shift" hackathon, by Prakhar ([prx-my](https://github.
 - **Prakhar** came up with Mafia CI and steered it from the first idea: set the direction, asked for every piece, reviewed each change closely and kept every agent inside its sandbox.
 - **The agents did the typing.** **Tirion** wrote the product code and tests, one headless session per task. **Claude Code** turned Prakhar's direction into briefs, checked the results and made the commits. **ChatGPT (Codex)** made the research, design mockups and diagrams Prakhar asked for.
 
-Of the 145 commits on `main` before this README update, 134 carry a `Built-with: Tirion` trailer and 11 carry `Built-with: Claude Code` (the empty first commit, the hand-labelled ground truth, a benchmark pin, two design mockups, a repo-map note, publishing and re-rendering the 2026-12-21 test night, and the 2026-12-22 night's log, paper and write-up). The [build journal](docs/build-journal.md) lists every Tirion session with its time, cost estimate and commits, and how Tirion fixed each SonarQube gate failure on this repo. Check the trailers yourself:
+Of the first 145 commits on `main`, 134 carry a `Built-with: Tirion` trailer and 11 carry `Built-with: Claude Code` (the empty first commit, the hand-labelled ground truth, a benchmark pin, two design mockups, a repo-map note, publishing and re-rendering the 2026-12-21 test night, and the 2026-12-22 night's log, paper and write-up). The [build journal](docs/build-journal.md) lists every Tirion session up to its last update, with its time, cost estimate and commits, and how Tirion fixed each SonarQube gate failure on this repo. Check the trailers yourself:
 
 ```sh
 git log --format='%(trailers:key=Built-with)' | sort | uniq -c

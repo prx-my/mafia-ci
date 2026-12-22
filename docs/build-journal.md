@@ -6,19 +6,19 @@ Tirion built this project, one session at a time. For each task, Claude Code wro
 tirion -C <repo> --prompt @<brief> --format jsonl --result-file <file> --access workspace --shell-sandbox required
 ```
 
-Claude Code made those commits after review, each with a `Built-with: Tirion` trailer. Five commits carry `Built-with: Claude Code` instead: the empty repo, the hand-labelled benchmark ground truth, a benchmark pin and two design mockups (see [How to check](#how-to-check)). Two `Built-with: Tirion` commits, `4e1dd74` and `34dd1e9`, have no matching session in the export (see below the table).
+Claude Code made those commits after review, each with a `Built-with: Tirion` trailer. Fifteen commits carry `Built-with: Claude Code` instead: the empty repo, the hand-labelled benchmark ground truth, a benchmark pin, two design mockups, publishing the logs and papers of the nights, and notes in the README, repo map, findings and site text (see [How to check](#how-to-check)). Two `Built-with: Tirion` commits, `4e1dd74` and `34dd1e9`, have no matching session in the export (see below the table).
 
 ## Totals
 
-The data comes from `tirion sessions list --repo mafia-ci --json`, with one row for each Tirion session that worked in this repo.
+The data comes from `tirion sessions list --repo mafia-ci --json`, with one row for each Tirion session that worked in this repo. The totals cover every session up to 2026-12-22 16:29 IST. The session that wrote this update is not counted.
 
-- Sessions: 45 (43 completed, 2 failed). Seven completed sessions ended their last turn as incomplete (their last check did not pass inside the session); the two from 2026-12-21 are noted in the table.
-- Tool calls: 1789.
-- Cost estimate: $155.25 in total. This is Tirion's own local estimate (`usd_origin: local_estimate`). A Claude plan subscription covered the work, so this is not billed spend.
+- Sessions: 75 (73 completed, 2 failed). 11 completed sessions ended their last turn as incomplete (their last check did not pass inside the session). In the four newest of them (2026-12-21, 13:00 to 13:36), the cause was Docker tests that the sandbox blocked.
+- Tool calls: 2245.
+- Cost estimate: $178.08 in total. This is Tirion's own local estimate (`usd_origin: local_estimate`). A Claude plan subscription covered the work, so this is not billed spend.
 
 ## Sessions
 
-Each commit is listed under the latest session that started before the commit time. When two sessions overlapped, the attribution comes from the times and may not be exact. Times are in IST. All sessions used `claude-opus-5-5`.
+Each commit is listed under the latest session that started before the commit time. When two sessions overlapped, the attribution comes from the times and may not be exact. From 2026-12-21 05:02 on, commits are matched to sessions by the files each session edited, so one commit can appear under more than one session. Times are in IST. All sessions used `claude-opus-5-5`.
 
 | Started (IST) | Session | Status | Turns | Tool calls | Cost estimate | Commits |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -67,6 +67,36 @@ Each commit is listed under the latest session that started before the commit ti
 | 2026-12-21 03:36 | `sess_cd8582f7dd1749d1` | completed | 2 | 19 | $1.13 | `62bdde7` ci: build the conductor image and check compose.yaml<br>`edd480b` docs: add a Try it in 2 minutes section and docs/docker.md<br>`70b497a` feat(docker): run Mafia CI from a container with compose<br>The second turn fixed the Omega store key after Claude Code's real Docker run. |
 | 2026-12-21 03:55 | `sess_586c29ae75b3dd33` | completed | 1 | 42 | $1.67 | `1929797` Merge origin/main into gazette-chat-cards (merge conflict resolution) |
 | 2026-12-21 04:11 | `sess_e1de6aa682d9eca9` | completed | 1 | 16 | $0.56 | `ecc7c50` fix(notify): call ref explicitly and seed reduce for SonarQube |
+| 2026-12-21 05:02 | `sess_e77275f982f3f113` | completed | 2 | 58 | $4.88 | `21cca71` docs: rewrite the README with proof, images and a repo map<br>`60cd34d` docs(cli): list run in the help and fix the Docker run command |
+| 2026-12-21 05:12 | `sess_73d003bbceb5298b` | completed | 1 | 19 | $0.80 | `a718b7e` fix(notify): show test names in Discord links without backslashes |
+| 2026-12-21 13:00 | `sess_905a29b350d54204` | completed (last turn incomplete) | 1 | 12 | $0.64 | `0dae97f` fix(slack): stop link unfurls under the Gazette cards |
+| 2026-12-21 13:12 | `sess_8c64bdc3a904ab50` | completed (last turn incomplete) | 1 | 38 | $1.51 | `b23ca14` feat(slack): headed-bullet cards; retry refused images |
+| 2026-12-21 13:25 | `sess_db8c1b4820d3451e` | completed (last turn incomplete) | 1 | 11 | $0.79 | `b23ca14` feat(slack): headed-bullet cards; retry refused images |
+| 2026-12-21 13:36 | `sess_87f2d207443b458e` | completed (last turn incomplete) | 1 | 15 | $0.45 | `f424a54` feat(slack): mark diff lines with red and green squares |
+| 2026-12-21 13:49 | `sess_f896d43f0065eae5` | completed | 1 | 47 | $1.90 | `06973ae` feat(pages): landing page as the site root, fed by the latest night |
+| 2026-12-21 14:01 | `sess_32232bce0808ae8f` | completed | 1 | 14 | $0.38 | `b96bb68` fix(pages): scope reader tabs; count-built archive headlines |
+| 2026-12-21 15:13 | `sess_307d5b326a1c098c` | completed | 1 | 7 | $0.32 | `dba8547` fix(discord): send REST through fetch so uploads work beside Slack |
+| 2026-12-21 15:42 | `sess_941992a28e215682` | completed | 1 | 24 | $0.90 | `89e43d2` feat(report): evidence clipping beside the lead art |
+| 2026-12-21 16:09 | `sess_93f8842e3ca8a195` | completed | 1 | 20 | $1.18 | `d52f63c` feat(pages): the morning paper as a page-turning book |
+| 2026-12-21 18:16 | `sess_3ce01048bfb2d186` | completed | 1 | 6 | $0.26 | `90d4afd` fix(pages): one row per tool in Built with; credit the builder |
+| 2026-12-21 18:20 | `sess_4fea1482d6811e8d` | completed | 1 | 5 | $0.11 | `90d4afd` fix(pages): one row per tool in Built with; credit the builder |
+| 2026-12-21 18:27 | `sess_ac4f0d2a52842e1e` | completed | 1 | 3 | $0.10 | `2a4c528` fix(pages): name the GitHub handle in the credits |
+| 2026-12-21 18:42 | `sess_3e0f57830618f2d1` | completed | 1 | 18 | $0.41 | `8658105` fix(agents): raise Claude's output cap from 1,024 to 8,192 tokens |
+| 2026-12-21 18:44 | `sess_c51438ddf453d30f` | completed | 1 | 13 | $0.56 | `5b26e12` fix(slack): link the title art from Pages, no size line |
+| 2026-12-21 18:46 | `sess_8db958bdac050c96` | completed | 1 | 5 | $0.21 | `1a3e43f` fix(discord): keep balanced brackets in link labels unescaped |
+| 2026-12-21 18:47 | `sess_86c2016bd2c1d1a7` | completed | 1 | 8 | $0.26 | `a576859` feat(report): list the night's cases strongest first |
+| 2026-12-21 18:50 | `sess_0e4e1c2ba0991cc9` | completed | 1 | 6 | $0.18 | `b2c2358` feat(discord): global slash commands; /wakeup posts in other servers |
+| 2026-12-21 19:04 | `sess_8f81264ba48ec3a4` | completed | 1 | 12 | $0.64 | `e279fb4` docs: bring the README and repo map up to date |
+| 2026-12-22 03:26 | `sess_32569b41eadaa240` | completed | 1 | 8 | $0.33 | `7125c38` fix(night): keep the night going and give each patch its own branch |
+| 2026-12-22 03:30 | `sess_c809129008bdf088` | completed | 1 | 6 | $0.26 | `7125c38` fix(night): keep the night going and give each patch its own branch |
+| 2026-12-22 03:33 | `sess_a41ecf02201b7b0d` | completed | 1 | 4 | $0.17 | `7125c38` fix(night): keep the night going and give each patch its own branch |
+| 2026-12-22 03:45 | `sess_c4c396cf5a324543` | completed | 1 | 6 | $0.26 | `7125c38` fix(night): keep the night going and give each patch its own branch |
+| 2026-12-22 11:12 | `sess_76b08e3b867b6bf1` | completed | 2 | 32 | $2.26 | `7415624` feat(report): keep the front page short on big nights |
+| 2026-12-22 11:47 | `sess_3b4986a225db831d` | completed | 1 | 6 | $0.27 | `f5e3e00` fix(pages): cap the landing page's paper at seven pages |
+| 2026-12-22 12:59 | `sess_afd5502f352d7274` | completed | 1 | 13 | $0.84 | `17ec87c` fix(workflow): store test-order seeds instead of full orders |
+| 2026-12-22 14:33 | `sess_f4587432e56f1794` | completed | 1 | 6 | $0.35 | `b4d9eab` test: build dist once before the tests start |
+| 2026-12-22 16:15 | `sess_fe60fa4fe31b0d9a` | completed | 1 | 31 | $1.55 | `25254b1` feat(pages): add an About page at /about/ |
+| 2026-12-22 16:29 | `sess_edb9073a0af8b5a7` | completed | 1 | 3 | $0.09 | `25254b1` feat(pages): add an About page at /about/ |
 
 Two commits have no session in the export: `4e1dd74` fix(discovery): run always-failing tests alone before ruling them out, and `34dd1e9` feat(report): say which tests were run alone and why, both at 2026-12-20 19:53 IST and both `Built-with: Tirion`. The only session started before them, `sess_cadea2b10b7040ca`, was the README task and ended at 19:45, so they are not listed under it.
 
@@ -98,9 +128,9 @@ The first two exports are Tirion's own `tirion sessions export --html` output, w
 - Count the trailers and compare with the total:
 
   ```sh
-  git log --format='%(trailers:key=Built-with,valueonly)' | sort | uniq -c   # 111 Tirion, 5 Claude Code
-  git log --oneline | wc -l                                                  # 116
+  git log --format='%(trailers:key=Built-with,valueonly)' | sort | uniq -c   # 136 Tirion, 15 Claude Code
+  git log --oneline | wc -l                                                  # 151
   ```
 
-  These counts are for `main` at `ecc7c50`, before the commit that added this update; each later commit adds one. The 5 commits with `Built-with: Claude Code` are `1da8baf` (the empty repo), `6ba7330` (the hand-labelled benchmark ground truth), `84de0ca` (pinning the clean control to its full commit sha), `c33f4f8` (the newspaper mockup) and `a42b9ee` (the newspaper fixes mockup). List them with `git log --format='%h %(trailers:key=Built-with,valueonly)' | grep -v Tirion`.
+  These counts are for `main` at `25254b1`, before the commit that added this update; each later commit adds one. The 15 commits with `Built-with: Claude Code` are `1da8baf` (the empty repo), `6ba7330` (the hand-labelled benchmark ground truth), `84de0ca` (a benchmark pin), `c33f4f8` and `a42b9ee` (the newspaper mockups), `773be19` and `3d12f99` (notes in the repo map), `ec5c0a8` and `a2056e2` (publishing and re-rendering the 2026-12-21 test night), `d36c1ce` and `18b6a30` (the 2026-12-22 night's log and paper), and `4e9d1a6`, `4a3b397`, `efd96b0` and `974e21b` (README, findings and site text about that night and the upstream reports). List them with `git log --format='%h %(trailers:key=Built-with,valueonly)' | grep -v Tirion`.
 - Open the two session exports in [docs/build-sessions/](build-sessions/).
