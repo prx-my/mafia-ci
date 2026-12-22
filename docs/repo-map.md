@@ -334,7 +334,7 @@ Three places hold a run's data. The CLI's `--state` and `--runs` flags move the 
 | `runs/<night>/posted.json` | The message ids where the paper was posted, so it is posted once per night. |
 | `runs/<night>/raw/` | Raw logs; git-ignored and never published. |
 
-Nights committed under `runs/` are published to GitHub Pages. The 2026-12-21 test night is the first one.
+Nights committed under `runs/` are published to GitHub Pages. The 2026-12-21 test night is the first one; 2026-12-22 is the 6-hour unattended night.
 
 ### The work root (`~/.mafia-ci/work`, or `MAFIA_WORK_ROOT`)
 

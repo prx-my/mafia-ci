@@ -54,7 +54,7 @@
       "name": "Does every repair go through SonarQube?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Only the mdutils-mafia fork has a configured gate. Cookiecutter passed all eight local checks and stopped there. No pull request went upstream."
+        "text": "Only the mdutils-mafia fork has a configured gate. On the night of 22 December 2026, one of 19 repairs went through it. The other 18 passed all eight local checks and stopped there. No pull request went upstream."
       }
     },
     {
@@ -67,10 +67,18 @@
     },
     {
       "@type": "Question",
+      "name": "Has it run a whole night on its own?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. On 22 December 2026 it worked for 6 hours 42 minutes without a restart: 120 cases, 17,688 test runs, 44 proven culprits and 19 repairs that passed every local check. It had passed its 6.5-hour window when the drive holding the project disconnected, so the last case was cut off and the paper was built from the saved records."
+      }
+    },
+    {
+      "@type": "Question",
       "name": "How did the benchmark go?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Mafia CI caught 3 of 6 runnable known bugs, with no false accusations in that benchmark. The six-hour unattended night has yet to run."
+        "text": "Mafia CI caught 3 of 6 runnable known bugs, with no false accusations in that benchmark."
       }
     }
   ]
@@ -110,14 +118,15 @@
 <a class="unfold" href="#unfolded"><svg aria-hidden="true"><use href="#arrow"/></svg> Unfold the paper</a>
 </div>
 <figure class="broadsheet" aria-label="The Night Shift Gazette front page">
-<div class="sheetAnchor"><div class="trim"><img id="front" width="1280" height="1180" alt="The cookiecutter front page of the Night Shift Gazette" src="assets/gazette-a1.webp"></div></div>
+<div class="sheetAnchor"><div class="trim"><img id="front" width="1280" height="1180" alt="The Night Shift Gazette’s front page of 22 December 2026: 120 cases in 17,688 test runs" src="assets/gazette-front.webp"></div></div>
 <div class="printPhoto"><div><img src="assets/title.webp" alt="The agency cat casts the shadow of a detective."></div></div>
 </figure>
 </section><span id="unfolded"></span></div>
 <section class="proof wrap" id="proof" aria-label="Proof">
+<a href="2026-12-22/"><svg viewBox="0 0 60 56" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><g transform="rotate(-8 30 28)"><path d="M36 5A23 23 0 1 0 53 36 19 19 0 0 1 36 5Z" fill="#faf8ee"/><path d="M27 13a17 17 0 0 0-8 26" stroke-width="1"/><path d="m47 8 1.500 4.500 4.500 1.500-4.500 1.500L47 20l-1.500-4.500L41 14l4.500-1.500Z" fill="currentColor" stroke-width="1"/></g></svg><strong>A night alone</strong><span>6 h 42 min, 120 cases, 19 checked fixes</span></a>
 <a href="https://github.com/prx-my/mafia-ci/blob/main/docs/findings.md"><svg viewBox="0 0 60 56" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><g transform="rotate(-12 30 28)"><circle cx="24" cy="22" r="18"/><circle cx="24" cy="22" r="15" stroke-width="1"/><path d="M35 36 49 53 54 49 39 32Z" fill="currentColor"/><ellipse cx="24" cy="24" rx="6" ry="8"/><path d="M24 16v15m-6-13-4-2m4 8-5 1m6 3-4 5m15-15 4-2m-4 8 5 1m-6 3 4 5M21 16q-3-5-4-4m10 4q3-5 4-4"/></g></svg><strong>Real bugs found</strong><span>in cookiecutter, pydantic-settings and Pyro5</span></a>
-<a href="https://github.com/prx-my/mdutils-mafia/pull/1"><svg viewBox="0 0 60 56" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><g transform="rotate(8 30 28)"><path d="M11 5h26l10 11v34H11Z" fill="#faf8ee"/><path d="M36 5v12h11M16 12h14M16 17h12M16 23h19M16 41h14m-14 4h19" stroke-width="1.5"/><path d="m19 30 9 9 Q40 22 55 11 40 18 28 32l-6-5Z" fill="#11328b" stroke="#11328b"/></g></svg><strong>SonarQube passed</strong><span>on PR #1’s exact commit, <code>5941ae4</code> ↗</span></a>
-<a href="https://github.com/prx-my/mafia-ci#proof-it-works"><svg viewBox="0 0 60 56" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><g transform="rotate(11 30 28)"><circle cx="29" cy="31" r="21"/><circle cx="29" cy="31" r="17" stroke-width="1"/><path d="M26 10V6h6v4M23 3h12M12 17l-3-4m-2 2 5-5m17 8v2m13 11h-2M29 44v-2M16 31h2M29 31l9-9"/><circle cx="29" cy="31" r="2" fill="currentColor"/></g></svg><strong>0 of 20 experiments</strong><span>repeated after a crash ↗</span></a>
+<a href="https://github.com/prx-my/mdutils-mafia/pull/2"><svg viewBox="0 0 60 56" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><g transform="rotate(8 30 28)"><path d="M11 5h26l10 11v34H11Z" fill="#faf8ee"/><path d="M36 5v12h11M16 12h14M16 17h12M16 23h19M16 41h14m-14 4h19" stroke-width="1.5"/><path d="m19 30 9 9 Q40 22 55 11 40 18 28 32l-6-5Z" fill="#11328b" stroke="#11328b"/></g></svg><strong>SonarQube passed</strong><span>on PR #2’s exact commit, <code>3a64468</code> ↗</span></a>
+<a href="https://github.com/prx-my/mafia-ci#proof-it-works"><svg viewBox="0 0 60 56" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><g transform="rotate(11 30 28)"><circle cx="29" cy="31" r="21"/><circle cx="29" cy="31" r="17" stroke-width="1"/><path d="M26 10V6h6v4M23 3h12M12 17l-3-4m-2 2 5-5m17 8v2m13 11h-2M29 44v-2M16 31h2M29 31l9-9"/><circle cx="29" cy="31" r="2" fill="currentColor"/></g></svg><strong>0 of 20 redone</strong><span>when a killed run picked up again ↗</span></a>
 </section>
 <div class="track" id="demo">
 <section class="wrap screening">
@@ -317,9 +326,10 @@ docker compose --profile bots up -d --build bots</pre><button data-copy="command
 <details><summary>What kinds of failures can Mafia CI find?</summary><p>Mafia CI finds order-dependent tests in Python projects that use pytest. A test may leave behind a folder, an environment variable or a mock that breaks another test. Timing, network and random failures are outside its scope.</p></details>
 <details><summary>How does it prove which test is responsible?</summary><p>It runs the victim alone, after the suspected culprit and with the order reversed. Delta debugging removes unrelated tests from the failing order. The result covers the orders tried.</p></details>
 <details><summary>Can I investigate without API keys?</summary><p>Yes. Docker alone can run the investigation. Repairs require Tirion on the host. Discord and Slack need their own bot credentials on your machine.</p></details>
-<details><summary>Does every repair go through SonarQube?</summary><p>Only the mdutils-mafia fork has a configured gate. Cookiecutter passed all eight local checks and stopped there. No pull request went upstream.</p></details>
+<details><summary>Does every repair go through SonarQube?</summary><p>Only the mdutils-mafia fork has a configured gate. On the night of 22 December 2026, one of 19 repairs went through it. The other 18 passed all eight local checks and stopped there. No pull request went upstream.</p></details>
 <details><summary>Can Mafia CI merge a fix on its own?</summary><p>No. A human operator must approve the repair. Approval refuses a pull request if its head commit has changed since the gate passed.</p></details>
-<details><summary>How did the benchmark go?</summary><p>Mafia CI caught 3 of 6 runnable known bugs, with no false accusations in that benchmark. The six-hour unattended night has yet to run.</p></details>
+<details><summary>Has it run a whole night on its own?</summary><p>Yes. On 22 December 2026 it worked for 6 hours 42 minutes without a restart: 120 cases, 17,688 test runs, 44 proven culprits and 19 repairs that passed every local check. It had passed its 6.5-hour window when the drive holding the project disconnected, so the last case was cut off and the paper was built from the saved records. <a href="https://github.com/prx-my/mafia-ci#the-night-of-2026-12-22">What went wrong ↗</a></p></details>
+<details><summary>How did the benchmark go?</summary><p>Mafia CI caught 3 of 6 runnable known bugs, with no false accusations in that benchmark.</p></details>
 </div></section>
 <section class="wrap archive" id="archive"><h2>Gazette archive</h2>{{archive}}</section>
 </main>

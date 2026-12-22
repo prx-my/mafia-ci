@@ -39,7 +39,7 @@ h1 span:last-child{font-size:.885em;line-height:1.06}
 .motion .hero{position:sticky;top:1svh}
 .motion .unfold{display:inline-flex;align-items:center;gap:8px;margin-top:33px;text-decoration:none;color:inherit;font:520 20px News,Georgia,serif}
 .motion .unfold:hover{text-decoration:underline}
-.proof{display:grid;grid-template-columns:1.25fr 1fr .83fr;gap:4%;padding:42px 0;border-block:1px solid}
+.proof{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:3%;padding:42px 0;border-block:1px solid}
 .proof a{color:inherit;text-decoration:none;font-size:clamp(16px,1.35vw,19px)}
 .proof strong{display:block;font:650 clamp(27px,2.45vw,34px)/1.1 News,Georgia,serif;letter-spacing:-.025em;color:var(--blue);margin-bottom:6px}
 .proof a:hover strong{text-decoration:underline;text-decoration-thickness:1px}

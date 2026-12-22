@@ -20,23 +20,47 @@ For AI agents: start with [docs/repo-map.md](docs/repo-map.md), which opens with
 
 ## The morning paper
 
-<p align="center"><img src="docs/images/gazette-a1.webp" alt="Page A1 of the Night Shift Gazette: a newspaper front page with the Mafia CI nameplate, the night's headline, what needs a human and the proven cases" width="720"></p>
+<p align="center"><img src="docs/images/gazette-a1.webp" alt="Page A1 of the Night Shift Gazette: a newspaper front page with the Mafia CI nameplate, the night's headline, what needs a human and what went wrong" width="720"></p>
 
 The **Night Shift Gazette** is the morning report of a night's work: a web newspaper with a front page (A1) and one page per case ([page A2](docs/images/gazette-a2.webp), [A1 on a phone](docs/images/gazette-a1-phone.webp)), and the same news posted as cards to Discord and Slack. It leads with what needs a human, then the proven culprits, the refused repairs and the runs that stopped, each with its reason and a link to its evidence.
 
-The site is [prx-my.github.io/mafia-ci](https://prx-my.github.io/mafia-ci/), built by `npm run pages` from the nights committed under `runs/` and published by [pages.yml](.github/workflows/pages.yml). The 2026-12-21 test night is published there. The landing page shows the newest night's paper as a book whose pages turn as you scroll, and a reader that switches between its Discord and Slack cards. On page A1, the evidence clipping sits beside the lead story. The 6-hour unattended night is still to run.
+The site is [prx-my.github.io/mafia-ci](https://prx-my.github.io/mafia-ci/), built by `npm run pages` from the nights committed under `runs/` and published by [pages.yml](.github/workflows/pages.yml). The [2026-12-22 night](https://prx-my.github.io/mafia-ci/2026-12-22/) and the 2026-12-21 test night are published there. The landing page shows the first pages of the newest night's paper as a book whose pages turn as you scroll, and a reader that switches between its Discord and Slack cards. On page A1, the evidence clipping sits beside the lead story.
 
 ## Proof it works
 
 | Claim | Evidence |
 |---|---|
-| A real repair PR passed the SonarQube gate on its exact commit | [prx-my/mdutils-mafia#1](https://github.com/prx-my/mdutils-mafia/pull/1): Tirion's fix is +3 lines, test code only, with the labels `mafia-ci`, `order-dependent-test`, `tests-only` and `gate: passed`, and the comment "Verdict: repaired". The gate passed on the PR's head commit `5941ae4` ([SonarCloud](https://sonarcloud.io/summary/new_code?id=prx-my_mdutils-mafia&pullRequest=1)). Re-run end to end on 2026-12-21: 252 experiments, 0 repeated, 1 Tirion attempt, 8 of 8 checks, gate OK on `5941ae4`, 2 min 47 s. |
+| It ran a whole night unattended | 2026-12-22, 04:17 to 11:00 IST: 6 h 42 min in [the timestamped log](runs/2026-12-22.jsonl), with no restart. 120 cases, 17,688 test runs, 44 proven culprits, 19 fixes that passed all 8 checks, $18.22 of AI. See [the night of 2026-12-22](#the-night-of-2026-12-22) for what went wrong too. |
+| A real repair PR passed the SonarQube gate on its exact commit | [prx-my/mdutils-mafia#2](https://github.com/prx-my/mdutils-mafia/pull/2), opened by the 2026-12-22 night: Tirion's fix is +3 lines, test code only, with the labels `mafia-ci`, `order-dependent-test`, `tests-only` and `gate: passed`, and the comment "Verdict: repaired". The gate passed on the PR's head commit `3a64468` ([SonarCloud](https://sonarcloud.io/summary/new_code?id=prx-my_mdutils-mafia&pullRequest=2)). From the start of the case to the verdict: 4 min 54 s, 1 Tirion attempt, 8 of 8 checks. [PR #1](https://github.com/prx-my/mdutils-mafia/pull/1) is the same repair from an earlier test run. |
 | It finds new bugs in real projects | 3 order-dependent tests no one had reported, in cookiecutter, pydantic-settings and Pyro5, plus a second Pyro5 leak: [docs/findings.md](docs/findings.md). Not reported upstream yet. |
 | It is measured against known answers, misses included | Scratch runs on 2026-12-20 against [hand-labelled ground truth](benchmark/ground-truth/README.md): see [the benchmark](#the-benchmark-honestly) below. **No false accusations; 3 of 6 runnable known bugs caught.** |
 | A killed night loses no work | The plug test: mdutils killed with SIGKILL after 20 experiments, then resumed. 20 completed, 0 repeated, 1 interrupted, 0 Tirion calls redone, 0 duplicate patches or PRs, verdict proven. Run it with `npm run plug-test`; the same check is the Docker test [`tests/workflow/resume.docker.test.ts`](tests/workflow/resume.docker.test.ts). |
 | This repo passes its own gate | SonarQube project `prx-my_mafia-ci`: the gate passes on `main`. When it failed, Tirion fixed it without suppressions ([build journal](docs/build-journal.md#tirion-acting-on-sonarqube)). CI is green on `main`: [ci.yml](.github/workflows/ci.yml) runs the tests and the scan, and builds the Docker image. |
-| Tests | 55 test files, 848 tests, all passing with Docker. |
-| The 6-hour unattended night | **To run before submission. It has not happened yet.** Its timestamped log will be `runs/<night>/night.log`, and its Gazette will be published on the site. |
+| Tests | 55 test files, 856 tests, all passing with Docker. |
+
+### The night of 2026-12-22
+
+The night ran on one Mac from 22:47:56 UTC (04:17:56 IST) with a 6.5-hour window. Its [log](runs/2026-12-22.jsonl), [trace](runs/2026-12-22/trace.jsonl) and [paper](https://prx-my.github.io/mafia-ci/2026-12-22/) are committed as they are.
+
+| Outcome | Cases |
+|---|---|
+| Fixed, and the PR passed the SonarQube gate (mdutils) | 1 |
+| Fixed, passed all 8 local checks; no gate for that project | 18 |
+| Fix refused by the Judge | 8 |
+| Culprit proven, no fix made | 17 |
+| No order-dependent test found | 27 |
+| Fails on its own, so order isn't the cause | 10 |
+| Inconclusive | 6 |
+| Couldn't be tested | 31 |
+| Stopped early | 2 |
+
+The 18 include cookiecutter, pydantic-settings, Pyro5, typeguard and six. The 120 cases cover 117 projects. Most come from [IDoFT](https://github.com/TestingResearchIllinois/idoft), a public dataset of projects with order-dependent tests, so many of these bugs were already known; the agents are never told which tests are involved. The cookiecutter, pydantic-settings and Pyro5 leaks were first found in test runs on 2026-12-20 and were put at the front of the queue.
+
+What went wrong:
+
+- **It has no clean ending.** The window closed at 10:47 IST and the last open case was still running at about 11:02 when the external drive holding the project dropped off. The log has no `night-finished` line, and the paper was built afterwards from the saved records.
+- **The run store outgrew its format.** From 09:15 IST, 55 cases logged a `case-error` because the store had become too big to save as one string. 54 of them had already recorded their verdict; `reframe` was lost. Not fixed yet.
+- **The $15 budget ran out at 09:15 IST.** The night went on proving culprits without AI, so the 17 cases proven after that have no fix.
 
 ### The benchmark, honestly
 
@@ -304,7 +328,7 @@ For the WeMakeDevs "Night Shift" hackathon, by Prakhar ([prx-my](https://github.
 - **Prakhar** came up with Mafia CI and steered it from the first idea: set the direction, asked for every piece, reviewed each change closely and kept every agent inside its sandbox.
 - **The agents did the typing.** **Tirion** wrote the product code and tests, one headless session per task. **Claude Code** turned Prakhar's direction into briefs, checked the results and made the commits. **ChatGPT (Codex)** made the research, design mockups and diagrams Prakhar asked for.
 
-Of the 137 commits on `main` before this README update, 129 carry a `Built-with: Tirion` trailer and 8 carry `Built-with: Claude Code` (the empty first commit, the hand-labelled ground truth, a benchmark pin, two design mockups, a repo-map note, and publishing and re-rendering the 2026-12-21 test night). The [build journal](docs/build-journal.md) lists every Tirion session with its time, cost estimate and commits, and how Tirion fixed each SonarQube gate failure on this repo. Check the trailers yourself:
+Of the 143 commits on `main` before this README update, 133 carry a `Built-with: Tirion` trailer and 10 carry `Built-with: Claude Code` (the empty first commit, the hand-labelled ground truth, a benchmark pin, two design mockups, a repo-map note, publishing and re-rendering the 2026-12-21 test night, and the 2026-12-22 night's log and paper). The [build journal](docs/build-journal.md) lists every Tirion session with its time, cost estimate and commits, and how Tirion fixed each SonarQube gate failure on this repo. Check the trailers yourself:
 
 ```sh
 git log --format='%(trailers:key=Built-with)' | sort | uniq -c
@@ -316,7 +340,7 @@ git log --format='%(trailers:key=Built-with)' | sort | uniq -c
 - **One gate target repo.** Only the `mdutils-mafia` fork has a SonarQube project, so only its repairs reach the gate. Other cases end as `verified-locally:no-gate` and say so.
 - **Python and pytest only,** and only order-dependent failures. Timing, network and randomness flakes are out of scope.
 - **Memory doesn't make nights faster yet.** It reorders the work toward new failures; the total number of experiments stayed the same.
-- **Only a 15-minute test night is published so far.** The 6-hour unattended night is still to run.
+- **Very long nights outgrow the run store.** After about 5 hours the 2026-12-22 night could no longer save it, so a restart from that point may not resume ([details](#the-night-of-2026-12-22)).
 - A repair is proven for the orders that were tried, not for every possible order.
 
 ## Credits and license
