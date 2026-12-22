@@ -193,6 +193,8 @@ All paths are relative to the repository root. "Exports" names the main exported
 |---|---|
 | `site/index.html` | The landing page template, with `{{name}}` slots that `scripts/pages-site.ts` fills in (the site's address, the book's pages, the archive). |
 | `site/base.css`, `site/print.css` | The page styles: fonts, layout, newsprint and type. |
+| `site/about/index.html` | The About page, at `/about/`: what Mafia CI is, the night of 22 December 2026, what went wrong and where to check each claim. Static, with no script. |
+| `site/about/about.css` | The About page's own layout, on top of `site/base.css` and `site/print.css`. |
 | `site/flip.css`, `site/flip.js` | The page-turning book: the newest night's pages, turned as you scroll. |
 | `site/night.js` | The hero, the demo replay and the card reader that switches between the Discord and Slack cards. |
 | `site/paper.js` | Draws the hero's front page as a sheet of crumpled newsprint with WebGL 2, moving with the mouse and the scroll. Without WebGL 2, the page shows a still picture instead. |

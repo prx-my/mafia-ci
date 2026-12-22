@@ -1,0 +1,37 @@
+/* The About page: only what it adds to base.css and print.css. */
+nav{flex-wrap:wrap}
+.links{display:flex;flex-wrap:wrap;gap:clamp(16px,2.6vw,45px)}
+.links a:hover{text-decoration:underline}
+/* print.css sizes h1 for the landing page's three fixed lines. */
+h1{font-size:clamp(46px,5.6vw,84px);text-wrap:balance;white-space:normal;min-height:0}
+.spread{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:6%;row-gap:28px;align-items:start}
+.spread>*{min-width:0}
+.spread h2{font-size:clamp(37px,3.9vw,54px)}
+.spread h3{margin:34px 0 8px;font-size:30px}
+.spread p{margin:0 0 18px;max-width:38em}
+.spread h2+p{margin-top:20px}
+.opening{align-items:center}
+.opening .lede p{margin:24px 0 30px}
+.print{position:relative;background:#faf7eb;padding:2% 2% 3.6%;box-shadow:0 20px 25px -9px #170f0780,0 3px 5px #170f0738}
+.print img{width:100%;height:auto;background:#050a24}
+.print:before{content:"";position:absolute;z-index:1;width:30%;height:9%;top:-4%;left:35%;background:#e6d7b8c9;box-shadow:inset 0 0 7px #967b4930;clip-path:polygon(1% 0,99% 0,97% 15%,100% 29%,98% 43%,100% 57%,97% 72%,100% 100%,0 100%,2% 80%,0 61%,2% 55%,0 22%)}
+.figures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px;margin:28px 0 0}
+.figures div{border-top:1px solid;padding:14px 0 20px}
+.figures dt{font:650 clamp(36px,3.6vw,52px)/1 News,Georgia,serif;letter-spacing:-.03em;color:var(--blue);overflow-wrap:normal;white-space:nowrap}
+.figures dd{margin-top:8px;line-height:1.3}
+.ruled{list-style:none;padding:0;margin:12px 0 22px;border-bottom:1px solid var(--line)}
+.ruled li{border-top:1px solid var(--line);padding:14px 0}
+.checklist li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 20px}
+.checklist li p{flex-basis:100%;margin:4px 0 0;font-size:16px}
+.spread .about{display:block;margin:0}
+.spread .about dl{margin-top:8px}
+.spread .about .after-list{margin-top:28px;padding-top:18px;border-top:1px solid var(--line)}
+@media(max-width:840px){
+.spread{grid-template-columns:100%;row-gap:20px}
+.opening .actions{display:flex}
+.print{width:96%;margin:12px auto 0}
+.spread h3{margin-top:26px}
+}
+@media(max-width:620px){
+.links{gap:14px;font-size:14px}
+}

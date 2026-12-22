@@ -1,9 +1,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildSite, nightEntry, publishedNights, renderIndex, scriptJson } from "../../scripts/pages-site.js";
 import { GAZETTE_PAGES_URL } from "../../src/judge/github.js";
+import type { SavedGazette } from "../../src/report/gazette.js";
 import { smokeFacts } from "../report/smoke-fixture.js";
 
 let dir: string;
@@ -79,7 +81,9 @@ describe("buildSite", () => {
     expect(readFileSync(join(site(), "vendor", "lenis.min.js"), "utf8")).toBe("/* lenis */");
     expect(readFileSync(join(site(), "vendor", "lenis.LICENSE.txt"), "utf8")).toBe("MIT License");
     expect(readFileSync(join(site(), "robots.txt"), "utf8")).toBe(`User-agent: *\nAllow: /\n\nSitemap: ${GAZETTE_PAGES_URL}/sitemap.xml\n`);
-    expect(readFileSync(join(site(), "sitemap.xml"), "utf8")).toContain(`<url><loc>${GAZETTE_PAGES_URL}/</loc></url>\n</urlset>`);
+    expect(readFileSync(join(site(), "sitemap.xml"), "utf8")).toContain(
+      `<url><loc>${GAZETTE_PAGES_URL}/</loc></url>\n<url><loc>${GAZETTE_PAGES_URL}/about/</loc></url>\n</urlset>`,
+    );
   });
 
   it("turns the newest night's pages in folio order, skips missing case pages, and lists every night", () => {
@@ -217,6 +221,56 @@ describe("buildSite", () => {
     const index = readFileSync(join(site(), "index.html"), "utf8");
     expect(index.indexOf('href="2026-12-20/"')).toBeLessThan(index.indexOf('href="2026-12-19/"'));
     expect(index).toContain('<a href="https://github.com/prx-my/mafia-ci">GitHub ↗</a>');
+  });
+});
+
+describe("the About page", () => {
+  const about = () => {
+    build();
+    return readFileSync(join(site(), "about", "index.html"), "utf8");
+  };
+
+  it("is published at /about/ with structured data that claims nothing extra", () => {
+    const page = about();
+    expect(page).toContain(`<link rel="canonical" href="${GAZETTE_PAGES_URL}/about/">`);
+    const blocks = [...page.matchAll(/<script type="application\/ld\+json">([^<]*)<\/script>/g)].map((m) => m[1]!);
+    expect(blocks).toHaveLength(1);
+    const data = JSON.parse(blocks[0]!) as { "@graph": { "@type": string }[] };
+    expect(data["@graph"].map((node) => node["@type"]).sort((a, b) => a.localeCompare(b))).toEqual([
+      "AboutPage",
+      "BreadcrumbList",
+      "Person",
+      "SoftwareApplication",
+      "WebSite",
+    ]);
+    for (const key of ["aggregateRating", "review", "award"]) expect(blocks[0]).not.toContain(`"${key}"`);
+  });
+
+  it("links only to files and folders in the built site", () => {
+    const page = about();
+    const base = new URL(`${GAZETTE_PAGES_URL}/about/index.html`);
+    const refs = [...page.matchAll(/\b(?:href|src)="([^"]*)"/g)].map((m) => m[1]!);
+    const local = refs.filter((ref) => !/^[a-z]+:/i.test(ref) && !ref.startsWith("#"));
+    expect(local.length).toBeGreaterThan(5);
+    for (const ref of local) {
+      const path = new URL(ref, base).pathname.slice(new URL(`${GAZETTE_PAGES_URL}/`).pathname.length);
+      if (path.startsWith("2026-12-22/")) continue;
+      expect(existsSync(join(site(), decodeURIComponent(path))), ref).toBe(true);
+    }
+  });
+
+  it("shows the night's figures from its committed record, each with its own label", () => {
+    const record = join(fileURLToPath(new URL("../..", import.meta.url)), "runs", "2026-12-22", "gazette.json");
+    const { counts } = (JSON.parse(readFileSync(record, "utf8")) as SavedGazette).facts;
+    const page = about();
+    const figure = (value: string, label: string) => expect(page).toContain(`<dt>${value}</dt><dd>${label}</dd>`);
+    figure(String(counts.cases), "cases opened");
+    figure(counts.experiments.toLocaleString("en-US"), "test runs");
+    expect(counts.experiments).toBeGreaterThanOrEqual(1000);
+    figure(String(counts.proven), "culprits proven");
+    figure(String(counts.repaired + counts.verifiedLocally), "fixes that passed all eight checks");
+    figure(String(counts.rejected), "fixes refused by the Judge");
+    figure(`$${counts.costUsd.toFixed(2)}`, "spent on AI");
   });
 });
 

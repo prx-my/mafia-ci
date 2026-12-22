@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>About Mafia CI — AI agents that find order-dependent tests</title>
+<meta name="description" content="What Mafia CI is, what it did on one real night, what went wrong, and where to check each claim.">
+<link rel="canonical" href="https://prx-my.github.io/mafia-ci/about/">
+<link rel="icon" href="../assets/cat.webp">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://prx-my.github.io/mafia-ci/about/">
+<meta property="og:title" content="About Mafia CI — AI agents that find order-dependent tests">
+<meta property="og:description" content="What Mafia CI is, what it did on one real night, what went wrong, and where to check each claim.">
+<meta property="og:image" content="https://raw.githubusercontent.com/prx-my/mafia-ci/main/assets/report/title.png">
+<meta property="og:image:alt" content="A green-eyed cat casts the shadow of a detective.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="About Mafia CI — AI agents that find order-dependent tests">
+<meta name="twitter:description" content="What Mafia CI is, what it did on one real night, what went wrong, and where to check each claim.">
+<meta name="twitter:image" content="https://raw.githubusercontent.com/prx-my/mafia-ci/main/assets/report/title.png">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type":"AboutPage","@id":"https://prx-my.github.io/mafia-ci/about/#page","url":"https://prx-my.github.io/mafia-ci/about/","name":"About Mafia CI","description":"What Mafia CI is, what it did on one real night, what went wrong, and where to check each claim.","mainEntity":{"@id":"https://prx-my.github.io/mafia-ci/#software"},"isPartOf":{"@id":"https://prx-my.github.io/mafia-ci/#website"}},
+{"@type":"WebSite","@id":"https://prx-my.github.io/mafia-ci/#website","url":"https://prx-my.github.io/mafia-ci/","name":"Mafia CI"},
+{"@type":"SoftwareApplication","@id":"https://prx-my.github.io/mafia-ci/#software","name":"Mafia CI","url":"https://prx-my.github.io/mafia-ci/","applicationCategory":"DeveloperApplication","operatingSystem":"Docker Desktop or Docker on Linux","softwareRequirements":"Docker","description":"Self-hosted investigation of order-dependent Python tests with pytest, experimental controls and a morning report.","license":"https://github.com/prx-my/mafia-ci/blob/main/LICENSE","sameAs":"https://github.com/prx-my/mafia-ci","author":{"@id":"https://github.com/prx-my#person"}},
+{"@type":"Person","@id":"https://github.com/prx-my#person","name":"prx-my","url":"https://github.com/prx-my"},
+{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Mafia CI","item":"https://prx-my.github.io/mafia-ci/"},{"@type":"ListItem","position":2,"name":"About","item":"https://prx-my.github.io/mafia-ci/about/"}]}
+]}
+</script>
+<link rel="preload" href="../assets/fonts/Newsreader.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../base.css">
+<link rel="stylesheet" href="../print.css">
+<link rel="stylesheet" href="about.css">
+</head>
+<body id="top">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><filter id="crease" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency=".009 .012" numOctaves="3" seed="14" result="ripple"/><feDisplacementMap in="SourceGraphic" in2="ripple" scale="16" xChannelSelector="R" yChannelSelector="G"/></filter></defs></svg>
+<div class="stock" aria-hidden="true"></div>
+<a class="skip" href="#main">Skip to content</a>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute"><defs>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M2 12h19m-8-8 8 8-8 8" stroke="currentColor" stroke-width="2" fill="none"/></symbol>
+</defs></svg>
+<header class="wrap"><nav aria-label="Main">
+<a class="brand" href="../"><img src="../assets/cat.webp" width="44" height="44" alt="">Mafia CI</a>
+<div class="links"><a href="../2026-12-22/">Latest paper</a><a href="https://github.com/prx-my/mafia-ci">GitHub</a></div>
+</nav></header>
+<main id="main">
+<section class="section wrap spread opening">
+<div class="lede">
+<h1>Mafia CI works the night shift.</h1>
+<p>Some tests fail only because another test ran first. The failing test gets the blame, and the one that caused it goes free. Mafia CI is a crew of AI agents that spends the night finding the real culprit in Python projects, proving it by experiment and repairing it.</p>
+<div class="actions"><a class="btn" href="../2026-12-22/">Read the latest paper <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+<a class="btn outline" href="https://github.com/prx-my/mafia-ci">See the code</a></div>
+</div>
+<figure class="print"><img src="../assets/title.webp" width="1672" height="941" alt="A green-eyed black cat casts the shadow of a detective in a hat."></figure>
+</section>
+
+<section class="section wrap spread" id="night" aria-labelledby="night-title">
+<div>
+<h2 id="night-title">One real night</h2>
+<p>On 22 December 2026 it worked alone for 6 hours 42 minutes, without a restart. These are the numbers from <a href="https://github.com/prx-my/mafia-ci/blob/main/runs/2026-12-22.jsonl">that night’s log</a> and <a href="../2026-12-22/">paper</a>.</p>
+<dl class="figures">
+<div><dt>120</dt><dd>cases opened</dd></div>
+<div><dt>17,688</dt><dd>test runs</dd></div>
+<div><dt>44</dt><dd>culprits proven</dd></div>
+<div><dt>19</dt><dd>fixes that passed all eight checks</dd></div>
+<div><dt>8</dt><dd>fixes refused by the Judge</dd></div>
+<div><dt>$18.22</dt><dd>spent on AI</dd></div>
+</dl>
+</div>
+<div>
+<p>Of the 19 fixes, 1 also passed SonarQube, on <a href="https://github.com/prx-my/mdutils-mafia/pull/2">its pull request’s exact commit</a>. The other 18 belong to projects with no SonarQube gate, so they stopped at the local checks.</p>
+<h3>What went wrong</h3>
+<ul class="ruled">
+<li>The night has no clean ending. The drive holding the project disconnected during the last case, so the paper was built from the saved records.</li>
+<li>Late in the night the saved state grew too big to write, and one case’s result was lost. That is fixed, but the fix hasn’t been through another full night.</li>
+<li>The $15 AI budget ran out before the end. Culprits proven after that have no fix.</li>
+<li>31 cases couldn’t be tested at all.</li>
+</ul>
+<p><a href="https://github.com/prx-my/mafia-ci#the-night-of-2026-12-22">The full account ↗</a></p>
+</div>
+</section>
+
+<section class="section wrap spread" id="after" aria-labelledby="after-title">
+<h2 id="after-title">After the night</h2>
+<p>A person then chose what to send to the real projects: 11 reports and 10 pull requests. As of 22 December 2026, all are open and none is merged. Tirion wrote that code from new briefs. <a href="https://github.com/prx-my/mafia-ci/blob/main/docs/findings.md#reported-upstream">See every one ↗</a></p>
+</section>
+
+<section class="section wrap spread" id="built" aria-labelledby="built-title">
+<h2 id="built-title">Built with</h2>
+<div class="about"><dl>
+<dt class="tool"><a href="https://www.tirioncode.com/"><img src="../assets/logos/tirion.svg" alt="Tirion" width="32" height="28"><span>Tirion</span></a></dt><dd>Wrote this project’s code, and writes each repair.</dd>
+<dt class="tool"><a href="https://futureagi.com/open-source/omega/"><img src="../assets/logos/future-agi.svg" alt="Future AGI" width="28" height="28"><span>Omega</span></a></dt><dd>Runs the agents and saves each step, so a stopped run can carry on.</dd>
+<dt class="tool"><a href="https://www.sonarsource.com/products/sonarqube/"><img src="../assets/logos/sonarqube.svg" alt="SonarQube" height="28"></a></dt><dd>Checks this repo, and each repair’s pull request on the one project that has a gate.</dd>
+<dt class="tool"><a href="https://www.docker.com/"><img src="../assets/logos/docker.svg" alt="Docker" height="24"></a></dt><dd>Runs the Python tests in containers.</dd>
+</dl>
+<p class="after-list">Reports arrive on the web, in Discord and in Slack.</p></div>
+</section>
+
+<section class="section wrap spread" id="hackathon" aria-labelledby="hackathon-title">
+<div>
+<h2 id="hackathon-title">Built for Night Shift</h2>
+<p><a href="https://www.wemakedevs.org/hackathons/nightshift">Night Shift</a> is an online hackathon by WeMakeDevs, sponsored by Sonar and Future AGI, on 17–23 December 2026. The task: build AI agents that do a boring developer job overnight. Mafia CI was built for it.</p>
+</div>
+<div>
+<h3>Check it yourself</h3>
+<ul class="ruled checklist">
+<li><span>Built with Tirion</span> <a href="https://github.com/prx-my/mafia-ci/blob/main/docs/build-journal.md">the build journal ↗</a></li>
+<li><span>Runs on Omega</span> <a href="https://github.com/prx-my/mafia-ci#omega">what it does here ↗</a></li>
+<li><span>Worked alone for over 6 hours</span> <a href="https://github.com/prx-my/mafia-ci/blob/main/runs/2026-12-22.jsonl">the timestamped log ↗</a></li>
+<li><span>Carries on after a crash</span> <a href="https://github.com/prx-my/mafia-ci#proof-it-works">the crash test ↗</a><p>In a separate test, a run was killed after 20 experiments. All 20 were kept and none was repeated.</p></li>
+<li><span>SonarQube’s live result for this repo</span> <a href="https://sonarcloud.io/summary/new_code?id=prx-my_mafia-ci">the project page ↗</a></li>
+</ul>
+</div>
+</section>
+
+<section class="section wrap spread" id="limits" aria-labelledby="limits-title">
+<h2 id="limits-title">What it can’t do yet</h2>
+<ul class="ruled">
+<li>It only handles Python projects that use pytest, and only failures caused by test order.</li>
+<li>In our benchmark it caught 3 of 6 runnable known bugs. It accused no innocent test.</li>
+<li>A repair is proven for the orders that were tried, not for every possible order.</li>
+<li>It can’t merge anything by itself. A person approves or rejects each fix.</li>
+</ul>
+</section>
+
+<section class="section wrap spread" id="who" aria-labelledby="who-title">
+<h2 id="who-title">Who built it</h2>
+<p><a href="https://github.com/prx-my">prx-my</a> came up with Mafia CI, set the direction and reviewed the changes. Tirion wrote the product code and tests. Claude Code turned that direction into briefs, checked the results and made the commits. ChatGPT (Codex) made the research, designs and artwork.</p>
+</section>
+</main>
+<footer><div class="wrap"><a class="brand" href="../">Mafia CI</a><a href="https://github.com/prx-my/mafia-ci">GitHub ↗</a><a href="../#archive">Gazette archive</a><a href="https://github.com/prx-my/mafia-ci/blob/main/LICENSE">MIT license</a><a href="../llms.txt">llms.txt</a></div></footer>
+</body></html>

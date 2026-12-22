@@ -182,9 +182,9 @@ export function renderLanding(template: string, pages: readonly PaperPage[], ent
 /** robots.txt: every page may be crawled; the sitemap is named. */
 export const renderRobots = () => `User-agent: *\nAllow: /\n\nSitemap: ${GAZETTE_PAGES_URL}/sitemap.xml\n`;
 
-/** sitemap.xml: the landing page and every night, with absolute URLs. */
+/** sitemap.xml: the landing page, the About page and every night, with absolute URLs. */
 export function renderSitemap(nights: readonly string[]): string {
-  const urls = [`${GAZETTE_PAGES_URL}/`, ...nights.map((night) => `${GAZETTE_PAGES_URL}/${night}/`)];
+  const urls = [`${GAZETTE_PAGES_URL}/`, `${GAZETTE_PAGES_URL}/about/`, ...nights.map((night) => `${GAZETTE_PAGES_URL}/${night}/`)];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map((url) => `<url><loc>${esc(url)}</loc></url>`).join("\n")}
