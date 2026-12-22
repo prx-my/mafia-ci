@@ -55,7 +55,7 @@ All paths are relative to the repository root. "Exports" names the main exported
 | `package.json` | npm scripts (`build`, `test`, `lint`, `investigate`, `resume`, `plug-test`, `evidence`, `night`, `gazette`, `score`, `bots`, `build-backlog`, `pages`), Node `>=22.18`, and the exact-pinned dependencies (Omega 1.5.0, `discord.js`, `@slack/bolt`). |
 | `package-lock.json` | The npm lockfile. |
 | `tsconfig.json` | TypeScript settings; `tsc` builds into `dist/`. |
-| `vitest.config.ts` | Vitest: runs `tests/**/*.test.ts` in Node, v8 coverage of `src/` into `coverage/` (text and lcov). |
+| `vitest.config.ts` | Vitest: builds `dist/` once (`tests/build-once.ts`), then runs `tests/**/*.test.ts` in Node, v8 coverage of `src/` into `coverage/` (text and lcov). |
 | `eslint.config.js` | ESLint with typescript-eslint and `eslint-plugin-regexp` (rules against super-linear regexes) and a required compare function for every sort. |
 | `sonar-project.properties` | SonarQube Cloud: organization `prx-my`, project `prx-my_mafia-ci`, sources `src`, tests `tests`, coverage from `coverage/lcov.info`. |
 | `Dockerfile` | The conductor image: Mafia CI itself (Node 22, git, the Docker client), driving the host's Docker through a mounted socket. |
