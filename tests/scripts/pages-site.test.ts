@@ -265,9 +265,12 @@ describe("the About page", () => {
     for (const file of ["demo-night.webp", "launch-film.webp"]) expect(existsSync(join(site(), "assets", file))).toBe(true);
     const landing = readFileSync(join(site(), "index.html"), "utf8");
     expect(page).toContain('<a href="https://github.com/irmen/Pyro5/pull/121">');
+    expect(page).toContain('<a href="https://github.com/pydantic/pydantic-settings/pull/1246">');
+    expect(page).toContain('<a href="https://github.com/agronholm/typeguard/pull/675">');
     for (const html of [page, landing]) {
       expect(html).not.toContain("none is merged");
       expect(html).not.toContain("the other 9 are open");
+      expect(html).not.toContain("the other 8 are open");
     }
   });
 
