@@ -29,7 +29,7 @@ These projects had no SonarQube gate repo during the night, so the night's repai
 - **Culprit:** `tests/test_docs.py::test_docs_examples[docs/index.md:847-869]`. Its accomplices are the docs examples at `docs/index.md` lines 714-755, 762-778 and 783-804.
 - **Victim:** `tests/test_source_cli.py::test_cli_app_run_alias_path_positive_and_negative_indexes`.
 - **The leak, in plain words:** an environment variable. The docs examples run `os.environ['numbers'] = '1,2,3'` and never unset it. The victim's CLI app then reads `numbers` from the environment and gets the wrong value.
-- **Status:** reported in [issue #1245](https://github.com/pydantic/pydantic-settings/issues/1245), with a fix in [PR #1246](https://github.com/pydantic/pydantic-settings/pull/1246).
+- **Status:** reported in [issue #1245](https://github.com/pydantic/pydantic-settings/issues/1245), with a fix in [PR #1246](https://github.com/pydantic/pydantic-settings/pull/1246), merged on 2026-12-25 after a maintainer added a small tidy-up commit.
 
 ## 3. Pyro5: a class attribute left on a class
 
@@ -52,14 +52,14 @@ Proven on the older IDoFT commit `55bec91` (the `pyro5` benchmark case):
 
 ## Reported upstream
 
-On 2026-12-22, after the night, 11 leaks were reported to their projects and 10 fixes were sent as pull requests. The owners of h5nav and Pyro5 merged theirs the same day; the other 8 pull requests are open. The owner of sporco fixed the leak reported there the same day, with their own commit.
+On 2026-12-22, after the night, 11 leaks were reported to their projects and 10 fixes were sent as pull requests. Four are merged: h5nav and Pyro5 on 2026-12-22, pydantic-settings on 2026-12-25 and typeguard on 2026-12-28. As of 2026-12-29, the other 6 pull requests are open. The owner of sporco fixed the leak reported there on 2026-12-22, with their own commit.
 
 | Project | Issue | Pull request | Failing test already in IDoFT |
 |---|---|---|---|
 | cookiecutter/cookiecutter | [#2323](https://github.com/cookiecutter/cookiecutter/issues/2323) | [#2324](https://github.com/cookiecutter/cookiecutter/pull/2324) | no |
-| pydantic/pydantic-settings | [#1245](https://github.com/pydantic/pydantic-settings/issues/1245) | [#1246](https://github.com/pydantic/pydantic-settings/pull/1246) | no |
+| pydantic/pydantic-settings | [#1245](https://github.com/pydantic/pydantic-settings/issues/1245) | [#1246](https://github.com/pydantic/pydantic-settings/pull/1246), merged | no |
 | irmen/Pyro5 | [#120](https://github.com/irmen/Pyro5/issues/120) | [#121](https://github.com/irmen/Pyro5/pull/121), merged | no |
-| agronholm/typeguard | [#674](https://github.com/agronholm/typeguard/issues/674) | [#675](https://github.com/agronholm/typeguard/pull/675) | no |
+| agronholm/typeguard | [#674](https://github.com/agronholm/typeguard/issues/674) | [#675](https://github.com/agronholm/typeguard/pull/675), merged | no |
 | datacommonsorg/api-python | [#295](https://github.com/datacommonsorg/api-python/issues/295) | [#296](https://github.com/datacommonsorg/api-python/pull/296) | no |
 | ECSHackWeek/impedance.py | [#340](https://github.com/ECSHackWeek/impedance.py/issues/340) | [#341](https://github.com/ECSHackWeek/impedance.py/pull/341) | yes |
 | benjaminp/six | [#415](https://github.com/benjaminp/six/issues/415) | [#416](https://github.com/benjaminp/six/pull/416) | yes |
